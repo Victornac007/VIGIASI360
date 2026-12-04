@@ -1,4 +1,15 @@
-export type NavTab = 'operaciones' | 'mapa' | 'activos' | 'herramientas' | 'finanzas';
+export type NavTab =
+  | 'operaciones'
+  | 'agenda'
+  | 'mapa'
+  | 'activos'
+  | 'herramientas'
+  | 'gestion'
+  | 'finanzas';
+
+export type UserRole = 'superadmin' | 'admin' | 'supervisor' | 'operario';
+
+export type UserStatus = 'activo' | 'pendiente' | 'suspendido';
 
 export type VenueType = 'Centro Comercial' | 'Banco' | 'Tienda Retail' | 'Edificio Corporativo';
 
@@ -22,11 +33,109 @@ export type ToolStatus = 'En Taller' | 'En Obra' | 'Mantenimiento';
 
 export type InvoiceStatus = 'Borrador' | 'Emitida' | 'Pagada' | 'Vencida';
 
-export type ExpenseCategory = 'Repuestos' | 'Combustible' | 'Peajes y Estacionamiento' | 'Alquiler Equipos' | 'Viáticos';
+export type ExpenseCategory =
+  | 'Repuestos'
+  | 'Combustible'
+  | 'Peajes y Estacionamiento'
+  | 'Alquiler Equipos'
+  | 'Viáticos';
+
+export type AttendanceGeoStatus = 'en_sitio' | 'fuera_de_radio' | 'manual';
+
+export type ApprovalKind = 'permiso' | 'gasto' | 'horario';
+
+export type ApprovalStatus = 'pendiente' | 'aprobado' | 'rechazado';
+
+export type AuditModule =
+  | 'usuarios'
+  | 'equipos'
+  | 'agenda'
+  | 'asistencia'
+  | 'aprobaciones'
+  | 'operaciones'
+  | 'finanzas';
 
 export interface LatLngPoint {
   lat: number;
   lng: number;
+}
+
+export interface UserProfile {
+  uid: string;
+  displayName: string;
+  email?: string;
+  phone?: string;
+  emergencyContact?: string;
+  role: UserRole;
+  status: UserStatus;
+  isPermanentCreator: boolean;
+  crewId: string; // '' if not assigned to a crew
+  specialties: AssetCategory[];
+  shiftStart: string; // HH:MM
+  shiftEnd: string; // HH:MM
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UserInvitation {
+  id: string;
+  email: string;
+  displayName: string;
+  role: UserRole;
+  crewId: string;
+  specialties: AssetCategory[];
+  shiftStart: string;
+  shiftEnd: string;
+  status: 'pendiente' | 'aceptada' | 'revocada';
+  invitedByUid: string;
+  createdAt: string;
+}
+
+export interface AttendanceLog {
+  id: string;
+  userId: string;
+  userName: string;
+  crewId: string;
+  workOrderId: string; // '' for general shift check-in
+  siteName: string;
+  type: 'jornada' | 'obra';
+  date: string; // YYYY-MM-DD
+  checkInTime: string; // HH:MM
+  checkOutTime: string; // '' if still active
+  checkInCoords?: LatLngPoint;
+  geoStatus: AttendanceGeoStatus;
+  distanceMeters: number; // -1 if manual/no GPS
+  workedMinutes: number;
+  delayMinutes: number;
+  notes: string;
+}
+
+export interface ApprovalRequest {
+  id: string;
+  kind: ApprovalKind;
+  title: string;
+  summary: string;
+  targetId: string;
+  amount: number;
+  requestedByUid: string;
+  requestedByName: string;
+  status: ApprovalStatus;
+  reviewedByUid: string;
+  reviewedByName: string;
+  reviewNotes: string;
+  createdAt: string;
+}
+
+export interface AuditLog {
+  id: string;
+  actorUid: string;
+  actorName: string;
+  actorRole: UserRole;
+  module: AuditModule;
+  action: string;
+  targetId: string;
+  summary: string;
+  createdAt: string;
 }
 
 export interface SiteLocation {
@@ -46,7 +155,9 @@ export interface SiteLocation {
 export interface CrewTeam {
   id: string;
   name: string;
+  leadUid?: string;
   leadName: string;
+  memberUids?: string[];
   members: string[];
   vehiclePlate: string;
   specialties: AssetCategory[];
@@ -95,6 +206,7 @@ export interface WorkOrder {
   priority: WorkOrderPriority;
   status: WorkOrderStatus;
   assignedCrewId: string | null;
+  assignedMemberUids?: string[];
   assignmentMode: 'Manual' | 'Automática' | 'Sin asignar';
   scheduledDate: string;
   scheduledTime: string;
@@ -190,6 +302,8 @@ export interface ExpenseRecord {
   siteId?: string;
   amount: number;
   receiptRef: string;
+  submittedByUid?: string;
+  approvalStatus?: ApprovalStatus;
 }
 
 export interface SparePartItem {
@@ -213,4 +327,9 @@ export interface OperationsState {
   invoices: InvoiceRecord[];
   expenses: ExpenseRecord[];
   spareParts: SparePartItem[];
+  users: UserProfile[];
+  invitations: UserInvitation[];
+  attendanceLogs: AttendanceLog[];
+  approvalRequests: ApprovalRequest[];
+  auditLogs: AuditLog[];
 }

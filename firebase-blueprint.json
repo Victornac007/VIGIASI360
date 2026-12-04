@@ -1,0 +1,346 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public operational profile and RBAC role for a VigiaOps user (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orgId": { "type": "string", "enum": ["vigiaops_main"] },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["superadmin", "admin", "supervisor", "operario"] },
+        "status": { "type": "string", "enum": ["activo", "pendiente", "suspendido"] },
+        "isPermanentCreator": { "type": "boolean" },
+        "crewId": { "type": "string", "maxLength": 128 },
+        "specialties": { "type": "array" },
+        "shiftStart": { "type": "string", "pattern": "^[0-2][0-9]:[0-5][0-9]$", "maxLength": 5 },
+        "shiftEnd": { "type": "string", "pattern": "^[0-2][0-9]:[0-5][0-9]$", "maxLength": 5 },
+        "inviteId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "orgId", "displayName", "role", "status", "shiftStart", "shiftEnd", "createdAt", "updatedAt"]
+    },
+    "UserPrivateContact": {
+      "title": "UserPrivateContact",
+      "description": "Isolated PII contact details for a user (email, phone, emergency contact).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "emergencyContact": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "UserInvitation": {
+      "title": "UserInvitation",
+      "description": "Pre-assigned role and crew invitation keyed by normalized email.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["vigiaops_main"] },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["superadmin", "admin", "supervisor", "operario"] },
+        "crewId": { "type": "string", "maxLength": 128 },
+        "specialties": { "type": "array" },
+        "shiftStart": { "type": "string", "pattern": "^[0-2][0-9]:[0-5][0-9]$", "maxLength": 5 },
+        "shiftEnd": { "type": "string", "pattern": "^[0-2][0-9]:[0-5][0-9]$", "maxLength": 5 },
+        "status": { "type": "string", "enum": ["pendiente", "aceptada", "revocada"] },
+        "invitedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "email", "displayName", "role", "status", "invitedByUid", "createdAt", "updatedAt"]
+    },
+    "SiteLocation": {
+      "title": "SiteLocation",
+      "description": "Client site location (mall, bank, retail store) with GPS coordinates.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "enum": ["vigiaops_main"] },
+        "code": { "type": "string", "maxLength": 40 },
+        "name": { "type": "string", "maxLength": 140 },
+        "venueType": { "type": "string", "enum": ["Centro Comercial", "Banco", "Tienda Retail", "Edificio Corporativo"] },
+        "sector": { "type": "string", "maxLength": 100 },
+        "address": { "type": "string", "maxLength": 240 },
+        "contactName": { "type": "string", "maxLength": 120 },
+        "contactPhone": { "type": "string", "maxLength": 40 },
+        "accessNotes": { "type": "string", "maxLength": 500 },
+        "position": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orgId", "code", "name", "venueType", "address", "position", "updatedAt"]
+    },
+    "CrewTeam": {
+      "title": "CrewTeam",
+      "description": "Field maintenance crew composed by supervisors or admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "enum": ["vigiaops_main"] },
+        "name": { "type": "string", "maxLength": 120 },
+        "leadUid": { "type": "string", "maxLength": 128 },
+        "leadName": { "type": "string", "maxLength": 120 },
+        "memberUids": { "type": "array" },
+        "members": { "type": "array" },
+        "vehiclePlate": { "type": "string", "maxLength": 32 },
+        "specialties": { "type": "array" },
+        "status": { "type": "string", "enum": ["Disponible", "En Ruta", "En Obra", "Descanso"] },
+        "shiftStart": { "type": "string", "maxLength": 5 },
+        "shiftEnd": { "type": "string", "maxLength": 5 },
+        "currentPosition": { "type": "object" },
+        "currentZoneLabel": { "type": "string", "maxLength": 140 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orgId", "name", "leadName", "members", "memberUids", "status", "shiftStart", "shiftEnd", "updatedAt"]
+    },
+    "WorkOrder": {
+      "title": "WorkOrder",
+      "description": "Scheduled maintenance or emergency work order with time window and permit.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "enum": ["vigiaops_main"] },
+        "code": { "type": "string", "maxLength": 40 },
+        "title": { "type": "string", "maxLength": 180 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "siteId": { "type": "string", "maxLength": 128 },
+        "assetId": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "maxLength": 60 },
+        "priority": { "type": "string", "enum": ["Urgente", "Alta", "Normal"] },
+        "status": { "type": "string", "enum": ["Pendiente", "En Camino", "En Sitio", "Completada"] },
+        "assignedCrewId": { "type": "string", "maxLength": 128 },
+        "assignedMemberUids": { "type": "array" },
+        "assignmentMode": { "type": "string", "enum": ["Manual", "Automática", "Sin asignar"] },
+        "scheduledDate": { "type": "string", "maxLength": 10 },
+        "scheduledTime": { "type": "string", "maxLength": 5 },
+        "estimatedDurationMin": { "type": "number" },
+        "laborCost": { "type": "number" },
+        "partsCost": { "type": "number" },
+        "photos": { "type": "array" },
+        "permit": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orgId", "code", "title", "siteId", "category", "priority", "status", "assignedMemberUids", "scheduledDate", "scheduledTime", "estimatedDurationMin", "updatedAt"]
+    },
+    "SiteAsset": {
+      "title": "SiteAsset",
+      "description": "QR/barcode tracked equipment inside a client store or facility.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "enum": ["vigiaops_main"] },
+        "qrCode": { "type": "string", "maxLength": 64 },
+        "barcode": { "type": "string", "maxLength": 64 },
+        "siteId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 60 },
+        "zoneInsideStore": { "type": "string", "maxLength": 160 },
+        "inspectionIntervalDays": { "type": "number" },
+        "lastInspectionDate": { "type": "string", "maxLength": 10 },
+        "nextInspectionDate": { "type": "string", "maxLength": 10 },
+        "criticality": { "type": "string", "enum": ["Crítico", "Alto", "Estándar"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orgId", "qrCode", "siteId", "name", "category", "nextInspectionDate", "updatedAt"]
+    },
+    "WorkshopTool": {
+      "title": "WorkshopTool",
+      "description": "Workshop equipment tracked with QR checkout/return custody.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "enum": ["vigiaops_main"] },
+        "qrCode": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 60 },
+        "serialNumber": { "type": "string", "maxLength": 80 },
+        "replacementValue": { "type": "number" },
+        "status": { "type": "string", "enum": ["En Taller", "En Obra", "Mantenimiento"] },
+        "assignedCrewId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orgId", "qrCode", "name", "status", "updatedAt"]
+    },
+    "AttendanceLog": {
+      "title": "AttendanceLog",
+      "description": "Operative shift or job check-in/check-out log with GPS proximity status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "enum": ["vigiaops_main"] },
+        "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "crewId": { "type": "string", "maxLength": 128 },
+        "workOrderId": { "type": "string", "maxLength": 128 },
+        "siteName": { "type": "string", "maxLength": 160 },
+        "type": { "type": "string", "enum": ["jornada", "obra"] },
+        "date": { "type": "string", "maxLength": 10 },
+        "checkInTime": { "type": "string", "maxLength": 40 },
+        "checkOutTime": { "type": "string", "maxLength": 40 },
+        "geoStatus": { "type": "string", "enum": ["en_sitio", "fuera_de_radio", "manual"] },
+        "distanceMeters": { "type": "number" },
+        "workedMinutes": { "type": "number" },
+        "delayMinutes": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orgId", "userId", "userName", "type", "date", "checkInTime", "geoStatus", "createdAt", "updatedAt"]
+    },
+    "ApprovalRequest": {
+      "title": "ApprovalRequest",
+      "description": "Unified supervisor/admin approval queue item for permits, expenses, or schedule changes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "enum": ["vigiaops_main"] },
+        "kind": { "type": "string", "enum": ["permiso", "gasto", "horario"] },
+        "title": { "type": "string", "maxLength": 180 },
+        "summary": { "type": "string", "maxLength": 600 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "amount": { "type": "number" },
+        "requestedByUid": { "type": "string", "maxLength": 128 },
+        "requestedByName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["pendiente", "aprobado", "rechazado"] },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 120 },
+        "reviewNotes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orgId", "kind", "title", "targetId", "requestedByUid", "requestedByName", "status", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable audit trail of role, team, schedule, permit, and finance actions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "enum": ["vigiaops_main"] },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "actorRole": { "type": "string", "enum": ["superadmin", "admin", "supervisor", "operario"] },
+        "module": { "type": "string", "enum": ["usuarios", "equipos", "agenda", "asistencia", "aprobaciones", "operaciones", "finanzas"] },
+        "action": { "type": "string", "maxLength": 120 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orgId", "actorUid", "actorName", "actorRole", "module", "action", "summary", "createdAt"]
+    },
+    "InvoiceRecord": {
+      "title": "InvoiceRecord",
+      "description": "Client billing invoice (restricted to Admin and Superadmin).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "enum": ["vigiaops_main"] },
+        "number": { "type": "string", "maxLength": 60 },
+        "workOrderId": { "type": "string", "maxLength": 128 },
+        "siteId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["Borrador", "Emitida", "Pagada", "Vencida"] },
+        "taxRate": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orgId", "number", "clientName", "status", "updatedAt"]
+    },
+    "ExpenseRecord": {
+      "title": "ExpenseRecord",
+      "description": "Field operational expense record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "enum": ["vigiaops_main"] },
+        "date": { "type": "string", "maxLength": 10 },
+        "category": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 300 },
+        "amount": { "type": "number" },
+        "receiptRef": { "type": "string", "maxLength": 80 },
+        "submittedByUid": { "type": "string", "maxLength": 128 },
+        "approvalStatus": { "type": "string", "enum": ["pendiente", "aprobado", "rechazado"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orgId", "date", "category", "description", "amount", "updatedAt"]
+    },
+    "SparePartItem": {
+      "title": "SparePartItem",
+      "description": "Warehouse spare part stock item.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "enum": ["vigiaops_main"] },
+        "sku": { "type": "string", "maxLength": 60 },
+        "name": { "type": "string", "maxLength": 160 },
+        "quantity": { "type": "number" },
+        "minStock": { "type": "number" },
+        "unitCost": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orgId", "sku", "name", "quantity", "minStock", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Operational user profile and RBAC role without PII."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateContact" },
+      "description": "Isolated PII (email, phone, emergency contact) restricted to owner and admins."
+    },
+    "/invitations/{inviteId}": {
+      "schema": { "$ref": "#/entities/UserInvitation" },
+      "description": "Pre-assigned role/team invitations matched on Google sign-in."
+    },
+    "/sites/{siteId}": {
+      "schema": { "$ref": "#/entities/SiteLocation" },
+      "description": "Client locations and GPS coordinates."
+    },
+    "/crews/{crewId}": {
+      "schema": { "$ref": "#/entities/CrewTeam" },
+      "description": "Dynamic field maintenance teams."
+    },
+    "/workOrders/{workOrderId}": {
+      "schema": { "$ref": "#/entities/WorkOrder" },
+      "description": "Multi-job scheduled maintenance and emergency work orders."
+    },
+    "/assets/{assetId}": {
+      "schema": { "$ref": "#/entities/SiteAsset" },
+      "description": "QR/barcode tracked store assets."
+    },
+    "/tools/{toolId}": {
+      "schema": { "$ref": "#/entities/WorkshopTool" },
+      "description": "Workshop tools tracked with QR custody."
+    },
+    "/attendanceLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AttendanceLog" },
+      "description": "GPS shift and per-job check-in/check-out records."
+    },
+    "/approvalRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/ApprovalRequest" },
+      "description": "Centralized approval requests for permits, expenses, and schedule updates."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable audit trail of system actions."
+    },
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/InvoiceRecord" },
+      "description": "Client invoices restricted to Admin and Superadmin."
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/ExpenseRecord" },
+      "description": "Field expenses with approval tracking."
+    },
+    "/spareParts/{partId}": {
+      "schema": { "$ref": "#/entities/SparePartItem" },
+      "description": "Warehouse spare parts inventory."
+    }
+  }
+}
