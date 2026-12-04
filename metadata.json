@@ -1,0 +1,6 @@
+{
+  "name": "VigiaOps",
+  "description": "Plataforma logística mobile-first para mantenimiento de puertas de emergencia, accesos comerciales, equipos críticos, inventario QR, permisos de trabajo, facturación y rutas con Google Maps.",
+  "requestFramePermissions": ["camera", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
