@@ -7,7 +7,7 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // ─── Core Primitives ───────────────────────────────────────────────────
+    // ─── Lean Core Helpers (uses `let` bindings to minimize compiled AST) ───
     function isSignedIn() {
       return request.auth != null && request.auth.token.email_verified == true;
     }
@@ -16,586 +16,572 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    function incoming() {
-      return request.resource.data;
-    }
-
-    function existing() {
-      return resource.data;
-    }
-
-    function isOwner(uid) {
-      return isSignedIn() && request.auth.uid == uid;
-    }
-
-    // Permanent immutable creators bootstrap
     function isFounder() {
       return isSignedIn() && request.auth.token.email in ['carmenvherrera01@gmail.com', 'victornac38@gmail.com'];
     }
 
-    function hasUserProfile() {
-      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    function isSuper() {
+      return isFounder() || (
+        isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'activo'
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'superadmin'
+      );
     }
 
-    function myProfile() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    // Single parameterized multi-tenant role check (avoids nested function duplication)
+    function hasTenantRole(companyId, roles) {
+      let userPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      let companyPath = /databases/$(database)/documents/companies/$(companyId);
+      return isSignedIn() && (
+        isFounder()
+        || (
+          exists(userPath)
+          && get(userPath).data.status == 'activo'
+          && (
+            get(userPath).data.role == 'superadmin'
+            || (
+              get(userPath).data.orgId == companyId
+              && get(userPath).data.role in roles
+              && exists(companyPath)
+              && get(companyPath).data.status == 'activa'
+            )
+          )
+        )
+      );
     }
 
-    function isActiveMember() {
-      return isFounder() || (isSignedIn() && hasUserProfile() && myProfile().status == 'activo');
-    }
-
-    function isSuperadmin() {
-      return isFounder() || (isActiveMember() && myProfile().role == 'superadmin');
-    }
-
-    function isAdmin() {
-      return isSuperadmin() || (isActiveMember() && myProfile().role == 'admin');
-    }
-
-    function isSupervisor() {
-      return isAdmin() || (isActiveMember() && myProfile().role == 'supervisor');
-    }
-
-    function isValidRole(role) {
-      return role in ['superadmin', 'admin', 'supervisor', 'operario'];
-    }
-
-    function isValidTime(t) {
-      return t is string && t.size() == 5 && t.matches('^[0-2][0-9]:[0-5][0-9]$');
-    }
-
-    function isValidDate(d) {
-      return d is string && d.size() == 10 && d.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
-    }
-
-    function isBoundedStringList(arr, maxLen) {
-      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 128));
-    }
-
-    function hasValidPendingInvite(inviteId, role, crewId) {
-      return isValidId(inviteId)
-        && exists(/databases/$(database)/documents/invitations/$(inviteId))
-        && get(/databases/$(database)/documents/invitations/$(inviteId)).data.email == request.auth.token.email
-        && get(/databases/$(database)/documents/invitations/$(inviteId)).data.status == 'pendiente'
-        && get(/databases/$(database)/documents/invitations/$(inviteId)).data.role == role
-        && get(/databases/$(database)/documents/invitations/$(inviteId)).data.crewId == crewId;
-    }
-
-    // ─── Validation Blueprints ─────────────────────────────────────────────
-    function isValidUserProfile(data) {
-      return data.keys().hasAll(['uid', 'orgId', 'displayName', 'role', 'status', 'isPermanentCreator', 'crewId', 'specialties', 'shiftStart', 'shiftEnd', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'orgId', 'displayName', 'role', 'status', 'isPermanentCreator', 'crewId', 'specialties', 'shiftStart', 'shiftEnd', 'inviteId', 'createdAt', 'updatedAt'])
-        && isValidId(data.uid)
-        && data.orgId == 'vigiaops_main'
-        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
-        && isValidRole(data.role)
-        && data.status in ['activo', 'pendiente', 'suspendido']
-        && data.isPermanentCreator is bool
-        && data.crewId is string && data.crewId.size() <= 128
-        && isBoundedStringList(data.specialties, 10)
-        && isValidTime(data.shiftStart)
-        && isValidTime(data.shiftEnd)
-        && (!('inviteId' in data) || (data.inviteId is string && data.inviteId.size() <= 128))
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidPrivateContact(data) {
-      return data.keys().hasAll(['uid', 'email', 'phone', 'emergencyContact', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'phone', 'emergencyContact', 'updatedAt'])
-        && isValidId(data.uid)
-        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
-        && data.phone is string && data.phone.size() <= 40
-        && data.emergencyContact is string && data.emergencyContact.size() <= 160
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidInvitation(data) {
-      return data.keys().hasAll(['orgId', 'email', 'displayName', 'role', 'crewId', 'specialties', 'shiftStart', 'shiftEnd', 'status', 'invitedByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['orgId', 'email', 'displayName', 'role', 'crewId', 'specialties', 'shiftStart', 'shiftEnd', 'status', 'invitedByUid', 'createdAt', 'updatedAt'])
-        && data.orgId == 'vigiaops_main'
-        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
-        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
-        && isValidRole(data.role)
-        && data.crewId is string && data.crewId.size() <= 128
-        && isBoundedStringList(data.specialties, 10)
-        && isValidTime(data.shiftStart)
-        && isValidTime(data.shiftEnd)
-        && data.status in ['pendiente', 'aceptada', 'revocada']
-        && isValidId(data.invitedByUid)
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidSite(data) {
-      return data.keys().hasAll(['id', 'orgId', 'code', 'name', 'venueType', 'sector', 'address', 'contactName', 'contactPhone', 'accessNotes', 'position', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'orgId', 'code', 'name', 'venueType', 'sector', 'address', 'contactName', 'contactPhone', 'accessNotes', 'position', 'placeId', 'updatedAt'])
-        && isValidId(data.id)
-        && data.orgId == 'vigiaops_main'
-        && data.code is string && data.code.size() >= 1 && data.code.size() <= 40
-        && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
-        && data.venueType in ['Centro Comercial', 'Banco', 'Tienda Retail', 'Edificio Corporativo']
-        && data.sector is string && data.sector.size() <= 100
-        && data.address is string && data.address.size() >= 1 && data.address.size() <= 240
-        && data.contactName is string && data.contactName.size() <= 120
-        && data.contactPhone is string && data.contactPhone.size() <= 40
-        && data.accessNotes is string && data.accessNotes.size() <= 500
-        && data.position is map && data.position.lat is number && data.position.lng is number
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidCrew(data) {
-      return data.keys().hasAll(['id', 'orgId', 'name', 'leadUid', 'leadName', 'memberUids', 'members', 'vehiclePlate', 'specialties', 'status', 'shiftStart', 'shiftEnd', 'currentPosition', 'currentZoneLabel', 'phone', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'orgId', 'name', 'leadUid', 'leadName', 'memberUids', 'members', 'vehiclePlate', 'specialties', 'status', 'shiftStart', 'shiftEnd', 'currentPosition', 'currentZoneLabel', 'phone', 'updatedAt'])
-        && isValidId(data.id)
-        && data.orgId == 'vigiaops_main'
-        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
-        && data.leadUid is string && data.leadUid.size() <= 128
-        && data.leadName is string && data.leadName.size() >= 1 && data.leadName.size() <= 120
-        && isBoundedStringList(data.memberUids, 12)
-        && isBoundedStringList(data.members, 12)
-        && data.vehiclePlate is string && data.vehiclePlate.size() <= 32
-        && isBoundedStringList(data.specialties, 10)
-        && data.status in ['Disponible', 'En Ruta', 'En Obra', 'Descanso']
-        && isValidTime(data.shiftStart)
-        && isValidTime(data.shiftEnd)
-        && data.currentPosition is map && data.currentPosition.lat is number && data.currentPosition.lng is number
-        && data.currentZoneLabel is string && data.currentZoneLabel.size() <= 140
-        && data.phone is string && data.phone.size() <= 40
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidWorkOrder(data) {
-      return data.keys().hasAll(['id', 'orgId', 'code', 'title', 'description', 'siteId', 'category', 'priority', 'status', 'assignedCrewId', 'assignedMemberUids', 'assignmentMode', 'scheduledDate', 'scheduledTime', 'estimatedDurationMin', 'createdAt', 'photos', 'permit', 'laborCost', 'partsCost', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'orgId', 'code', 'title', 'description', 'siteId', 'assetId', 'category', 'priority', 'status', 'assignedCrewId', 'assignedMemberUids', 'assignmentMode', 'scheduledDate', 'scheduledTime', 'estimatedDurationMin', 'estimatedArrivalMin', 'createdAt', 'completedAt', 'photos', 'permit', 'laborCost', 'partsCost', 'updatedAt'])
-        && isValidId(data.id)
-        && data.orgId == 'vigiaops_main'
-        && data.code is string && data.code.size() >= 1 && data.code.size() <= 40
-        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
-        && data.description is string && data.description.size() <= 1000
-        && isValidId(data.siteId)
-        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
-        && data.priority in ['Urgente', 'Alta', 'Normal']
-        && data.status in ['Pendiente', 'En Camino', 'En Sitio', 'Completada']
-        && (data.assignedCrewId == null || (data.assignedCrewId is string && data.assignedCrewId.size() <= 128))
-        && isBoundedStringList(data.assignedMemberUids, 12)
-        && data.assignmentMode in ['Manual', 'Automática', 'Sin asignar']
-        && isValidDate(data.scheduledDate)
-        && isValidTime(data.scheduledTime)
-        && data.estimatedDurationMin is number && data.estimatedDurationMin >= 15 && data.estimatedDurationMin <= 720
-        && data.createdAt is string && data.createdAt.size() <= 60
-        && data.photos is list && data.photos.size() <= 20
-        && data.permit is map
-        && data.laborCost is number && data.laborCost >= 0
-        && data.partsCost is number && data.partsCost >= 0
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidAsset(data) {
-      return data.keys().hasAll(['id', 'orgId', 'qrCode', 'barcode', 'siteId', 'name', 'category', 'zoneInsideStore', 'brandModel', 'serialNumber', 'inspectionIntervalDays', 'lastInspectionDate', 'nextInspectionDate', 'criticality', 'photoUrl', 'history', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'orgId', 'qrCode', 'barcode', 'siteId', 'name', 'category', 'zoneInsideStore', 'brandModel', 'serialNumber', 'inspectionIntervalDays', 'lastInspectionDate', 'nextInspectionDate', 'criticality', 'photoUrl', 'history', 'updatedAt'])
-        && isValidId(data.id)
-        && data.orgId == 'vigiaops_main'
-        && data.qrCode is string && data.qrCode.size() >= 1 && data.qrCode.size() <= 64
-        && data.barcode is string && data.barcode.size() <= 64
-        && isValidId(data.siteId)
-        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
-        && data.category is string && data.category.size() <= 60
-        && data.zoneInsideStore is string && data.zoneInsideStore.size() <= 160
-        && data.brandModel is string && data.brandModel.size() <= 140
-        && data.serialNumber is string && data.serialNumber.size() <= 80
-        && data.inspectionIntervalDays is number && data.inspectionIntervalDays >= 7 && data.inspectionIntervalDays <= 730
-        && isValidDate(data.lastInspectionDate)
-        && isValidDate(data.nextInspectionDate)
-        && data.criticality in ['Crítico', 'Alto', 'Estándar']
-        && data.photoUrl is string && data.photoUrl.size() <= 300
-        && data.history is list && data.history.size() <= 50
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidTool(data) {
-      return data.keys().hasAll(['id', 'orgId', 'qrCode', 'name', 'category', 'serialNumber', 'replacementValue', 'status', 'assignedCrewId', 'assignedWorkOrderId', 'lastCondition', 'custodyHistory', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'orgId', 'qrCode', 'name', 'category', 'serialNumber', 'replacementValue', 'status', 'assignedCrewId', 'assignedWorkOrderId', 'assignedSiteName', 'checkedOutAt', 'expectedReturnAt', 'lastCondition', 'custodyHistory', 'updatedAt'])
-        && isValidId(data.id)
-        && data.orgId == 'vigiaops_main'
-        && data.qrCode is string && data.qrCode.size() >= 1 && data.qrCode.size() <= 64
-        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
-        && data.category is string && data.category.size() <= 60
-        && data.serialNumber is string && data.serialNumber.size() <= 80
-        && data.replacementValue is number && data.replacementValue >= 0
-        && data.status in ['En Taller', 'En Obra', 'Mantenimiento']
-        && (data.assignedCrewId == null || (data.assignedCrewId is string && data.assignedCrewId.size() <= 128))
-        && (data.assignedWorkOrderId == null || (data.assignedWorkOrderId is string && data.assignedWorkOrderId.size() <= 128))
-        && data.lastCondition in ['Óptimo', 'Desgaste Normal', 'Requiere Revisión']
-        && data.custodyHistory is list && data.custodyHistory.size() <= 50
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidAttendanceLog(data) {
-      return data.keys().hasAll(['id', 'orgId', 'userId', 'userName', 'crewId', 'workOrderId', 'siteName', 'type', 'date', 'checkInTime', 'checkOutTime', 'geoStatus', 'distanceMeters', 'workedMinutes', 'delayMinutes', 'notes', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'orgId', 'userId', 'userName', 'crewId', 'workOrderId', 'siteName', 'type', 'date', 'checkInTime', 'checkOutTime', 'checkInCoords', 'geoStatus', 'distanceMeters', 'workedMinutes', 'delayMinutes', 'notes', 'createdAt', 'updatedAt'])
-        && isValidId(data.id)
-        && data.orgId == 'vigiaops_main'
-        && isValidId(data.userId)
-        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120
-        && data.crewId is string && data.crewId.size() <= 128
-        && data.workOrderId is string && data.workOrderId.size() <= 128
-        && data.siteName is string && data.siteName.size() <= 160
-        && data.type in ['jornada', 'obra']
-        && isValidDate(data.date)
-        && data.checkInTime is string && data.checkInTime.size() >= 1 && data.checkInTime.size() <= 40
-        && data.checkOutTime is string && data.checkOutTime.size() <= 40
-        && data.geoStatus in ['en_sitio', 'fuera_de_radio', 'manual']
-        && data.distanceMeters is number && data.distanceMeters >= -1
-        && data.workedMinutes is number && data.workedMinutes >= 0 && data.workedMinutes <= 1440
-        && data.delayMinutes is number && data.delayMinutes >= 0 && data.delayMinutes <= 1440
-        && data.notes is string && data.notes.size() <= 400
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidApprovalRequest(data) {
-      return data.keys().hasAll(['id', 'orgId', 'kind', 'title', 'summary', 'targetId', 'amount', 'requestedByUid', 'requestedByName', 'status', 'reviewedByUid', 'reviewedByName', 'reviewNotes', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'orgId', 'kind', 'title', 'summary', 'targetId', 'amount', 'requestedByUid', 'requestedByName', 'status', 'reviewedByUid', 'reviewedByName', 'reviewNotes', 'createdAt', 'updatedAt'])
-        && isValidId(data.id)
-        && data.orgId == 'vigiaops_main'
-        && data.kind in ['permiso', 'gasto', 'horario']
-        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
-        && data.summary is string && data.summary.size() <= 600
-        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
-        && data.amount is number && data.amount >= 0
-        && isValidId(data.requestedByUid)
-        && data.requestedByName is string && data.requestedByName.size() >= 1 && data.requestedByName.size() <= 120
-        && data.status in ['pendiente', 'aprobado', 'rechazado']
-        && data.reviewedByUid is string && data.reviewedByUid.size() <= 128
-        && data.reviewedByName is string && data.reviewedByName.size() <= 120
-        && data.reviewNotes is string && data.reviewNotes.size() <= 400
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidAuditLog(data) {
-      return data.keys().hasAll(['id', 'orgId', 'actorUid', 'actorName', 'actorRole', 'module', 'action', 'targetId', 'summary', 'createdAt'])
-        && data.keys().hasOnly(['id', 'orgId', 'actorUid', 'actorName', 'actorRole', 'module', 'action', 'targetId', 'summary', 'createdAt'])
-        && isValidId(data.id)
-        && data.orgId == 'vigiaops_main'
-        && isValidId(data.actorUid)
-        && data.actorUid == request.auth.uid
-        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
-        && isValidRole(data.actorRole)
-        && data.module in ['usuarios', 'equipos', 'agenda', 'asistencia', 'aprobaciones', 'operaciones', 'finanzas']
-        && data.action is string && data.action.size() >= 1 && data.action.size() <= 120
-        && data.targetId is string && data.targetId.size() <= 128
-        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 500
-        && data.createdAt == request.time;
-    }
-
-    function isValidInvoice(data) {
-      return data.keys().hasAll(['id', 'orgId', 'number', 'workOrderId', 'siteId', 'clientName', 'issueDate', 'dueDate', 'status', 'items', 'taxRate', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'orgId', 'number', 'workOrderId', 'siteId', 'clientName', 'issueDate', 'dueDate', 'status', 'items', 'taxRate', 'updatedAt'])
-        && isValidId(data.id)
-        && data.orgId == 'vigiaops_main'
-        && data.number is string && data.number.size() >= 1 && data.number.size() <= 60
-        && data.workOrderId is string && data.workOrderId.size() <= 128
-        && data.siteId is string && data.siteId.size() <= 128
-        && data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 160
-        && isValidDate(data.issueDate)
-        && isValidDate(data.dueDate)
-        && data.status in ['Borrador', 'Emitida', 'Pagada', 'Vencida']
-        && data.items is list && data.items.size() <= 30
-        && data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 1
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidExpense(data) {
-      return data.keys().hasAll(['id', 'orgId', 'date', 'category', 'description', 'amount', 'receiptRef', 'approvalStatus', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'orgId', 'date', 'category', 'description', 'crewId', 'siteId', 'amount', 'receiptRef', 'submittedByUid', 'approvalStatus', 'updatedAt'])
-        && isValidId(data.id)
-        && data.orgId == 'vigiaops_main'
-        && isValidDate(data.date)
-        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
-        && data.description is string && data.description.size() >= 1 && data.description.size() <= 300
-        && data.amount is number && data.amount >= 0
-        && data.receiptRef is string && data.receiptRef.size() <= 80
-        && data.approvalStatus in ['pendiente', 'aprobado', 'rechazado']
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidSparePart(data) {
-      return data.keys().hasAll(['id', 'orgId', 'sku', 'name', 'category', 'quantity', 'minStock', 'unit', 'unitCost', 'warehouseBin', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'orgId', 'sku', 'name', 'category', 'quantity', 'minStock', 'unit', 'unitCost', 'warehouseBin', 'updatedAt'])
-        && isValidId(data.id)
-        && data.orgId == 'vigiaops_main'
-        && data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 60
-        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
-        && data.category is string && data.category.size() <= 60
-        && data.quantity is number && data.quantity >= 0
-        && data.minStock is number && data.minStock >= 0
-        && data.unit is string && data.unit.size() <= 32
-        && data.unitCost is number && data.unitCost >= 0
-        && data.warehouseBin is string && data.warehouseBin.size() <= 40
-        && data.updatedAt is timestamp;
-    }
-
-    // ─── Collection Rules ──────────────────────────────────────────────────
-
-    // 1. Operational user profiles (no PII)
+    // ─── 1. Operational User Profiles ──────────────────────────────────────
     match /users/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isActiveMember());
-      allow list: if isSignedIn() && resource.data.orgId == 'vigiaops_main' && (resource.data.uid == request.auth.uid || isActiveMember());
+      function isValidUser(data) {
+        return data.keys().hasAll([
+            'uid', 'orgId', 'displayName', 'role', 'status', 'isPermanentCreator',
+            'crewId', 'specialties', 'shiftStart', 'shiftEnd', 'createdAt', 'updatedAt'
+          ])
+          && data.keys().hasOnly([
+            'uid', 'orgId', 'displayName', 'username', 'rut', 'jobTitle', 'role', 'status', 'isPermanentCreator',
+            'crewId', 'specialties', 'shiftStart', 'shiftEnd', 'authMethod',
+            'hasPasswordConfigured', 'mustChangePassword', 'passwordUpdatedAt',
+            'inviteId', 'createdAt', 'updatedAt'
+          ])
+          && isValidId(data.uid) && isValidId(data.orgId)
+          && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+          && (!('username' in data) || (data.username is string && data.username.size() <= 40))
+          && (!('rut' in data) || (data.rut is string && data.rut.size() <= 24))
+          && (!('jobTitle' in data) || (data.jobTitle is string && data.jobTitle.size() <= 100))
+          && data.role in ['superadmin', 'admin', 'supervisor', 'operario']
+          && data.status in ['activo', 'pendiente', 'suspendido']
+          && data.isPermanentCreator is bool
+          && data.crewId is string && data.crewId.size() <= 128
+          && data.specialties is list && data.specialties.size() <= 10
+          && data.shiftStart is string && data.shiftStart.size() == 5
+          && data.shiftEnd is string && data.shiftEnd.size() == 5
+          && (!('authMethod' in data) || data.authMethod in ['google', 'usuario_clave', 'google_y_clave'])
+          && (!('hasPasswordConfigured' in data) || data.hasPasswordConfigured is bool)
+          && (!('mustChangePassword' in data) || data.mustChangePassword is bool)
+          && (!('passwordUpdatedAt' in data) || (data.passwordUpdatedAt is string && data.passwordUpdatedAt.size() <= 60))
+          && (!('inviteId' in data) || (data.inviteId is string && data.inviteId.size() <= 128))
+          && data.createdAt is timestamp && data.updatedAt is timestamp;
+      }
 
-      allow create: if isSignedIn() && isValidId(userId) && isValidUserProfile(incoming())
-        && incoming().uid == userId
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
+      function hasValidInvite(data) {
+        let invPath = /databases/$(database)/documents/invitations/$(data.inviteId);
+        return 'inviteId' in data && isValidId(data.inviteId) && exists(invPath)
+          && get(invPath).data.email == request.auth.token.email
+          && get(invPath).data.status == 'pendiente'
+          && get(invPath).data.orgId == data.orgId
+          && get(invPath).data.role == data.role
+          && get(invPath).data.crewId == data.crewId;
+      }
+
+      allow read: if isSignedIn() && (
+        request.auth.uid == userId
+        || isSuper()
+        || (resource != null && hasTenantRole(resource.data.orgId, ['admin', 'supervisor', 'operario']))
+      );
+
+      allow create: if isSignedIn() && isValidId(userId) && isValidUser(request.resource.data)
+        && request.resource.data.uid == userId
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
         && (
-          // Permanent founder bootstrap
-          (isFounder() && isOwner(userId) && incoming().role == 'superadmin' && incoming().status == 'activo' && incoming().isPermanentCreator == true)
-          // Superadmin creating any operational profile
-          || isSuperadmin()
-          // Admin creating supervisor/operario records only
-          || (isAdmin() && incoming().role in ['supervisor', 'operario'] && incoming().isPermanentCreator == false)
-          // Invited user claiming their pre-assigned role atomically
-          || (isOwner(userId) && 'inviteId' in incoming() && incoming().status == 'activo' && incoming().isPermanentCreator == false && hasValidPendingInvite(incoming().inviteId, incoming().role, incoming().crewId))
-          // Self-registration without invite locked to operario + pendiente (no privilege escalation)
-          || (isOwner(userId) && incoming().role == 'operario' && incoming().status == 'pendiente' && incoming().isPermanentCreator == false)
+          (isFounder() && request.auth.uid == userId && request.resource.data.role == 'superadmin' && request.resource.data.status == 'activo' && request.resource.data.isPermanentCreator == true)
+          || isSuper()
+          || (hasTenantRole(request.resource.data.orgId, ['admin']) && request.resource.data.role in ['supervisor', 'operario'] && request.resource.data.isPermanentCreator == false)
+          || (request.auth.uid == userId && request.resource.data.status == 'activo' && request.resource.data.isPermanentCreator == false && hasValidInvite(request.resource.data))
+          || (request.auth.uid == userId && request.resource.data.orgId == 'demo_publica' && request.resource.data.role == 'operario' && request.resource.data.status == 'pendiente' && request.resource.data.isPermanentCreator == false)
         );
 
-      allow update: if isSignedIn() && isValidId(userId) && isValidUserProfile(incoming())
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        // Protect permanent creators from downgrade or suspension
-        && (!existing().isPermanentCreator || (incoming().role == 'superadmin' && incoming().status == 'activo' && incoming().isPermanentCreator == true))
+      allow update: if isSignedIn() && isValidId(userId) && isValidUser(request.resource.data)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && (!resource.data.isPermanentCreator || (request.resource.data.role == 'superadmin' && request.resource.data.status == 'activo' && request.resource.data.isPermanentCreator == true))
         && (
-          // Superadmin full management
-          (isSuperadmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'crewId', 'specialties', 'shiftStart', 'shiftEnd', 'updatedAt']))
-          // Admin managing non-superadmin users
-          || (isAdmin() && existing().role != 'superadmin' && incoming().role in ['supervisor', 'operario'] && incoming().isPermanentCreator == false && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'crewId', 'specialties', 'shiftStart', 'shiftEnd', 'updatedAt']))
-          // Supervisor reassigning operario crew/shift only
-          || (isSupervisor() && existing().role == 'operario' && incoming().role == 'operario' && incoming().diff(existing()).affectedKeys().hasOnly(['crewId', 'shiftStart', 'shiftEnd', 'specialties', 'updatedAt']))
-          // Founder self-reconciliation if profile existed before permanent creator grant
-          || (isFounder() && isOwner(userId) && incoming().role == 'superadmin' && incoming().status == 'activo' && incoming().isPermanentCreator == true && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'isPermanentCreator', 'updatedAt']))
-          // Self updating own displayName only
-          || (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+          (isSuper() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['orgId', 'displayName', 'username', 'rut', 'jobTitle', 'role', 'status', 'crewId', 'specialties', 'shiftStart', 'shiftEnd', 'authMethod', 'hasPasswordConfigured', 'mustChangePassword', 'passwordUpdatedAt', 'updatedAt']))
+          || (hasTenantRole(resource.data.orgId, ['admin']) && request.resource.data.orgId == resource.data.orgId && resource.data.role != 'superadmin' && request.resource.data.role in ['supervisor', 'operario'] && request.resource.data.isPermanentCreator == false && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'username', 'rut', 'jobTitle', 'role', 'status', 'crewId', 'specialties', 'shiftStart', 'shiftEnd', 'authMethod', 'hasPasswordConfigured', 'mustChangePassword', 'passwordUpdatedAt', 'updatedAt']))
+          || (hasTenantRole(resource.data.orgId, ['supervisor']) && request.resource.data.orgId == resource.data.orgId && resource.data.role == 'operario' && request.resource.data.role == 'operario' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['crewId', 'shiftStart', 'shiftEnd', 'specialties', 'updatedAt']))
+          || (isFounder() && request.auth.uid == userId && request.resource.data.role == 'superadmin' && request.resource.data.status == 'activo' && request.resource.data.isPermanentCreator == true && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'status', 'isPermanentCreator', 'updatedAt']))
+          || (request.auth.uid == userId && request.resource.data.orgId == resource.data.orgId && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'updatedAt']))
         );
 
-      allow delete: if isSuperadmin() && isValidId(userId) && !existing().isPermanentCreator;
+      allow delete: if isSuper() && isValidId(userId) && !resource.data.isPermanentCreator;
 
-      // Isolated PII subcollection (strict owner or admin/superadmin only)
+      // Isolated PII subcollection (strict owner, same-company Admin, or Platform Superadmin)
       match /private/{docId} {
-        allow get: if isSignedIn() && isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        function canAccessPrivate() {
+          let targetPath = /databases/$(database)/documents/users/$(userId);
+          return isSignedIn() && (
+            request.auth.uid == userId
+            || (exists(targetPath) && hasTenantRole(get(targetPath).data.orgId, ['admin']))
+          );
+        }
+
+        allow get: if isValidId(userId) && isValidId(docId) && canAccessPrivate();
         allow list: if false;
-        allow create: if isSignedIn() && isValidId(userId) && isValidId(docId) && isValidPrivateContact(incoming())
-          && incoming().uid == userId
-          && incoming().updatedAt == request.time
-          && (isOwner(userId) || isAdmin());
-        allow update: if isSignedIn() && isValidId(userId) && isValidId(docId) && isValidPrivateContact(incoming())
-          && incoming().uid == existing().uid
-          && incoming().updatedAt == request.time
-          && (isOwner(userId) || isAdmin())
-          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'emergencyContact', 'updatedAt']);
-        allow delete: if isSuperadmin() && isValidId(userId) && isValidId(docId);
+        allow create: if isValidId(userId) && isValidId(docId) && canAccessPrivate()
+          && request.resource.data.keys().hasAll(['uid', 'email', 'updatedAt'])
+          && request.resource.data.keys().hasOnly(['uid', 'email', 'phone', 'emergencyContact', 'updatedAt'])
+          && request.resource.data.uid == userId
+          && request.resource.data.email is string && request.resource.data.email.size() >= 3 && request.resource.data.email.size() <= 200
+          && request.resource.data.updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(docId) && canAccessPrivate()
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['email', 'phone', 'emergencyContact', 'updatedAt']);
+        allow delete: if isSuper() && isValidId(userId) && isValidId(docId);
       }
     }
 
-    // 2. Role invitations
+    // ─── 2. Tenant-Bound Role Invitations ──────────────────────────────────
     match /invitations/{inviteId} {
-      allow get: if isSignedIn() && isValidId(inviteId) && (existing().email == request.auth.token.email || isAdmin());
-      allow list: if isSignedIn() && resource.data.orgId == 'vigiaops_main' && (resource.data.email == request.auth.token.email || isAdmin());
+      allow read: if isSignedIn() && (
+        resource.data.email == request.auth.token.email
+        || hasTenantRole(resource.data.orgId, ['admin'])
+      );
 
-      allow create: if isSignedIn() && isValidId(inviteId) && isValidInvitation(incoming())
-        && incoming().invitedByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && (isSuperadmin() || (isAdmin() && incoming().role in ['supervisor', 'operario']));
+      allow create: if isSignedIn() && isValidId(inviteId)
+        && request.resource.data.keys().hasAll(['orgId', 'email', 'displayName', 'role', 'crewId', 'specialties', 'shiftStart', 'shiftEnd', 'status', 'invitedByUid', 'createdAt', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['orgId', 'email', 'displayName', 'role', 'crewId', 'specialties', 'shiftStart', 'shiftEnd', 'status', 'invitedByUid', 'createdAt', 'updatedAt'])
+        && request.resource.data.invitedByUid == request.auth.uid
+        && request.resource.data.status in ['pendiente', 'aceptada', 'revocada']
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && (isSuper() || (hasTenantRole(request.resource.data.orgId, ['admin']) && request.resource.data.role in ['supervisor', 'operario']));
 
-      allow update: if isSignedIn() && isValidId(inviteId) && isValidInvitation(incoming())
-        && incoming().invitedByUid == existing().invitedByUid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+      allow update: if isSignedIn() && isValidId(inviteId)
+        && request.resource.data.orgId == resource.data.orgId
+        && request.resource.data.invitedByUid == resource.data.invitedByUid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
         && (
-          (isSuperadmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'crewId', 'specialties', 'shiftStart', 'shiftEnd', 'status', 'updatedAt']))
-          || (isAdmin() && existing().role != 'superadmin' && incoming().role in ['supervisor', 'operario'] && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'crewId', 'specialties', 'shiftStart', 'shiftEnd', 'status', 'updatedAt']))
-          || (existing().email == request.auth.token.email && existing().status == 'pendiente' && incoming().status == 'aceptada' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          (isSuper() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'role', 'crewId', 'specialties', 'shiftStart', 'shiftEnd', 'status', 'updatedAt']))
+          || (hasTenantRole(resource.data.orgId, ['admin']) && resource.data.role != 'superadmin' && request.resource.data.role in ['supervisor', 'operario'] && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'role', 'crewId', 'specialties', 'shiftStart', 'shiftEnd', 'status', 'updatedAt']))
+          || (resource.data.email == request.auth.token.email && resource.data.status == 'pendiente' && request.resource.data.status == 'aceptada' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']))
         );
 
-      allow delete: if isSuperadmin() && isValidId(inviteId);
+      allow delete: if isSuper() && isValidId(inviteId);
     }
 
-    // 3. Client sites
-    match /sites/{siteId} {
-      allow get: if isActiveMember() && isValidId(siteId);
-      allow list: if isSignedIn() && resource.data.orgId == 'vigiaops_main' && isActiveMember();
-      allow create: if isSupervisor() && isValidId(siteId) && isValidSite(incoming()) && incoming().id == siteId && incoming().updatedAt == request.time;
-      allow update: if isSupervisor() && isValidId(siteId) && isValidSite(incoming())
-        && incoming().id == existing().id
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'venueType', 'sector', 'address', 'contactName', 'contactPhone', 'accessNotes', 'position', 'placeId', 'updatedAt']);
-      allow delete: if isAdmin() && isValidId(siteId);
-    }
+    // ─── 3. Multi-Tenant Company Workspaces (Strictly Isolated) ────────────
+    match /companies/{companyId} {
+      allow get: if isSignedIn() && isValidId(companyId) && (
+        isSuper()
+        || companyId == 'demo_publica'
+        || (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.orgId == companyId)
+      );
+      allow list: if isSuper() && request.query.limit <= 100;
 
-    // 4. Crews / Teams
-    match /crews/{crewId} {
-      allow get: if isActiveMember() && isValidId(crewId);
-      allow list: if isSignedIn() && resource.data.orgId == 'vigiaops_main' && isActiveMember();
-      allow create: if isSupervisor() && isValidId(crewId) && isValidCrew(incoming()) && incoming().id == crewId && incoming().updatedAt == request.time;
-      allow update: if isSignedIn() && isValidId(crewId) && isValidCrew(incoming())
-        && incoming().id == existing().id
-        && incoming().updatedAt == request.time
+      allow create: if isSuper() && isValidId(companyId)
+        && request.resource.data.id == companyId
+        && request.resource.data.createdByUid == request.auth.uid
+        && request.resource.data.status in ['activa', 'suspendida']
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isSignedIn() && isValidId(companyId)
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.createdByUid == resource.data.createdByUid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
         && (
-          (isSupervisor() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'leadUid', 'leadName', 'memberUids', 'members', 'vehiclePlate', 'specialties', 'status', 'shiftStart', 'shiftEnd', 'currentPosition', 'currentZoneLabel', 'phone', 'updatedAt']))
-          || (isActiveMember() && request.auth.uid in existing().memberUids && incoming().diff(existing()).affectedKeys().hasOnly(['currentPosition', 'currentZoneLabel', 'status', 'updatedAt']))
-        );
-      allow delete: if isAdmin() && isValidId(crewId);
-    }
-
-    // 5. Work orders & schedules
-    match /workOrders/{workOrderId} {
-      allow get: if isActiveMember() && isValidId(workOrderId) && (isSupervisor() || request.auth.uid in existing().assignedMemberUids);
-      allow list: if isSignedIn() && resource.data.orgId == 'vigiaops_main' && (request.auth.uid in resource.data.assignedMemberUids || isSupervisor());
-
-      allow create: if isSupervisor() && isValidId(workOrderId) && isValidWorkOrder(incoming())
-        && incoming().id == workOrderId
-        && incoming().updatedAt == request.time;
-
-      allow update: if isSignedIn() && isValidId(workOrderId) && isValidWorkOrder(incoming())
-        && incoming().id == existing().id
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (
-          // Supervisor / Admin / Superadmin full operational update (including overriding terminal state)
-          (isSupervisor() && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'siteId', 'assetId', 'category', 'priority', 'status', 'assignedCrewId', 'assignedMemberUids', 'assignmentMode', 'scheduledDate', 'scheduledTime', 'estimatedDurationMin', 'estimatedArrivalMin', 'completedAt', 'photos', 'permit', 'laborCost', 'partsCost', 'updatedAt']))
-          // Operario assigned to order: only field progress while not terminally Completed
-          || (isActiveMember() && existing().status != 'Completada' && request.auth.uid in existing().assignedMemberUids && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedAt', 'photos', 'permit', 'updatedAt']))
+          (isSuper() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'codePrefix', 'sector', 'currency', 'timezone', 'accentColor', 'status', 'visibility', 'adminEmail', 'adminName', 'updatedAt']))
+          || (hasTenantRole(companyId, ['admin']) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'codePrefix', 'sector', 'currency', 'timezone', 'accentColor', 'updatedAt']))
         );
 
-      allow delete: if isAdmin() && isValidId(workOrderId);
-    }
+      allow delete: if isSuper() && isValidId(companyId) && !(companyId in ['demo_publica', 'emp_ac_montelec']);
 
-    // 6. Store assets (QR / barcode)
-    match /assets/{assetId} {
-      allow get: if isActiveMember() && isValidId(assetId);
-      allow list: if isSignedIn() && resource.data.orgId == 'vigiaops_main' && isActiveMember();
-      allow create: if isSupervisor() && isValidId(assetId) && isValidAsset(incoming()) && incoming().id == assetId && incoming().updatedAt == request.time;
-      allow update: if isSignedIn() && isValidId(assetId) && isValidAsset(incoming())
-        && incoming().id == existing().id
-        && incoming().updatedAt == request.time
-        && (
-          (isSupervisor() && incoming().diff(existing()).affectedKeys().hasOnly(['qrCode', 'barcode', 'siteId', 'name', 'category', 'zoneInsideStore', 'brandModel', 'serialNumber', 'inspectionIntervalDays', 'lastInspectionDate', 'nextInspectionDate', 'criticality', 'photoUrl', 'history', 'updatedAt']))
-          || (isActiveMember() && incoming().diff(existing()).affectedKeys().hasOnly(['lastInspectionDate', 'nextInspectionDate', 'history', 'updatedAt']))
-        );
-      allow delete: if isAdmin() && isValidId(assetId);
-    }
+      // Client organizations (mandantes)
+      match /clients/{clientId} {
+        function isValidClient(data) {
+          return data.keys().hasAll(['id', 'orgId', 'name', 'code', 'status', 'updatedAt'])
+            && data.keys().hasOnly([
+              'id', 'orgId', 'name', 'code', 'logoUrl', 'accentColor', 'primaryContactName',
+              'primaryContactEmail', 'primaryContactPhone', 'zonalManagerName',
+              'requiresAccessRoster', 'accessLeadDays', 'notes', 'status', 'createdAt', 'updatedAt'
+            ])
+            && isValidId(data.id)
+            && data.orgId == companyId
+            && data.name is string && data.name.size() >= 2 && data.name.size() <= 140
+            && data.code is string && data.code.size() >= 1 && data.code.size() <= 20
+            && (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 120000))
+            && data.status in ['activo', 'inactivo']
+            && data.updatedAt == request.time;
+        }
 
-    // 7. Workshop tools (QR custody)
-    match /tools/{toolId} {
-      allow get: if isActiveMember() && isValidId(toolId);
-      allow list: if isSignedIn() && resource.data.orgId == 'vigiaops_main' && isActiveMember();
-      allow create: if isSupervisor() && isValidId(toolId) && isValidTool(incoming()) && incoming().id == toolId && incoming().updatedAt == request.time;
-      allow update: if isSignedIn() && isValidId(toolId) && isValidTool(incoming())
-        && incoming().id == existing().id
-        && incoming().updatedAt == request.time
-        && (
-          (isSupervisor() && incoming().diff(existing()).affectedKeys().hasOnly(['qrCode', 'name', 'category', 'serialNumber', 'replacementValue', 'status', 'assignedCrewId', 'assignedWorkOrderId', 'assignedSiteName', 'checkedOutAt', 'expectedReturnAt', 'lastCondition', 'custodyHistory', 'updatedAt']))
-          || (isActiveMember() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'assignedCrewId', 'assignedWorkOrderId', 'assignedSiteName', 'checkedOutAt', 'expectedReturnAt', 'lastCondition', 'custodyHistory', 'updatedAt']))
-        );
-      allow delete: if isAdmin() && isValidId(toolId);
-    }
+        allow read: if hasTenantRole(companyId, ['admin', 'supervisor', 'operario']);
+        allow create: if hasTenantRole(companyId, ['admin', 'supervisor']) && isValidId(clientId)
+          && isValidClient(request.resource.data)
+          && request.resource.data.id == clientId;
+        allow update: if hasTenantRole(companyId, ['admin', 'supervisor']) && isValidId(clientId)
+          && isValidClient(request.resource.data)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'code', 'logoUrl', 'accentColor', 'primaryContactName', 'primaryContactEmail', 'primaryContactPhone', 'zonalManagerName', 'requiresAccessRoster', 'accessLeadDays', 'notes', 'status', 'updatedAt']);
+        allow delete: if hasTenantRole(companyId, ['admin']) && isValidId(clientId);
+      }
 
-    // 8. Attendance & GPS check-in logs
-    match /attendanceLogs/{logId} {
-      allow get: if isActiveMember() && isValidId(logId) && (isSupervisor() || existing().userId == request.auth.uid);
-      allow list: if isSignedIn() && resource.data.orgId == 'vigiaops_main' && (resource.data.userId == request.auth.uid || isSupervisor());
+      // Company configuration (configurable checklist templates & custom OT fields)
+      match /config/{configId} {
+        allow read: if hasTenantRole(companyId, ['admin', 'supervisor', 'operario']);
+        allow create: if hasTenantRole(companyId, ['admin']) && isValidId(configId)
+          && request.resource.data.id == configId && request.resource.data.orgId == companyId
+          && request.resource.data.nextOtFolio is number && request.resource.data.nextOtFolio >= 1
+          && request.resource.data.templates is list && request.resource.data.templates.size() <= 12
+          && request.resource.data.customOtFields is list && request.resource.data.customOtFields.size() <= 40
+          && request.resource.data.updatedAt == request.time;
+        allow update: if isValidId(configId)
+          && request.resource.data.id == resource.data.id && request.resource.data.orgId == companyId
+          && request.resource.data.nextOtFolio is number && request.resource.data.nextOtFolio >= 1
+          && request.resource.data.templates is list && request.resource.data.templates.size() <= 12
+          && request.resource.data.customOtFields is list && request.resource.data.customOtFields.size() <= 40
+          && request.resource.data.updatedAt == request.time
+          && (
+            hasTenantRole(companyId, ['admin'])
+            || (hasTenantRole(companyId, ['supervisor']) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nextOtFolio', 'updatedAt']))
+          );
+        allow delete: if isSuper() && isValidId(configId);
+      }
 
-      allow create: if isActiveMember() && isValidId(logId) && isValidAttendanceLog(incoming())
-        && incoming().id == logId
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && (incoming().userId == request.auth.uid || isSupervisor());
+      // Client sites
+      match /sites/{siteId} {
+        allow read: if hasTenantRole(companyId, ['admin', 'supervisor', 'operario']);
+        allow create: if hasTenantRole(companyId, ['admin', 'supervisor']) && isValidId(siteId)
+          && request.resource.data.id == siteId && request.resource.data.orgId == companyId
+          && request.resource.data.updatedAt == request.time;
+        allow update: if hasTenantRole(companyId, ['admin', 'supervisor']) && isValidId(siteId)
+          && request.resource.data.id == resource.data.id && request.resource.data.orgId == companyId
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['clientId', 'code', 'storeCode', 'name', 'venueType', 'sector', 'address', 'contactName', 'contactPhone', 'zonalManager', 'accessLeadDays', 'accessNotes', 'position', 'placeId', 'updatedAt']);
+        allow delete: if hasTenantRole(companyId, ['admin']) && isValidId(siteId);
+      }
 
-      allow update: if isActiveMember() && isValidId(logId) && isValidAttendanceLog(incoming())
-        && incoming().id == existing().id
-        && incoming().userId == existing().userId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (
-          (isSupervisor() && incoming().diff(existing()).affectedKeys().hasOnly(['checkOutTime', 'workedMinutes', 'delayMinutes', 'geoStatus', 'notes', 'updatedAt']))
-          || (existing().userId == request.auth.uid && existing().checkOutTime == '' && incoming().diff(existing()).affectedKeys().hasOnly(['checkOutTime', 'workedMinutes', 'notes', 'updatedAt']))
-        );
+      // Crews / teams
+      match /crews/{crewId} {
+        allow read: if hasTenantRole(companyId, ['admin', 'supervisor', 'operario']);
+        allow create: if hasTenantRole(companyId, ['admin', 'supervisor']) && isValidId(crewId)
+          && request.resource.data.id == crewId && request.resource.data.orgId == companyId
+          && request.resource.data.updatedAt == request.time;
+        allow update: if isValidId(crewId)
+          && request.resource.data.id == resource.data.id && request.resource.data.orgId == companyId
+          && request.resource.data.updatedAt == request.time
+          && (
+            (hasTenantRole(companyId, ['admin', 'supervisor']) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'leadUid', 'leadName', 'memberUids', 'members', 'vehiclePlate', 'specialties', 'status', 'shiftStart', 'shiftEnd', 'currentPosition', 'currentZoneLabel', 'phone', 'updatedAt']))
+            || (hasTenantRole(companyId, ['operario']) && request.auth.uid in resource.data.memberUids && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['currentPosition', 'currentZoneLabel', 'status', 'updatedAt']))
+          );
+        allow delete: if hasTenantRole(companyId, ['admin']) && isValidId(crewId);
+      }
 
-      allow delete: if isAdmin() && isValidId(logId);
-    }
+      // Work orders & schedules
+      match /workOrders/{workOrderId} {
+        allow read: if hasTenantRole(companyId, ['admin', 'supervisor'])
+          || (hasTenantRole(companyId, ['operario']) && request.auth.uid in resource.data.assignedMemberUids);
+        allow create: if hasTenantRole(companyId, ['admin', 'supervisor']) && isValidId(workOrderId)
+          && request.resource.data.id == workOrderId && request.resource.data.orgId == companyId
+          && request.resource.data.updatedAt == request.time;
+        allow update: if isValidId(workOrderId)
+          && request.resource.data.id == resource.data.id && request.resource.data.orgId == companyId
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.updatedAt == request.time
+          && (
+            (hasTenantRole(companyId, ['admin', 'supervisor']) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'description', 'siteId', 'assetId', 'sourceReportId', 'sourceOtFolio', 'category', 'serviceType', 'otFolio', 'purchaseOrderNumber', 'quoteNumber', 'accessRosterSentAt', 'accessRosterSentBy', 'priority', 'status', 'assignedCrewId', 'assignedMemberUids', 'assignmentMode', 'scheduledDate', 'scheduledTime', 'estimatedDurationMin', 'estimatedArrivalMin', 'completedAt', 'photos', 'permit', 'laborCost', 'partsCost', 'technicalClosure', 'updatedAt']))
+            || (hasTenantRole(companyId, ['operario']) && resource.data.status != 'Completada' && request.auth.uid in resource.data.assignedMemberUids && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'completedAt', 'photos', 'permit', 'partsCost', 'updatedAt']) && (!('partsCost' in request.resource.data) || (request.resource.data.partsCost is number && request.resource.data.partsCost >= 0)))
+          );
+        allow delete: if hasTenantRole(companyId, ['admin']) && isValidId(workOrderId);
+      }
 
-    // 9. Approval requests (permits, expenses, schedule changes)
-    match /approvalRequests/{requestId} {
-      allow get: if isActiveMember() && isValidId(requestId) && (isSupervisor() || existing().requestedByUid == request.auth.uid);
-      allow list: if isSignedIn() && resource.data.orgId == 'vigiaops_main' && (resource.data.requestedByUid == request.auth.uid || isSupervisor());
+      // Store assets
+      match /assets/{assetId} {
+        allow read: if hasTenantRole(companyId, ['admin', 'supervisor', 'operario']);
+        allow create: if hasTenantRole(companyId, ['admin', 'supervisor', 'operario']) && isValidId(assetId)
+          && request.resource.data.id == assetId && request.resource.data.orgId == companyId
+          && request.resource.data.updatedAt == request.time;
+        allow update: if isValidId(assetId)
+          && request.resource.data.id == resource.data.id && request.resource.data.orgId == companyId
+          && request.resource.data.updatedAt == request.time
+          && (
+            (hasTenantRole(companyId, ['admin', 'supervisor']) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qrCode', 'barcode', 'siteId', 'name', 'category', 'zoneInsideStore', 'brandModel', 'serialNumber', 'shutterSpecs', 'inspectionIntervalDays', 'lastInspectionDate', 'nextInspectionDate', 'criticality', 'photoUrl', 'history', 'updatedAt']))
+            || (hasTenantRole(companyId, ['operario']) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['shutterSpecs', 'lastInspectionDate', 'nextInspectionDate', 'history', 'updatedAt']))
+          );
+        allow delete: if hasTenantRole(companyId, ['admin']) && isValidId(assetId);
+      }
 
-      allow create: if isActiveMember() && isValidId(requestId) && isValidApprovalRequest(incoming())
-        && incoming().id == requestId
-        && incoming().requestedByUid == request.auth.uid
-        && incoming().status == 'pendiente'
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+      // Workshop tools
+      match /tools/{toolId} {
+        allow read: if hasTenantRole(companyId, ['admin', 'supervisor', 'operario']);
+        allow create: if hasTenantRole(companyId, ['admin', 'supervisor']) && isValidId(toolId)
+          && request.resource.data.id == toolId && request.resource.data.orgId == companyId
+          && request.resource.data.updatedAt == request.time;
+        allow update: if isValidId(toolId)
+          && request.resource.data.id == resource.data.id && request.resource.data.orgId == companyId
+          && request.resource.data.updatedAt == request.time
+          && (
+            (hasTenantRole(companyId, ['admin', 'supervisor']) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qrCode', 'name', 'category', 'serialNumber', 'replacementValue', 'status', 'assignedCrewId', 'assignedWorkOrderId', 'assignedSiteName', 'checkedOutAt', 'expectedReturnAt', 'lastCondition', 'custodyHistory', 'updatedAt']))
+            || (hasTenantRole(companyId, ['operario']) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'assignedCrewId', 'assignedWorkOrderId', 'assignedSiteName', 'checkedOutAt', 'expectedReturnAt', 'lastCondition', 'custodyHistory', 'updatedAt']))
+          );
+        allow delete: if hasTenantRole(companyId, ['admin']) && isValidId(toolId);
+      }
 
-      allow update: if isSupervisor() && isValidId(requestId) && isValidApprovalRequest(incoming())
-        && incoming().id == existing().id
-        && incoming().requestedByUid == existing().requestedByUid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (existing().status == 'pendiente' || isAdmin())
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedByUid', 'reviewedByName', 'reviewNotes', 'updatedAt']);
+      // Attendance & GPS logs
+      match /attendanceLogs/{logId} {
+        allow read: if hasTenantRole(companyId, ['admin', 'supervisor'])
+          || (hasTenantRole(companyId, ['operario']) && resource.data.userId == request.auth.uid);
+        allow create: if hasTenantRole(companyId, ['admin', 'supervisor', 'operario']) && isValidId(logId)
+          && request.resource.data.id == logId && request.resource.data.orgId == companyId
+          && request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time
+          && (request.resource.data.userId == request.auth.uid || hasTenantRole(companyId, ['admin', 'supervisor']));
+        allow update: if isValidId(logId)
+          && request.resource.data.id == resource.data.id && request.resource.data.orgId == companyId
+          && request.resource.data.userId == resource.data.userId
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.updatedAt == request.time
+          && (
+            (hasTenantRole(companyId, ['admin', 'supervisor']) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['checkOutTime', 'workedMinutes', 'delayMinutes', 'geoStatus', 'notes', 'updatedAt']))
+            || (hasTenantRole(companyId, ['operario']) && resource.data.userId == request.auth.uid && resource.data.checkOutTime == '' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['checkOutTime', 'workedMinutes', 'notes', 'updatedAt']))
+          );
+        allow delete: if hasTenantRole(companyId, ['admin']) && isValidId(logId);
+      }
 
-      allow delete: if isAdmin() && isValidId(requestId);
-    }
+      // Approval requests
+      match /approvalRequests/{requestId} {
+        allow read: if hasTenantRole(companyId, ['admin', 'supervisor'])
+          || (hasTenantRole(companyId, ['operario']) && resource.data.requestedByUid == request.auth.uid);
+        allow create: if hasTenantRole(companyId, ['admin', 'supervisor', 'operario']) && isValidId(requestId)
+          && request.resource.data.id == requestId && request.resource.data.orgId == companyId
+          && request.resource.data.requestedByUid == request.auth.uid
+          && request.resource.data.status == 'pendiente'
+          && request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time;
+        allow update: if hasTenantRole(companyId, ['admin', 'supervisor']) && isValidId(requestId)
+          && request.resource.data.id == resource.data.id && request.resource.data.orgId == companyId
+          && request.resource.data.requestedByUid == resource.data.requestedByUid
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.updatedAt == request.time
+          && (resource.data.status == 'pendiente' || hasTenantRole(companyId, ['admin']))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewedByUid', 'reviewedByName', 'reviewNotes', 'updatedAt']);
+        allow delete: if hasTenantRole(companyId, ['admin']) && isValidId(requestId);
+      }
 
-    // 10. Immutable Audit Logs (append-only)
-    match /auditLogs/{logId} {
-      allow get: if isSupervisor() && isValidId(logId);
-      allow list: if isSignedIn() && resource.data.orgId == 'vigiaops_main' && isSupervisor();
-      allow create: if isActiveMember() && isValidId(logId) && isValidAuditLog(incoming()) && incoming().id == logId;
-      allow update, delete: if false;
-    }
+      // Immutable audit trail (append-only)
+      match /auditLogs/{logId} {
+        allow read: if hasTenantRole(companyId, ['admin', 'supervisor']);
+        allow create: if hasTenantRole(companyId, ['admin', 'supervisor', 'operario']) && isValidId(logId)
+          && request.resource.data.id == logId && request.resource.data.orgId == companyId
+          && request.resource.data.actorUid == request.auth.uid
+          && request.resource.data.createdAt == request.time;
+        allow update, delete: if false;
+      }
 
-    // 11. Invoices (Strictly Admin & Superadmin only)
-    match /invoices/{invoiceId} {
-      allow get: if isAdmin() && isValidId(invoiceId);
-      allow list: if isSignedIn() && resource.data.orgId == 'vigiaops_main' && isAdmin();
-      allow create: if isAdmin() && isValidId(invoiceId) && isValidInvoice(incoming()) && incoming().id == invoiceId && incoming().updatedAt == request.time;
-      allow update: if isAdmin() && isValidId(invoiceId) && isValidInvoice(incoming())
-        && incoming().id == existing().id
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'items', 'dueDate', 'taxRate', 'updatedAt']);
-      allow delete: if isSuperadmin() && isValidId(invoiceId);
-    }
+      // Invoices (Strictly Company Admin & Platform Superadmin)
+      match /invoices/{invoiceId} {
+        allow read: if hasTenantRole(companyId, ['admin']);
+        allow create: if hasTenantRole(companyId, ['admin']) && isValidId(invoiceId)
+          && request.resource.data.id == invoiceId && request.resource.data.orgId == companyId
+          && request.resource.data.updatedAt == request.time;
+        allow update: if hasTenantRole(companyId, ['admin']) && isValidId(invoiceId)
+          && request.resource.data.id == resource.data.id && request.resource.data.orgId == companyId
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'items', 'dueDate', 'taxRate', 'purchaseOrderNumber', 'quoteNumber', 'otFolio', 'updatedAt']);
+        allow delete: if isSuper() && isValidId(invoiceId);
+      }
 
-    // 12. Expenses (Admin/Supervisor review; Operarios can submit pending field expense)
-    match /expenses/{expenseId} {
-      allow get: if isActiveMember() && isValidId(expenseId) && (isSupervisor() || existing().submittedByUid == request.auth.uid);
-      allow list: if isSignedIn() && resource.data.orgId == 'vigiaops_main' && (resource.data.submittedByUid == request.auth.uid || isSupervisor());
-      allow create: if isActiveMember() && isValidId(expenseId) && isValidExpense(incoming())
-        && incoming().id == expenseId
-        && incoming().updatedAt == request.time
-        && (isAdmin() || (incoming().approvalStatus == 'pendiente' && incoming().submittedByUid == request.auth.uid));
-      allow update: if isSupervisor() && isValidId(expenseId) && isValidExpense(incoming())
-        && incoming().id == existing().id
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'description', 'amount', 'category', 'receiptRef', 'updatedAt']);
-      allow delete: if isAdmin() && isValidId(expenseId);
-    }
+      // Expenses
+      match /expenses/{expenseId} {
+        allow read: if hasTenantRole(companyId, ['admin', 'supervisor'])
+          || (hasTenantRole(companyId, ['operario']) && resource.data.submittedByUid == request.auth.uid);
+        allow create: if hasTenantRole(companyId, ['admin', 'supervisor', 'operario']) && isValidId(expenseId)
+          && request.resource.data.id == expenseId && request.resource.data.orgId == companyId
+          && request.resource.data.amount is number && request.resource.data.amount >= 0
+          && (!('workOrderId' in request.resource.data) || isValidId(request.resource.data.workOrderId))
+          && request.resource.data.updatedAt == request.time
+          && (hasTenantRole(companyId, ['admin']) || (request.resource.data.approvalStatus == 'pendiente' && request.resource.data.submittedByUid == request.auth.uid));
+        allow update: if hasTenantRole(companyId, ['admin', 'supervisor']) && isValidId(expenseId)
+          && request.resource.data.id == resource.data.id && request.resource.data.orgId == companyId
+          && (!('workOrderId' in request.resource.data) || isValidId(request.resource.data.workOrderId))
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['approvalStatus', 'description', 'amount', 'category', 'receiptRef', 'workOrderId', 'updatedAt']);
+        allow delete: if hasTenantRole(companyId, ['admin']) && isValidId(expenseId);
+      }
 
-    // 13. Spare parts inventory
-    match /spareParts/{partId} {
-      allow get: if isSupervisor() && isValidId(partId);
-      allow list: if isSignedIn() && resource.data.orgId == 'vigiaops_main' && isSupervisor();
-      allow create: if isAdmin() && isValidId(partId) && isValidSparePart(incoming()) && incoming().id == partId && incoming().updatedAt == request.time;
-      allow update: if isAdmin() && isValidId(partId) && isValidSparePart(incoming())
-        && incoming().id == existing().id
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'minStock', 'unitCost', 'warehouseBin', 'name', 'updatedAt']);
-      allow delete: if isAdmin() && isValidId(partId);
+      // Spare parts inventory
+      match /spareParts/{partId} {
+        allow read: if hasTenantRole(companyId, ['admin', 'supervisor', 'operario']);
+        allow create: if hasTenantRole(companyId, ['admin']) && isValidId(partId)
+          && request.resource.data.id == partId && request.resource.data.orgId == companyId
+          && request.resource.data.quantity is number && request.resource.data.quantity >= 0
+          && (!('lastConsumption' in request.resource.data) || request.resource.data.lastConsumption is map)
+          && request.resource.data.updatedAt == request.time;
+        allow update: if isValidId(partId)
+          && request.resource.data.id == resource.data.id && request.resource.data.orgId == companyId
+          && request.resource.data.quantity is number && request.resource.data.quantity >= 0
+          && (!('lastConsumption' in request.resource.data) || request.resource.data.lastConsumption is map)
+          && request.resource.data.updatedAt == request.time
+          && (
+            (hasTenantRole(companyId, ['admin']) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['quantity', 'minStock', 'unitCost', 'warehouseBin', 'name', 'lastConsumption', 'updatedAt']))
+            || (hasTenantRole(companyId, ['supervisor', 'operario']) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['quantity', 'lastConsumption', 'updatedAt']))
+          );
+        allow delete: if hasTenantRole(companyId, ['admin']) && isValidId(partId);
+      }
+
+      // Spare part replenishment purchase orders
+      match /purchaseOrders/{poId} {
+        function isValidPurchaseOrder(data) {
+          return data.keys().hasAll([
+              'id', 'orgId', 'poNumber', 'supplierName', 'status',
+              'items', 'totalAmount', 'createdAt', 'updatedAt'
+            ])
+            && data.keys().hasOnly([
+              'id', 'orgId', 'poNumber', 'supplierName', 'status',
+              'items', 'totalAmount', 'notes', 'createdAt',
+              'receivedAt', 'receivedBy', 'updatedAt'
+            ])
+            && isValidId(data.id)
+            && data.orgId == companyId
+            && data.poNumber is string && data.poNumber.size() >= 1 && data.poNumber.size() <= 40
+            && data.supplierName is string && data.supplierName.size() >= 1 && data.supplierName.size() <= 160
+            && data.status in ['emitida', 'recibida', 'cancelada']
+            && data.items is list && data.items.size() >= 1 && data.items.size() <= 50 && data.items[0] is map
+            && data.totalAmount is number && data.totalAmount >= 0
+            && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+            && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 60
+            && (!('receivedAt' in data) || (data.receivedAt is string && data.receivedAt.size() <= 60))
+            && (!('receivedBy' in data) || (data.receivedBy is string && data.receivedBy.size() <= 120))
+            && data.updatedAt == request.time;
+        }
+
+        allow read: if hasTenantRole(companyId, ['admin', 'supervisor']);
+        allow create: if hasTenantRole(companyId, ['admin', 'supervisor']) && isValidId(poId)
+          && isValidPurchaseOrder(request.resource.data)
+          && request.resource.data.id == poId
+          && request.resource.data.status == 'emitida';
+        allow update: if hasTenantRole(companyId, ['admin', 'supervisor']) && isValidId(poId)
+          && isValidPurchaseOrder(request.resource.data)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.orgId == resource.data.orgId
+          && request.resource.data.poNumber == resource.data.poNumber
+          && request.resource.data.createdAt == resource.data.createdAt
+          && (resource.data.status == 'emitida' || hasTenantRole(companyId, ['admin']))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'notes', 'receivedAt', 'receivedBy', 'updatedAt']);
+        allow delete: if hasTenantRole(companyId, ['admin']) && isValidId(poId);
+      }
+
+      // Strictly admin-only hashed staff credentials (rejects any plaintext password)
+      match /staffCredentials/{userId} {
+        function isValidStaffCredential(data) {
+          return data.keys().hasAll([
+              'uid', 'orgId', 'username', 'email', 'passwordHash', 'mustChangePassword',
+              'updatedByUid', 'updatedByName', 'updatedAt'
+            ])
+            && data.keys().hasOnly([
+              'uid', 'orgId', 'username', 'email', 'passwordHash', 'mustChangePassword',
+              'updatedByUid', 'updatedByName', 'updatedAt'
+            ])
+            && isValidId(data.uid)
+            && data.orgId == companyId
+            && data.username is string && data.username.size() >= 3 && data.username.size() <= 40
+            && data.email is string && data.email.size() <= 200
+            && data.passwordHash is string && data.passwordHash.size() >= 60 && data.passwordHash.size() <= 220
+            && data.passwordHash.matches('^pbkdf2_sha256\\$[0-9]+\\$[a-f0-9]+\\$[a-f0-9]+$')
+            && data.mustChangePassword is bool
+            && data.updatedByUid == request.auth.uid
+            && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120
+            && data.updatedAt == request.time;
+        }
+
+        allow read: if hasTenantRole(companyId, ['admin']);
+        allow create: if hasTenantRole(companyId, ['admin']) && isValidId(userId) && isValidStaffCredential(request.resource.data) && request.resource.data.uid == userId;
+        allow update: if hasTenantRole(companyId, ['admin']) && isValidId(userId) && isValidStaffCredential(request.resource.data)
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.orgId == companyId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['username', 'email', 'passwordHash', 'mustChangePassword', 'updatedByUid', 'updatedByName', 'updatedAt']);
+        allow delete: if isSuper() && isValidId(userId);
+      }
+
+      // Field execution sheets (22-point checklists, digital OT folios, attendance, signatures)
+      match /fieldReports/{reportId} {
+        function isValidFieldReport(data) {
+          return data.keys().hasAll([
+              'id', 'orgId', 'workOrderId', 'siteId', 'serviceType', 'otFolio',
+              'executionDate', 'status', 'sheets', 'technicianAttendance', 'updatedAt'
+            ])
+            && data.keys().hasOnly([
+              'id', 'orgId', 'workOrderId', 'siteId', 'clientId', 'serviceType', 'otFolio',
+              'physicalFolioPhotoUrl', 'executionDate', 'startTime', 'endTime', 'requestedBy',
+              'purchaseOrderNumber', 'quoteNumber', 'rdmNumber', 'customFieldValues',
+              'technicianAttendance', 'sheets', 'lineItems', 'stagePhotos',
+              'selectedCollagePhotoIds', 'officeReview', 'linkedCorrectiveOrderId', 'appliedPartsUsage',
+              'generalObservations', 'recommendations', 'supervisorSignature',
+              'clientSignaturePrimary', 'clientSignatureSecondary',
+              'closedWithoutClientSignature', 'noClientSignatureReason',
+              'status', 'createdAt', 'updatedAt'
+            ])
+            && isValidId(data.id)
+            && isValidId(data.workOrderId)
+            && isValidId(data.siteId)
+            && data.orgId == companyId
+            && data.serviceType in ['preventiva_cortinas', 'correctiva_emergencia', 'instalacion_nueva', 'ingenieria_electrica']
+            && data.otFolio is string && data.otFolio.size() >= 1 && data.otFolio.size() <= 24
+            && data.executionDate is string && data.executionDate.size() == 10
+            && data.status in ['Borrador', 'En Ejecución', 'Cerrado Técnico']
+            && data.sheets is list && data.sheets.size() <= 12
+            && data.technicianAttendance is list && data.technicianAttendance.size() <= 20
+            && (!('lineItems' in data) || (data.lineItems is list && data.lineItems.size() <= 40))
+            && (!('stagePhotos' in data) || (data.stagePhotos is list && data.stagePhotos.size() <= 20))
+            && (!('selectedCollagePhotoIds' in data) || (data.selectedCollagePhotoIds is list && data.selectedCollagePhotoIds.size() <= 40 && (data.selectedCollagePhotoIds.size() == 0 || data.selectedCollagePhotoIds[0] is string)))
+            && (!('officeReview' in data) || data.officeReview is map)
+            && (!('linkedCorrectiveOrderId' in data) || isValidId(data.linkedCorrectiveOrderId))
+            && (!('appliedPartsUsage' in data) || data.appliedPartsUsage is map)
+            && data.updatedAt == request.time;
+        }
+
+        allow read: if hasTenantRole(companyId, ['admin', 'supervisor', 'operario']);
+        allow create: if hasTenantRole(companyId, ['admin', 'supervisor', 'operario'])
+          && isValidId(reportId)
+          && isValidFieldReport(request.resource.data)
+          && request.resource.data.id == reportId
+          && exists(/databases/$(database)/documents/companies/$(companyId)/workOrders/$(request.resource.data.workOrderId));
+        allow update: if isValidId(reportId)
+          && isValidFieldReport(request.resource.data)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.workOrderId == resource.data.workOrderId
+          && request.resource.data.siteId == resource.data.siteId
+          && (
+            hasTenantRole(companyId, ['admin', 'supervisor'])
+            || (
+              hasTenantRole(companyId, ['operario'])
+              && resource.data.status != 'Cerrado Técnico'
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'physicalFolioPhotoUrl', 'startTime', 'endTime', 'requestedBy',
+                'purchaseOrderNumber', 'quoteNumber', 'rdmNumber', 'customFieldValues',
+                'technicianAttendance', 'sheets', 'lineItems', 'stagePhotos',
+                'appliedPartsUsage',
+                'generalObservations', 'recommendations', 'supervisorSignature',
+                'clientSignaturePrimary', 'clientSignatureSecondary',
+                'closedWithoutClientSignature', 'noClientSignatureReason',
+                'status', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if hasTenantRole(companyId, ['admin']) && isValidId(reportId);
+      }
     }
   }
 }

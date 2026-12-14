@@ -1,0 +1,649 @@
+import type {
+  ChecklistTemplateItem,
+  ClientAccount,
+  CompanyTemplateConfig,
+  CrewTeam,
+  CurtainTechnicalSpecs,
+  CustomOtField,
+  ServiceChecklistTemplate,
+  ServiceType,
+  SiteLocation,
+  UserProfile,
+  WorkOrder,
+} from '../types/logistics';
+
+export const SERVICE_TYPE_LABELS: Record<ServiceType, string> = {
+  preventiva_cortinas: 'Mantención Preventiva Cortinas',
+  correctiva_emergencia: 'Mantención Correctiva / Emergencia',
+  instalacion_nueva: 'Instalación Nueva',
+  ingenieria_electrica: 'Ingeniería Eléctrica',
+};
+
+/**
+ * 22 mandatory inspection points verbatim from AC MONTELEC's preventive curtain sheet.
+ * Marked isCore: true so administrators can add/toggle custom items without deleting mandatory base points.
+ */
+export const CORE_CURTAIN_CHECKLIST_LABELS: readonly string[] = [
+  'Lubricados elementos móviles',
+  'Revisión y regulación de límites de carrera',
+  'Desgaste de transmisión (engranajes manivela y eléctrica)',
+  'Buen estado de caja reductora',
+  'Buen estado de láminas',
+  'Buen estado de topes',
+  'Se lubrican guías laterales',
+  'Buen estado de freno electromagnético',
+  'Buen estado de botonera / llave inversora',
+  'Buen estado de circuito eléctrico',
+  'Buen estado de engranajes',
+  'Buen estado de eje',
+  'Buen estado de resortes',
+  'Buen estado de pivote de seguridad',
+  'Buen estado de cadenas',
+  'Buen estado de sistema manual',
+  'Buen estado de banderolas',
+  'Buen estado de límite de carrera',
+  'Buen estado de octógono / eje tubular',
+  'Buen estado de zócalo',
+  'Buen estado de rodamiento de eje',
+  'Buen estado de pernos de sujeción',
+] as const;
+
+export function createDefaultCompanyTemplateConfig(
+  companyId: string,
+  nowIso: string = '2026-12-03T08:30:00Z'
+): CompanyTemplateConfig {
+  const isMontelec = companyId === 'emp_ac_montelec';
+
+  const preventiveItems: ChecklistTemplateItem[] = CORE_CURTAIN_CHECKLIST_LABELS.map(
+    (label, index) => ({
+      id: `core-curtain-${String(index + 1).padStart(2, '0')}`,
+      label,
+      isCore: true,
+      active: true,
+      requirePhoto: true,
+      order: index + 1,
+    })
+  );
+
+  const templates: ServiceChecklistTemplate[] = [
+    {
+      serviceType: 'preventiva_cortinas',
+      name: 'Planilla Mantención Preventiva Cortinas Metálicas (22 Puntos)',
+      photoMode: 'foto_por_item',
+      requirePhotoPerItem: true,
+      items: preventiveItems,
+    },
+    {
+      serviceType: 'correctiva_emergencia',
+      name: 'Planilla Mantención Correctiva / Reparaciones y Emergencias',
+      photoMode: 'antes_durante_despues',
+      requirePhotoPerItem: false,
+      items: [
+        {
+          id: 'corr-01',
+          label: 'Diagnóstico inicial y bloqueo eléctrico seguro (LOTO)',
+          isCore: true,
+          active: true,
+          requirePhoto: true,
+          order: 1,
+        },
+        {
+          id: 'corr-02',
+          label: 'Desbloqueo / desmontaje de componente dañado',
+          isCore: true,
+          active: true,
+          requirePhoto: true,
+          order: 2,
+        },
+        {
+          id: 'corr-03',
+          label: 'Instalación de repuesto y regulación mecánica / eléctrica',
+          isCore: true,
+          active: true,
+          requirePhoto: true,
+          order: 3,
+        },
+        {
+          id: 'corr-04',
+          label: 'Pruebas de apertura, cierre y seguridad operativa',
+          isCore: true,
+          active: true,
+          requirePhoto: true,
+          order: 4,
+        },
+      ],
+    },
+    {
+      serviceType: 'instalacion_nueva',
+      name: 'Planilla Instalación y Habilitación de Cortina Nueva',
+      photoMode: 'antes_durante_despues',
+      requirePhotoPerItem: false,
+      items: [
+        {
+          id: 'inst-01',
+          label: 'Verificación de vano, medidas mm y anclajes estructurales',
+          isCore: true,
+          active: true,
+          requirePhoto: true,
+          order: 1,
+        },
+        {
+          id: 'inst-02',
+          label: 'Montaje de guías laterales, eje, resortes y paño de láminas',
+          isCore: true,
+          active: true,
+          requirePhoto: true,
+          order: 2,
+        },
+        {
+          id: 'inst-03',
+          label: 'Instalación de motor, botonera, límites de carrera y freno',
+          isCore: true,
+          active: true,
+          requirePhoto: true,
+          order: 3,
+        },
+        {
+          id: 'inst-04',
+          label: 'Entrega operativa y capacitación básica a encargado del local',
+          isCore: true,
+          active: true,
+          requirePhoto: true,
+          order: 4,
+        },
+      ],
+    },
+    {
+      serviceType: 'ingenieria_electrica',
+      name: 'Planilla Trabajos de Ingeniería Eléctrica',
+      photoMode: 'antes_durante_despues',
+      requirePhotoPerItem: false,
+      items: [
+        {
+          id: 'elec-01',
+          label: 'Verificación de protecciones, tablero y ausencia de tensión',
+          isCore: true,
+          active: true,
+          requirePhoto: true,
+          order: 1,
+        },
+        {
+          id: 'elec-02',
+          label: 'Medición de voltaje, corriente y continuidad de tierra',
+          isCore: true,
+          active: true,
+          requirePhoto: true,
+          order: 2,
+        },
+        {
+          id: 'elec-03',
+          label: 'Normalización de cableado, contactores y relés térmicos',
+          isCore: true,
+          active: true,
+          requirePhoto: true,
+          order: 3,
+        },
+        {
+          id: 'elec-04',
+          label: 'Prueba con carga nominal y rotulado de circuitos',
+          isCore: true,
+          active: true,
+          requirePhoto: true,
+          order: 4,
+        },
+      ],
+    },
+  ];
+
+  const customOtFields: CustomOtField[] = isMontelec
+    ? [
+        {
+          id: 'cf-rdm',
+          label: 'N° RDM / Solicitud Portal Mandante',
+          type: 'text',
+          required: false,
+          siteId: '',
+        },
+        {
+          id: 'cf-garita',
+          label: 'Código Autorización Garita / Mall',
+          type: 'text',
+          required: false,
+          siteId: '',
+        },
+      ]
+    : [];
+
+  return {
+    nextOtFolio: isMontelec ? 9419 : 106,
+    allowPhysicalFolioPhoto: true,
+    allowSecondClientSignature: true,
+    allowSkipPlanillaClientSignature: true,
+    templates,
+    customOtFields,
+    updatedAt: nowIso,
+  };
+}
+
+export function formatOtFolio(folioNumber: number): string {
+  const safe = Math.max(1, Math.floor(Number.isFinite(folioNumber) ? folioNumber : 1));
+  return String(safe).padStart(5, '0');
+}
+
+export function addChecklistItem(
+  config: CompanyTemplateConfig,
+  serviceType: ServiceType,
+  label: string,
+  requirePhoto: boolean
+): { ok: boolean; config: CompanyTemplateConfig; reason?: string } {
+  const cleanLabel = label.trim();
+  if (cleanLabel.length < 3) {
+    return {
+      ok: false,
+      config,
+      reason: 'El nombre del ítem debe tener al menos 3 caracteres.',
+    };
+  }
+
+  const targetTemplate = config.templates.find((t) => t.serviceType === serviceType);
+  if (!targetTemplate) {
+    return { ok: false, config, reason: 'Plantilla de servicio no encontrada.' };
+  }
+
+  const duplicate = targetTemplate.items.some(
+    (item) => item.label.trim().toLowerCase() === cleanLabel.toLowerCase()
+  );
+  if (duplicate) {
+    return {
+      ok: false,
+      config,
+      reason: `Ya existe un ítem con el nombre "${cleanLabel}" en esta plantilla.`,
+    };
+  }
+
+  const nextOrder =
+    targetTemplate.items.reduce((max, item) => Math.max(max, item.order), 0) + 1;
+
+  const newItem: ChecklistTemplateItem = {
+    id: `custom-${serviceType.slice(0, 4)}-${Date.now()}-${nextOrder}`,
+    label: cleanLabel,
+    isCore: false,
+    active: true,
+    requirePhoto,
+    order: nextOrder,
+  };
+
+  return {
+    ok: true,
+    config: {
+      ...config,
+      updatedAt: new Date().toISOString(),
+      templates: config.templates.map((t) =>
+        t.serviceType === serviceType ? { ...t, items: [...t.items, newItem] } : t
+      ),
+    },
+  };
+}
+
+export function removeChecklistItem(
+  config: CompanyTemplateConfig,
+  serviceType: ServiceType,
+  itemId: string
+): { ok: boolean; config: CompanyTemplateConfig; reason?: string } {
+  const targetTemplate = config.templates.find((t) => t.serviceType === serviceType);
+  if (!targetTemplate) {
+    return { ok: false, config, reason: 'Plantilla no encontrada.' };
+  }
+
+  const targetItem = targetTemplate.items.find((i) => i.id === itemId);
+  if (!targetItem) {
+    return { ok: false, config, reason: 'Ítem no encontrado.' };
+  }
+
+  if (targetItem.isCore) {
+    return {
+      ok: false,
+      config,
+      reason: 'Los ítems obligatorios base no pueden eliminarse para resguardar la norma técnica.',
+    };
+  }
+
+  return {
+    ok: true,
+    config: {
+      ...config,
+      updatedAt: new Date().toISOString(),
+      templates: config.templates.map((t) =>
+        t.serviceType === serviceType
+          ? { ...t, items: t.items.filter((i) => i.id !== itemId) }
+          : t
+      ),
+    },
+  };
+}
+
+export function toggleChecklistItemActive(
+  config: CompanyTemplateConfig,
+  serviceType: ServiceType,
+  itemId: string
+): { ok: boolean; config: CompanyTemplateConfig; reason?: string } {
+  const targetTemplate = config.templates.find((t) => t.serviceType === serviceType);
+  if (!targetTemplate) {
+    return { ok: false, config, reason: 'Plantilla no encontrada.' };
+  }
+  const targetItem = targetTemplate.items.find((i) => i.id === itemId);
+  if (!targetItem) {
+    return { ok: false, config, reason: 'Ítem no encontrado.' };
+  }
+  if (targetItem.isCore && serviceType === 'preventiva_cortinas') {
+    return {
+      ok: false,
+      config,
+      reason: 'Los 22 puntos base de Mantención Preventiva de Cortinas son obligatorios y permanecen siempre activos.',
+    };
+  }
+
+  return {
+    ok: true,
+    config: {
+      ...config,
+      updatedAt: new Date().toISOString(),
+      templates: config.templates.map((t) =>
+        t.serviceType === serviceType
+          ? {
+              ...t,
+              items: t.items.map((i) => (i.id === itemId ? { ...i, active: !i.active } : i)),
+            }
+          : t
+      ),
+    },
+  };
+}
+
+export function addCustomOtField(
+  config: CompanyTemplateConfig,
+  field: Omit<CustomOtField, 'id'>
+): { ok: boolean; config: CompanyTemplateConfig; reason?: string } {
+  const cleanLabel = field.label.trim();
+  if (cleanLabel.length < 2) {
+    return { ok: false, config, reason: 'Ingresa una etiqueta válida para el campo de OT.' };
+  }
+
+  const duplicate = config.customOtFields.some(
+    (f) =>
+      f.label.trim().toLowerCase() === cleanLabel.toLowerCase() &&
+      (f.siteId ?? '') === (field.siteId ?? '')
+  );
+  if (duplicate) {
+    return {
+      ok: false,
+      config,
+      reason: `El campo "${cleanLabel}" ya existe para este alcance.`,
+    };
+  }
+
+  const created: CustomOtField = {
+    id: `cf-${Date.now()}-${config.customOtFields.length + 1}`,
+    label: cleanLabel,
+    type: field.type,
+    required: field.required,
+    siteId: field.siteId ?? '',
+    options: field.options?.map((o) => o.trim()).filter(Boolean),
+  };
+
+  return {
+    ok: true,
+    config: {
+      ...config,
+      customOtFields: [...config.customOtFields, created],
+      updatedAt: new Date().toISOString(),
+    },
+  };
+}
+
+export function removeCustomOtField(
+  config: CompanyTemplateConfig,
+  fieldId: string
+): CompanyTemplateConfig {
+  return {
+    ...config,
+    customOtFields: config.customOtFields.filter((f) => f.id !== fieldId),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function formatCurtainSpecsSummary(specs?: CurtainTechnicalSpecs): string {
+  if (!specs) return '';
+  const parts: string[] = [specs.operationMode];
+  if (specs.widthMm && specs.heightMm) {
+    parts.push(`${specs.widthMm} x ${specs.heightMm} mm`);
+  }
+  if (specs.motorType) {
+    parts.push(
+      specs.motorCapacityKg ? `${specs.motorType} ${specs.motorCapacityKg} kg` : specs.motorType
+    );
+  } else if (specs.motorCapacityKg) {
+    parts.push(`Motor ${specs.motorCapacityKg} kg`);
+  }
+  if (specs.springCount && specs.springCount > 0) {
+    parts.push(`${specs.springCount} resortes`);
+  }
+  if (specs.guideProfile) {
+    parts.push(`Guía ${specs.guideProfile}`);
+  }
+  return parts.join(' · ');
+}
+
+/**
+ * Formats a Chilean RUT or national ID cleanly (e.g. "184219034" -> "18.421.903-4").
+ * Accepts empty string as optional.
+ */
+export function normalizeRut(raw: string): string {
+  const cleaned = raw.replace(/[^0-9kK]/g, '').toUpperCase();
+  if (cleaned.length < 2) return raw.trim();
+  const body = cleaned.slice(0, -1);
+  const dv = cleaned.slice(-1);
+  const formattedBody = body.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return `${formattedBody}-${dv}`;
+}
+
+export interface AccessRosterTechnician {
+  uid: string;
+  displayName: string;
+  rut: string;
+  jobTitle: string;
+  phone: string;
+}
+
+export interface AccessRosterDocument {
+  companyName: string;
+  clientName: string;
+  siteName: string;
+  siteCode: string;
+  siteAddress: string;
+  scheduledDate: string;
+  scheduledWindow: string;
+  workOrderCode: string;
+  purchaseOrderNumber: string;
+  serviceLabel: string;
+  crewName: string;
+  vehiclePlate: string;
+  leadDaysRequired: number;
+  daysUntilVisit: number;
+  needsUrgentSend: boolean;
+  technicians: AccessRosterTechnician[];
+  missingRutCount: number;
+  whatsappMessage: string;
+  csvContent: string;
+}
+
+function daysBetweenIso(fromIso: string, toIso: string): number {
+  const a = new Date(`${fromIso}T00:00:00Z`).getTime();
+  const b = new Date(`${toIso}T00:00:00Z`).getTime();
+  if (Number.isNaN(a) || Number.isNaN(b)) return 0;
+  return Math.round((b - a) / 86_400_000);
+}
+
+function escapeCsvCell(value: string): string {
+  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  if (/[",\n\r]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
+export function buildAccessRosterDocument(params: {
+  companyName: string;
+  order: WorkOrder;
+  site?: SiteLocation;
+  client?: ClientAccount;
+  crew?: CrewTeam;
+  users: UserProfile[];
+  referenceDateIso: string;
+}): AccessRosterDocument {
+  const { companyName, order, site, client, crew, users, referenceDateIso } = params;
+  const userById = new Map(users.map((u) => [u.uid, u]));
+  const userByName = new Map(users.map((u) => [u.displayName.trim().toLowerCase(), u]));
+
+  const resolvedUids = new Set<string>();
+  const technicians: AccessRosterTechnician[] = [];
+
+  const candidateUids = [
+    ...(order.assignedMemberUids ?? []),
+    ...(crew?.memberUids ?? []),
+  ];
+
+  for (const uid of candidateUids) {
+    if (resolvedUids.has(uid)) continue;
+    const u = userById.get(uid);
+    if (u) {
+      resolvedUids.add(uid);
+      technicians.push({
+        uid: u.uid,
+        displayName: u.displayName,
+        rut: u.rut?.trim() || '',
+        jobTitle: u.jobTitle?.trim() || 'Técnico de Terreno',
+        phone: u.phone?.trim() || crew?.phone || '',
+      });
+    }
+  }
+
+  // Fallback by crew member names if UIDs weren't linked
+  if (technicians.length === 0 && crew) {
+    for (const memberName of crew.members) {
+      const matched = userByName.get(memberName.trim().toLowerCase());
+      technicians.push({
+        uid: matched?.uid ?? `name-${memberName}`,
+        displayName: matched?.displayName ?? memberName,
+        rut: matched?.rut?.trim() || '',
+        jobTitle: matched?.jobTitle?.trim() || 'Técnico de Terreno',
+        phone: matched?.phone?.trim() || crew.phone || '',
+      });
+    }
+  }
+
+  const leadDaysRequired = site?.accessLeadDays ?? client?.accessLeadDays ?? 3;
+  const daysUntilVisit = daysBetweenIso(referenceDateIso, order.scheduledDate);
+  const needsUrgentSend =
+    !order.accessRosterSentAt &&
+    order.status !== 'Completada' &&
+    daysUntilVisit <= leadDaysRequired;
+
+  const clientName = client?.name ?? site?.name ?? 'Cliente Mandante';
+  const siteName = site?.name ?? 'Sucursal por definir';
+  const siteCode = site?.storeCode ?? site?.code ?? '';
+  const siteAddress = site?.address ?? '';
+  const serviceLabel = order.serviceType
+    ? SERVICE_TYPE_LABELS[order.serviceType]
+    : order.category;
+  const scheduledWindow = order.permit?.scheduledWindow || order.scheduledTime;
+  const crewName = crew?.name ?? 'Cuadrilla por asignar';
+  const vehiclePlate = crew?.vehiclePlate ?? 'Sin vehículo asignado';
+  const purchaseOrderNumber = order.purchaseOrderNumber?.trim() || 'Por confirmar';
+
+  const techLines =
+    technicians.length > 0
+      ? technicians.map(
+          (t, i) =>
+            `${i + 1}. ${t.displayName} — RUT: ${t.rut || 'PENDIENTE'} (${t.jobTitle})`
+        )
+      : ['(Sin técnicos asignados aún)'];
+
+  const whatsappMessage = [
+    `NÓMINA DE ACCESO TÉCNICO — ${companyName.toUpperCase()}`,
+    `Mandante: ${clientName}`,
+    `Sucursal: ${siteName}${siteCode ? ` (${siteCode})` : ''}`,
+    siteAddress ? `Dirección: ${siteAddress}` : null,
+    `Fecha visita: ${order.scheduledDate} · Ventana: ${scheduledWindow}`,
+    `Servicio: ${serviceLabel} · OT: ${order.code}${order.purchaseOrderNumber ? ` · OC: ${order.purchaseOrderNumber}` : ''}`,
+    `Cuadrilla: ${crewName} · Patente vehículo: ${vehiclePlate}`,
+    '',
+    'Personal acreditado con Cédula de Identidad:',
+    ...techLines,
+    '',
+    'Se solicita confirmar autorización de ingreso en portería / administración.',
+  ]
+    .filter((line): line is string => line !== null)
+    .join('\n');
+
+  const csvHeader = [
+    'Empresa Contratista',
+    'Cliente Mandante',
+    'Sucursal',
+    'Fecha Visita',
+    'Ventana',
+    'OT',
+    'OC',
+    'Patente Vehículo',
+    'Nombre Técnico',
+    'RUT / Carnet',
+    'Cargo',
+    'Teléfono',
+  ];
+
+  const csvRows = (technicians.length > 0
+    ? technicians
+    : [{ uid: 'empty', displayName: 'Sin asignar', rut: '', jobTitle: '', phone: '' }]
+  ).map((t) =>
+    [
+      companyName,
+      clientName,
+      siteName,
+      order.scheduledDate,
+      scheduledWindow,
+      order.code,
+      purchaseOrderNumber,
+      vehiclePlate,
+      t.displayName,
+      t.rut || 'PENDIENTE',
+      t.jobTitle,
+      t.phone,
+    ]
+      .map(escapeCsvCell)
+      .join(',')
+  );
+
+  const csvContent = [csvHeader.map(escapeCsvCell).join(','), ...csvRows].join('\n');
+
+  return {
+    companyName,
+    clientName,
+    siteName,
+    siteCode,
+    siteAddress,
+    scheduledDate: order.scheduledDate,
+    scheduledWindow,
+    workOrderCode: order.code,
+    purchaseOrderNumber,
+    serviceLabel,
+    crewName,
+    vehiclePlate,
+    leadDaysRequired,
+    daysUntilVisit,
+    needsUrgentSend,
+    technicians,
+    missingRutCount: technicians.filter((t) => !t.rut).length,
+    whatsappMessage,
+    csvContent,
+  };
+}

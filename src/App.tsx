@@ -3,9 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import {
+  Building2,
   CalendarClock,
   ClipboardList,
   Eye,
@@ -20,21 +21,39 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { auth, googleProvider } from './firebase';
+import {
+  auth,
+  clearCachedGmailAccessToken,
+  googleProvider,
+  provisionStaffEmailPasswordAuth,
+  signInWithCorporateEmailPassword,
+  triggerStaffPasswordResetEmail,
+} from './firebase';
 import {
   appendAuditLogDoc,
+  createCompanyWorkspace,
+  ensureDefaultCompaniesExist,
   resolveAuthenticatedProfile,
   seedInitialCatalogIfEmpty,
-  subscribeOrgState,
+  subscribeAccessibleCompaniesForMember,
+  subscribeAllCompanies,
+  subscribeCompanyState,
+  updateCompanyDoc,
   upsertApprovalDoc,
   upsertAssetDoc,
   upsertAttendanceDoc,
+  upsertClientDoc,
   upsertCrewDoc,
   upsertExpenseDoc,
+  upsertFieldReportDoc,
   upsertInvitationDoc,
   upsertInvoiceDoc,
+  upsertPurchaseOrderDoc,
   upsertSiteDoc,
   upsertSparePartDoc,
+  upsertStaffCredentialDoc,
+  upsertStaffPrivateContactDoc,
+  upsertTemplateConfigDoc,
   upsertToolDoc,
   upsertUserProfileDoc,
   upsertWorkOrderDoc,
@@ -44,27 +63,37 @@ import type {
   AttendanceLog,
   AuditLog,
   AuditModule,
+  ClientAccount,
+  CompanyProfile,
+  CompanyTemplateConfig,
   CrewTeam,
   ExpenseCategory,
   ExpenseRecord,
+  FieldExecutionRecord,
   InvoiceRecord,
   InvoiceStatus,
   LatLngPoint,
   NavTab,
   OperationsState,
   PhotoEvidence,
+  PurchaseOrderRecord,
   SiteAsset,
   SiteLocation,
   SparePartItem,
+  StaffCredentialRecord,
   UserInvitation,
   UserProfile,
   UserRole,
-  UserStatus,
   WorkOrder,
   WorkOrderStatus,
   WorkshopTool,
 } from './types/logistics';
-import { INITIAL_STATE, REFERENCE_DATE_ISO } from './data/seedData';
+import {
+  INITIAL_COMPANIES,
+  INITIAL_COMPANY_STATES,
+  INITIAL_STATE,
+  REFERENCE_DATE_ISO,
+} from './data/seedData';
 import {
   addDaysToIsoDate,
   autoAssignCrews,
@@ -74,15 +103,31 @@ import {
   type ToolTransitionParams,
 } from './utils/logisticsEngine';
 import {
+  AC_MONTELEC_COMPANY_ID,
+  canAccessCompany,
+  canCreateCompany,
   canModifyUserRole,
   computeWorkedMinutes,
+  createEmptyOperationsState,
+  DEFAULT_COMPANY_ID,
+  DEMO_COMPANY_ID,
   detectScheduleConflicts,
   filterWorkOrdersForUser,
+  getAccessibleCompaniesForUser,
   getOrderTimeWindow,
   getRolePermissions,
+  isPublicDemoCompany,
+  normalizeInviteId,
   ROLE_LABELS,
+  slugifyCompanyId,
 } from './utils/governanceEngine';
 import { AuthGateScreen } from './components/AuthGateScreen';
+import {
+  CompaniesAdminView,
+  COMPANY_ACCENT_STYLES,
+  type CreateCompanyInput,
+  type UpdateCompanyInput,
+} from './components/CompaniesAdminView';
 import { OperationsView } from './components/OperationsView';
 import { ScheduleView } from './components/ScheduleView';
 import { MapLogisticsView } from './components/MapLogisticsView';
@@ -91,51 +136,158 @@ import { ToolsQrView } from './components/ToolsQrView';
 import { FinanceInventoryView } from './components/FinanceInventoryView';
 import { ManagementHubView } from './components/ManagementHubView';
 import { OperarioHomeView } from './components/OperarioHomeView';
+import { FieldExecutionModal } from './components/FieldExecutionModal';
+import { FieldReportPrintModal } from './components/FieldReportPrintModal';
+import { TechnicalClosureModal } from './components/TechnicalClosureModal';
+import type {
+  CreateStaffMemberInput,
+  ResetStaffPasswordInput,
+  StaffActionResult,
+  UpdateStaffMemberInput,
+} from './components/StaffRosterTab';
+import {
+  hashPasswordPbkdf2,
+  suggestUsername,
+  validatePasswordStrength,
+  validateUsername,
+} from './utils/staffCredentials';
+import { createDefaultCompanyTemplateConfig } from './utils/montelecConfigEngine';
+import {
+  getDefaultTaxRateForCurrency,
+  normalizeOcReference,
+} from './utils/technicalClosureEngine';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineSyncBanner } from './components/OfflineSyncBanner';
+import {
+  buildCorrectiveWorkOrderFromFindings,
+  syncAssetsFromFieldReport,
+} from './utils/correctiveFollowUpEngine';
+import { reconcileSparePartsFromFieldReport } from './utils/partsConsumptionEngine';
+import { buildClosureInvoiceItems } from './utils/profitabilityEngine';
+import { createLowStockPurchaseOrder, receivePurchaseOrder } from './utils/purchaseOrderEngine';
+import {
+  buildPreventiveWorkOrdersBatch,
+  findPreventiveSchedulingCandidates,
+} from './utils/analyticsEngine';
+import {
+  buildOfflineDraftKey,
+  enqueueOfflineTask,
+  markTaskFailed,
+  markTaskSynced,
+  mergeAssetsWithOfflineQueue,
+  mergeFieldReportsWithOfflineQueue,
+  mergeSparePartsWithOfflineQueue,
+  sortTasksForSync,
+  summarizePendingSync,
+  type OfflineSyncTask,
+} from './utils/offlineSyncEngine';
+import {
+  listLocalDraftKeys,
+  loadOfflineSyncQueue,
+  persistOfflineSyncQueue,
+} from './services/offlineStorage';
 
-const STORAGE_KEY = 'vigiaops_state_v2';
+const STORAGE_KEY = 'vigiaops_multitenant_v8';
 
-function loadLocalPreviewState(): OperationsState {
+interface LocalMultiTenantStore {
+  companies: CompanyProfile[];
+  statesByCompany: Record<string, OperationsState>;
+  activeCompanyId: string;
+}
+
+function normalizeCompanyState(companyId: string, raw: OperationsState): OperationsState {
+  const seedFallback = INITIAL_COMPANY_STATES[companyId];
+  return {
+    ...raw,
+    clients: Array.isArray(raw.clients) ? raw.clients : (seedFallback?.clients ?? []),
+    fieldReports: Array.isArray(raw.fieldReports)
+      ? raw.fieldReports
+      : (seedFallback?.fieldReports ?? []),
+    purchaseOrders: Array.isArray(raw.purchaseOrders)
+      ? raw.purchaseOrders
+      : (seedFallback?.purchaseOrders ?? []),
+    templateConfig:
+      raw.templateConfig && Array.isArray(raw.templateConfig.templates)
+        ? raw.templateConfig
+        : (seedFallback?.templateConfig ?? createDefaultCompanyTemplateConfig(companyId)),
+  };
+}
+
+function loadLocalMultiTenantStore(): LocalMultiTenantStore {
+  const fallback: LocalMultiTenantStore = {
+    companies: INITIAL_COMPANIES,
+    statesByCompany: INITIAL_COMPANY_STATES,
+    activeCompanyId: DEFAULT_COMPANY_ID,
+  };
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return INITIAL_STATE;
-    const parsed = JSON.parse(raw) as Partial<OperationsState>;
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<LocalMultiTenantStore>;
     if (
-      Array.isArray(parsed.sites) &&
-      Array.isArray(parsed.crews) &&
-      Array.isArray(parsed.workOrders) &&
-      Array.isArray(parsed.assets) &&
-      Array.isArray(parsed.tools) &&
-      Array.isArray(parsed.invoices) &&
-      Array.isArray(parsed.expenses) &&
-      Array.isArray(parsed.spareParts) &&
-      Array.isArray(parsed.users) &&
-      Array.isArray(parsed.attendanceLogs) &&
-      Array.isArray(parsed.approvalRequests) &&
-      Array.isArray(parsed.auditLogs)
+      Array.isArray(parsed.companies) &&
+      parsed.companies.length > 0 &&
+      parsed.statesByCompany &&
+      typeof parsed.statesByCompany === 'object' &&
+      typeof parsed.activeCompanyId === 'string'
     ) {
+      const validActive = parsed.companies.some((c) => c.id === parsed.activeCompanyId)
+        ? parsed.activeCompanyId
+        : parsed.companies[0].id;
+      const normalizedStates: Record<string, OperationsState> = {};
+      for (const [cid, st] of Object.entries(parsed.statesByCompany)) {
+        normalizedStates[cid] = normalizeCompanyState(cid, st);
+      }
       return {
-        ...INITIAL_STATE,
-        ...(parsed as OperationsState),
+        companies: parsed.companies,
+        statesByCompany: normalizedStates,
+        activeCompanyId: validActive,
       };
     }
-    return INITIAL_STATE;
+    return fallback;
   } catch {
-    return INITIAL_STATE;
+    return fallback;
   }
 }
 
-function getAutostartConfig(): { enabled: boolean; initialPreviewRole: UserRole | null } {
-  if (typeof window === 'undefined') return { enabled: false, initialPreviewRole: null };
+function getAutostartConfig(): {
+  enabled: boolean;
+  welcome: boolean;
+  visitor: boolean;
+  initialPreviewRole: UserRole | null;
+} {
+  if (typeof window === 'undefined') {
+    return { enabled: false, welcome: false, visitor: false, initialPreviewRole: null };
+  }
   const params = new URLSearchParams(window.location.search);
   const enabled = params.get('autostart') === '1';
+  const welcome = params.get('welcome') === '1';
+  const visitor = params.get('visitor') === '1';
   const roleParam = params.get('role');
   const validRoles: UserRole[] = ['superadmin', 'admin', 'supervisor', 'operario'];
   const initialPreviewRole =
     roleParam && validRoles.includes(roleParam as UserRole) ? (roleParam as UserRole) : null;
-  return { enabled, initialPreviewRole };
+  return { enabled, welcome, visitor, initialPreviewRole };
 }
 
+const DEMO_VISITOR_PROFILE: UserProfile = {
+  uid: 'visitor-demo-preview',
+  companyId: DEMO_COMPANY_ID,
+  displayName: 'Visitante Demo',
+  email: 'visitante.prueba@gmail.com',
+  role: 'operario',
+  status: 'pendiente',
+  isPermanentCreator: false,
+  crewId: '',
+  specialties: [],
+  shiftStart: '08:00',
+  shiftEnd: '18:00',
+  createdAt: '2026-09-05T08:00:00Z',
+  updatedAt: '2026-09-05T08:00:00Z',
+};
+
 const SECTION_TITLES: Record<NavTab, { title: string; shortLabel: string }> = {
+  empresas: { title: 'Empresas y Espacios Aislados', shortLabel: 'Empresas' },
   operaciones: { title: 'Operaciones y Despacho', shortLabel: 'Obras' },
   agenda: { title: 'Agenda Multi-Obra y Turnos', shortLabel: 'Agenda' },
   mapa: { title: 'Mapa y Rutas GPS', shortLabel: 'Mapa' },
@@ -147,39 +299,268 @@ const SECTION_TITLES: Record<NavTab, { title: string; shortLabel: string }> = {
 
 export default function App() {
   const autostart = useMemo(() => getAutostartConfig(), []);
+  const initialLocalStore = useMemo(
+    () => (autostart.enabled ? loadLocalMultiTenantStore() : null),
+    [autostart.enabled]
+  );
 
   const [authReady, setAuthReady] = useState<boolean>(autostart.enabled);
   const [isCloudSession, setIsCloudSession] = useState<boolean>(false);
+  const [hasEnteredWorkspace, setHasEnteredWorkspace] = useState<boolean>(
+    autostart.enabled && !autostart.welcome
+  );
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(
-    autostart.enabled ? INITIAL_STATE.users[0] : null
+    autostart.enabled
+      ? autostart.visitor
+        ? DEMO_VISITOR_PROFILE
+        : { ...INITIAL_STATE.users[0], companyId: AC_MONTELEC_COMPANY_ID }
+      : null
   );
   const [previewRole, setPreviewRole] = useState<UserRole | null>(autostart.initialPreviewRole);
   const [signingIn, setSigningIn] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const [state, setState] = useState<OperationsState>(() =>
-    autostart.enabled ? loadLocalPreviewState() : INITIAL_STATE
+  // Multi-tenant directory & isolated company state buckets
+  const [companies, setCompanies] = useState<CompanyProfile[]>(() =>
+    initialLocalStore ? initialLocalStore.companies : []
   );
+  const [activeCompanyId, setActiveCompanyId] = useState<string>(() =>
+    autostart.visitor
+      ? DEMO_COMPANY_ID
+      : initialLocalStore
+      ? initialLocalStore.activeCompanyId
+      : DEFAULT_COMPANY_ID
+  );
+  const [companyStatesById, setCompanyStatesById] = useState<Record<string, OperationsState>>(() =>
+    initialLocalStore ? initialLocalStore.statesByCompany : INITIAL_COMPANY_STATES
+  );
+  const [cloudState, setCloudState] = useState<OperationsState>(() => createEmptyOperationsState());
+
   const [activeTab, setActiveTab] = useState<NavTab>('operaciones');
   const [mapFocusCrewId, setMapFocusCrewId] = useState<string | null>(null);
   const [mapFocusSiteId, setMapFocusSiteId] = useState<string | null>(null);
   const [mobileMoreOpen, setMobileMoreOpen] = useState<boolean>(false);
+  const [fieldExecutionOrderId, setFieldExecutionOrderId] = useState<string | null>(null);
+  const [fieldExecutionFocusAssetId, setFieldExecutionFocusAssetId] = useState<string | null>(null);
+  const [technicalClosureOrderId, setTechnicalClosureOrderId] = useState<string | null>(null);
+  const [printPreviewState, setPrintPreviewState] = useState<{
+    orderId: string;
+    report: FieldExecutionRecord;
+  } | null>(null);
 
-  // Firebase Auth listener (skipped only when explicit ?autostart=1 local evaluation mode is active)
+  const accessibleCompanies = useMemo(
+    () => (currentUser ? getAccessibleCompaniesForUser(currentUser, companies) : []),
+    [currentUser, companies]
+  );
+
+  const activeCompany = useMemo(
+    () =>
+      companies.find((c) => c.id === activeCompanyId) ??
+      accessibleCompanies[0] ??
+      companies[0] ??
+      null,
+    [companies, accessibleCompanies, activeCompanyId]
+  );
+
+  // Non-superadmins exploring the public DEMO company run in an isolated local session sandbox
+  // so anyone signed in with Google can freely test without writing to shared Firestore collections.
+  const isDemoSandboxMode = Boolean(
+    currentUser &&
+      currentUser.role !== 'superadmin' &&
+      activeCompany &&
+      isPublicDemoCompany(activeCompany)
+  );
+  const useCloudData = isCloudSession && !isDemoSandboxMode;
+
+  const isOnline = useOnlineStatus();
+  const [offlineQueue, setOfflineQueue] = useState<OfflineSyncTask[]>([]);
+  const [localDraftKeys, setLocalDraftKeys] = useState<Set<string>>(() => new Set());
+  const [isSyncingOffline, setIsSyncingOffline] = useState(false);
+  const [offlineSyncFeedback, setOfflineSyncFeedback] = useState<string | null>(null);
+  const offlineQueueRef = useRef<OfflineSyncTask[]>([]);
+  offlineQueueRef.current = offlineQueue;
+  const syncingRef = useRef(false);
+
+  // Hydrate IndexedDB offline queue and unsaved field draft keys on mount
+  useEffect(() => {
+    let active = true;
+    void Promise.all([loadOfflineSyncQueue(), listLocalDraftKeys()]).then(([tasks, keys]) => {
+      if (!active) return;
+      setOfflineQueue(tasks);
+      setLocalDraftKeys(new Set(keys));
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleLocalDraftChanged = useCallback(
+    (workOrderId: string, hasDraft: boolean) => {
+      const key = buildOfflineDraftKey(activeCompanyId, workOrderId);
+      setLocalDraftKeys((prev) => {
+        const next = new Set(prev);
+        if (hasDraft) next.add(key);
+        else next.delete(key);
+        return next;
+      });
+    },
+    [activeCompanyId]
+  );
+
+  const enqueueAndPersistOfflineTask = useCallback(
+    (input: Parameters<typeof enqueueOfflineTask>[1]) => {
+      setOfflineQueue((prev) => {
+        const next = enqueueOfflineTask(prev, input);
+        void persistOfflineSyncQueue(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const pendingSyncSummary = useMemo(
+    () => summarizePendingSync(offlineQueue, activeCompanyId),
+    [offlineQueue, activeCompanyId]
+  );
+
+  const rawState: OperationsState = useMemo(
+    () =>
+      useCloudData
+        ? cloudState
+        : (companyStatesById[activeCompanyId] ??
+          INITIAL_COMPANY_STATES[activeCompanyId] ??
+          createEmptyOperationsState()),
+    [useCloudData, cloudState, companyStatesById, activeCompanyId]
+  );
+
+  const state: OperationsState = useMemo(() => {
+    const mergedReports = mergeFieldReportsWithOfflineQueue(
+      rawState.fieldReports,
+      offlineQueue,
+      activeCompanyId
+    );
+    const mergedAssets = mergeAssetsWithOfflineQueue(
+      rawState.assets,
+      offlineQueue,
+      activeCompanyId
+    );
+    const mergedSpareParts = mergeSparePartsWithOfflineQueue(
+      rawState.spareParts,
+      offlineQueue,
+      activeCompanyId
+    );
+    if (
+      mergedReports === rawState.fieldReports &&
+      mergedAssets === rawState.assets &&
+      mergedSpareParts === rawState.spareParts
+    ) {
+      return rawState;
+    }
+    return {
+      ...rawState,
+      fieldReports: mergedReports,
+      assets: mergedAssets,
+      spareParts: mergedSpareParts,
+    };
+  }, [rawState, offlineQueue, activeCompanyId]);
+
+  const setState = (updater: (prev: OperationsState) => OperationsState) => {
+    if (useCloudData) {
+      setCloudState((prev) => updater(prev));
+    } else {
+      setCompanyStatesById((prevMap) => ({
+        ...prevMap,
+        [activeCompanyId]: updater(
+          prevMap[activeCompanyId] ??
+            INITIAL_COMPANY_STATES[activeCompanyId] ??
+            createEmptyOperationsState()
+        ),
+      }));
+    }
+  };
+
+  const flushOfflineQueue = useCallback(async () => {
+    if (!isOnline || syncingRef.current) return;
+    const currentQueue = offlineQueueRef.current;
+    if (currentQueue.length === 0) return;
+
+    syncingRef.current = true;
+    setIsSyncingOffline(true);
+    let workingQueue = [...currentQueue];
+    let syncedCount = 0;
+
+    try {
+      const ordered = sortTasksForSync(workingQueue);
+      for (const task of ordered) {
+        try {
+          if (useCloudData) {
+            if (task.kind === 'work_order') {
+              await upsertWorkOrderDoc(task.companyId, task.payload);
+            } else if (task.kind === 'field_report') {
+              await upsertFieldReportDoc(task.companyId, task.payload);
+            } else if (task.kind === 'site_asset') {
+              await upsertAssetDoc(task.companyId, task.payload);
+            } else if (task.kind === 'spare_part') {
+              await upsertSparePartDoc(task.companyId, task.payload);
+            } else if (task.kind === 'attendance_log') {
+              await upsertAttendanceDoc(task.companyId, task.payload, !task.payload.checkOutTime);
+            } else if (task.kind === 'field_expense') {
+              await upsertExpenseDoc(
+                task.companyId,
+                task.payload,
+                task.payload.submittedByUid ?? currentUser?.uid ?? ''
+              );
+            }
+          }
+          workingQueue = markTaskSynced(workingQueue, task.id);
+          syncedCount += 1;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Error de red al sincronizar';
+          workingQueue = markTaskFailed(workingQueue, task.id, msg);
+        }
+      }
+
+      setOfflineQueue(workingQueue);
+      await persistOfflineSyncQueue(workingQueue);
+      if (syncedCount > 0) {
+        setOfflineSyncFeedback(
+          `${syncedCount} ${
+            syncedCount === 1 ? 'registro de terreno sincronizado' : 'registros de terreno sincronizados'
+          } correctamente.`
+        );
+      }
+    } finally {
+      syncingRef.current = false;
+      setIsSyncingOffline(false);
+    }
+  }, [isOnline, useCloudData, currentUser?.uid]);
+
+  // Automatically flush queued offline drafts & attendance logs as soon as connectivity returns
+  useEffect(() => {
+    if (isOnline && offlineQueue.length > 0 && !syncingRef.current) {
+      void flushOfflineQueue();
+    }
+  }, [isOnline, offlineQueue.length, flushOfflineQueue]);
+
+  // 1. Firebase Auth + Company Directory Subscription
   useEffect(() => {
     if (autostart.enabled) return;
 
-    let unsubFirestore: (() => void) | null = null;
+    let unsubCompanies: (() => void) | null = null;
 
     const unsubAuth = onAuthStateChanged(auth, async (fbUser) => {
-      if (unsubFirestore) {
-        unsubFirestore();
-        unsubFirestore = null;
+      if (unsubCompanies) {
+        unsubCompanies();
+        unsubCompanies = null;
       }
 
       if (!fbUser) {
         setCurrentUser(null);
         setIsCloudSession(false);
+        setHasEnteredWorkspace(false);
+        setCompanies([]);
+        setCloudState(createEmptyOperationsState());
+        setActiveCompanyId(DEFAULT_COMPANY_ID);
         setAuthReady(true);
         return;
       }
@@ -187,16 +568,33 @@ export default function App() {
       try {
         setAuthError(null);
         const profile = await resolveAuthenticatedProfile(fbUser);
+        const homeCompanyId = profile.companyId || DEMO_COMPANY_ID;
+
+        if (profile.status !== 'suspendido') {
+          if (profile.status === 'activo' && profile.role === 'superadmin') {
+            await ensureDefaultCompaniesExist(profile);
+            unsubCompanies = subscribeAllCompanies((list) => {
+              const resolved = list.length > 0 ? list : INITIAL_COMPANIES;
+              setCompanies(resolved);
+              setActiveCompanyId((prev) =>
+                resolved.some((c) => c.id === prev) ? prev : resolved[0].id
+              );
+            });
+          } else {
+            unsubCompanies = subscribeAccessibleCompaniesForMember(profile, (list) => {
+              setCompanies(list);
+              setActiveCompanyId((prev) =>
+                list.some((c) => c.id === prev) ? prev : (list[0]?.id ?? DEMO_COMPANY_ID)
+              );
+            });
+          }
+        }
+
         setCurrentUser(profile);
+        setActiveCompanyId(homeCompanyId);
+        setHasEnteredWorkspace(false);
         setIsCloudSession(true);
         setAuthReady(true);
-
-        if (profile.status === 'activo') {
-          await seedInitialCatalogIfEmpty(profile);
-          unsubFirestore = subscribeOrgState(profile, (patch) => {
-            setState((prev) => ({ ...prev, ...patch }));
-          });
-        }
       } catch (err) {
         setAuthError(
           err instanceof Error
@@ -209,25 +607,105 @@ export default function App() {
 
     return () => {
       unsubAuth();
-      if (unsubFirestore) unsubFirestore();
+      if (unsubCompanies) unsubCompanies();
     };
   }, [autostart.enabled]);
 
-  // Persist local preview state when running in ?autostart=1 mode
+  // 2. Active Company Isolated Operational State Subscription (strict teardown on company switch)
+  useEffect(() => {
+    if (
+      autostart.enabled ||
+      !isCloudSession ||
+      !hasEnteredWorkspace ||
+      !currentUser ||
+      isDemoSandboxMode ||
+      currentUser.status !== 'activo'
+    ) {
+      return;
+    }
+
+    const userHomeCompany = currentUser.companyId || DEMO_COMPANY_ID;
+    if (
+      currentUser.role !== 'superadmin' &&
+      activeCompanyId !== userHomeCompany &&
+      activeCompanyId !== DEMO_COMPANY_ID
+    ) {
+      setActiveCompanyId(userHomeCompany);
+      return;
+    }
+
+    if (activeCompany && !canAccessCompany(currentUser, activeCompany).allowed) {
+      setCloudState(createEmptyOperationsState());
+      return;
+    }
+
+    let cancelled = false;
+    let unsubCompanyData: (() => void) | null = null;
+
+    // Immediately wipe previous company data from memory before attaching new listeners
+    setCloudState(createEmptyOperationsState());
+
+    void (async () => {
+      try {
+        if (
+          activeCompanyId === AC_MONTELEC_COMPANY_ID ||
+          activeCompanyId === DEMO_COMPANY_ID
+        ) {
+          await seedInitialCatalogIfEmpty(activeCompanyId, currentUser);
+        }
+        if (cancelled) return;
+        unsubCompanyData = subscribeCompanyState(activeCompanyId, currentUser, (patch) => {
+          if (!cancelled) {
+            setCloudState((prev) => ({ ...prev, ...patch }));
+          }
+        });
+      } catch (err) {
+        if (!cancelled) {
+          setAuthError(
+            err instanceof Error
+              ? `Error sincronizando el espacio de empresa: ${err.message}`
+              : 'Error sincronizando datos de empresa.'
+          );
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (unsubCompanyData) unsubCompanyData();
+    };
+  }, [
+    autostart.enabled,
+    isCloudSession,
+    hasEnteredWorkspace,
+    isDemoSandboxMode,
+    currentUser,
+    activeCompanyId,
+    activeCompany?.status,
+  ]);
+
+  // Persist local multi-tenant preview state when running in ?autostart=1 mode
   useEffect(() => {
     if (!autostart.enabled) return;
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      const payload: LocalMultiTenantStore = {
+        companies,
+        statesByCompany: companyStatesById,
+        activeCompanyId,
+      };
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // Ignore storage quota errors
     }
-  }, [state, autostart.enabled]);
+  }, [companies, companyStatesById, activeCompanyId, autostart.enabled]);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, [activeTab]);
 
-  const effectiveRole: UserRole = previewRole ?? currentUser?.role ?? 'operario';
+  const effectiveRole: UserRole = isDemoSandboxMode
+    ? (previewRole ?? 'admin')
+    : (previewRole ?? currentUser?.role ?? 'operario');
   const perms = useMemo(() => getRolePermissions(effectiveRole), [effectiveRole]);
 
   // Ensure activeTab stays valid when switching role preview
@@ -308,9 +786,174 @@ export default function App() {
       createdAt: formatted,
     };
     setState((prev) => ({ ...prev, auditLogs: [entry, ...prev.auditLogs] }));
-    if (isCloudSession) {
-      void appendAuditLogDoc(entry);
+    if (useCloudData) {
+      void appendAuditLogDoc(activeCompanyId, entry);
     }
+  };
+
+  // ─── Multi-Company Switching & Superadmin-Only Provisioning ──────────────
+  const handleSelectCompany = (companyId: string, navigateToOps = true) => {
+    if (!currentUser) return;
+    const targetCompany =
+      accessibleCompanies.find((c) => c.id === companyId) ??
+      companies.find((c) => c.id === companyId);
+    if (!targetCompany) return;
+    if (!canAccessCompany(currentUser, targetCompany).allowed) return;
+
+    setPreviewRole(null);
+    setMapFocusCrewId(null);
+    setMapFocusSiteId(null);
+    setActiveCompanyId(companyId);
+    setHasEnteredWorkspace(true);
+    if (navigateToOps) {
+      setActiveTab('operaciones');
+    }
+  };
+
+  const handleReturnToWelcomeFilter = () => {
+    setPreviewRole(null);
+    setMobileMoreOpen(false);
+    setMapFocusCrewId(null);
+    setMapFocusSiteId(null);
+    setHasEnteredWorkspace(false);
+  };
+
+  const handleOpenCompaniesAdminFromWelcome = () => {
+    if (!currentUser || currentUser.role !== 'superadmin') return;
+    setPreviewRole(null);
+    setHasEnteredWorkspace(true);
+    setActiveTab('empresas');
+  };
+
+  const handleCreateCompany = (input: CreateCompanyInput): { ok: boolean; message: string } => {
+    if (!currentUser || currentUser.role !== 'superadmin' || !canCreateCompany(effectiveRole)) {
+      return {
+        ok: false,
+        message: 'Solo los Superadmins de plataforma pueden crear nuevas empresas.',
+      };
+    }
+
+    const baseId = slugifyCompanyId(input.name);
+    const companyId = companies.some((c) => c.id === baseId)
+      ? slugifyCompanyId(input.name, String(Date.now()).slice(-4))
+      : baseId;
+
+    const nowIso = new Date().toISOString();
+    const newCompany: CompanyProfile = {
+      id: companyId,
+      name: input.name.trim(),
+      codePrefix: input.codePrefix.trim().toUpperCase().replace(/[^A-Z0-9]/g, '') || 'OT',
+      sector: input.sector.trim(),
+      currency: input.currency,
+      timezone: input.timezone,
+      accentColor: input.accentColor,
+      visibility: 'privada',
+      status: 'activa',
+      adminEmail: input.adminEmail.trim().toLowerCase(),
+      adminName: input.adminName.trim(),
+      createdByUid: currentUser.uid,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const adminInvite: UserInvitation = {
+      id: normalizeInviteId(newCompany.adminEmail),
+      companyId: newCompany.id,
+      email: newCompany.adminEmail,
+      displayName: newCompany.adminName,
+      role: 'admin',
+      crewId: '',
+      specialties: [],
+      shiftStart: '08:00',
+      shiftEnd: '18:00',
+      status: 'pendiente',
+      invitedByUid: currentUser.uid,
+      createdAt: nowIso,
+    };
+
+    setCompanies((prev) => [...prev, newCompany]);
+
+    if (isCloudSession) {
+      void createCompanyWorkspace(newCompany, currentUser, adminInvite);
+    } else {
+      const freshState = createEmptyOperationsState();
+      freshState.invitations = [adminInvite];
+      freshState.auditLogs = [
+        {
+          id: `aud-company-${Date.now()}`,
+          actorUid: currentUser.uid,
+          actorName: currentUser.displayName,
+          actorRole: currentUser.role,
+          module: 'empresas',
+          action: 'Empresa creada',
+          targetId: newCompany.id,
+          summary: `Espacio aislado "${newCompany.name}" creado por Superadmin. Invitación de Administrador preparada para ${newCompany.adminEmail}.`,
+          createdAt: `${REFERENCE_DATE_ISO} ${new Date().toTimeString().slice(0, 5)}`,
+        },
+      ];
+      setCompanyStatesById((prev) => ({ ...prev, [newCompany.id]: freshState }));
+    }
+
+    return {
+      ok: true,
+      message: `Empresa "${newCompany.name}" creada con espacio aislado e invitación de Administrador para ${newCompany.adminEmail}.`,
+    };
+  };
+
+  const handleUpdateCompany = (
+    companyId: string,
+    updates: UpdateCompanyInput
+  ): { ok: boolean; message: string } => {
+    if (!currentUser || currentUser.role !== 'superadmin' || !canCreateCompany(effectiveRole)) {
+      return { ok: false, message: 'Solo los Superadmins pueden modificar empresas.' };
+    }
+    const existing = companies.find((c) => c.id === companyId);
+    if (!existing) return { ok: false, message: 'Empresa no encontrada.' };
+
+    const updated: CompanyProfile = {
+      ...existing,
+      ...updates,
+      updatedAt: new Date().toISOString(),
+    };
+
+    setCompanies((prev) => prev.map((c) => (c.id === companyId ? updated : c)));
+    if (isCloudSession) {
+      void updateCompanyDoc(updated, true);
+    }
+    return { ok: true, message: `Datos de "${updated.name}" actualizados correctamente.` };
+  };
+
+  const handleToggleCompanyStatus = (companyId: string): { ok: boolean; message: string } => {
+    if (!currentUser || currentUser.role !== 'superadmin' || !canCreateCompany(effectiveRole)) {
+      return { ok: false, message: 'Solo los Superadmins pueden suspender o reactivar empresas.' };
+    }
+    if (companyId === AC_MONTELEC_COMPANY_ID || companyId === DEMO_COMPANY_ID) {
+      return {
+        ok: false,
+        message: 'Las empresas base de plataforma (AC MONTELEC y VigiaOps DEMO) no pueden suspenderse.',
+      };
+    }
+    const existing = companies.find((c) => c.id === companyId);
+    if (!existing) return { ok: false, message: 'Empresa no encontrada.' };
+
+    const nextStatus = existing.status === 'activa' ? 'suspendida' : 'activa';
+    const updated: CompanyProfile = {
+      ...existing,
+      status: nextStatus,
+      updatedAt: new Date().toISOString(),
+    };
+
+    setCompanies((prev) => prev.map((c) => (c.id === companyId ? updated : c)));
+    if (isCloudSession) {
+      void updateCompanyDoc(updated, true);
+    }
+    return {
+      ok: true,
+      message:
+        nextStatus === 'suspendida'
+          ? `Empresa "${updated.name}" suspendida. Su personal no podrá operar hasta reactivarla.`
+          : `Empresa "${updated.name}" reactivada correctamente.`,
+    };
   };
 
   // Auth actions
@@ -330,10 +973,52 @@ export default function App() {
     }
   };
 
+  const handleEmailPasswordLogin = async (email: string, password: string) => {
+    setSigningIn(true);
+    setAuthError(null);
+    try {
+      await signInWithCorporateEmailPassword(email, password);
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (code === 'auth/operation-not-allowed') {
+        setAuthError(
+          'El inicio de sesión con correo y contraseña aún no está habilitado en Firebase Authentication. Activa "Correo electrónico/contraseña" en Firebase Console o ingresa con Google.'
+        );
+      } else if (
+        code === 'auth/invalid-credential' ||
+        code === 'auth/wrong-password' ||
+        code === 'auth/user-not-found'
+      ) {
+        setAuthError(
+          'Correo o contraseña incorrectos. Verifica tus credenciales con el Administrador de tu empresa.'
+        );
+      } else if (code === 'auth/too-many-requests') {
+        setAuthError('Demasiados intentos fallidos. Espera unos minutos antes de reintentar.');
+      } else {
+        setAuthError(
+          err instanceof Error
+            ? `No se pudo iniciar sesión: ${err.message}`
+            : 'No se pudo completar el acceso con credenciales.'
+        );
+      }
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
   const handleSignOut = async () => {
+    clearCachedGmailAccessToken();
     setPreviewRole(null);
+    setHasEnteredWorkspace(false);
+    setMobileMoreOpen(false);
+    setTechnicalClosureOrderId(null);
     if (isCloudSession) {
       await signOut(auth);
+    } else {
+      setCurrentUser(null);
     }
   };
 
@@ -350,9 +1035,9 @@ export default function App() {
       workOrders: enrichedOrders,
       crews: res.updatedCrews,
     }));
-    if (isCloudSession) {
-      void Promise.all(enrichedOrders.map((o) => upsertWorkOrderDoc(o)));
-      void Promise.all(res.updatedCrews.map((c) => upsertCrewDoc(c)));
+    if (useCloudData) {
+      void Promise.all(enrichedOrders.map((o) => upsertWorkOrderDoc(activeCompanyId, o)));
+      void Promise.all(res.updatedCrews.map((c) => upsertCrewDoc(activeCompanyId, c)));
     }
     if (res.assignedCount > 0) {
       recordAudit(
@@ -386,8 +1071,8 @@ export default function App() {
         return updatedOrder;
       }),
     }));
-    if (updatedOrder && isCloudSession) {
-      void upsertWorkOrderDoc(updatedOrder);
+    if (updatedOrder && useCloudData) {
+      void upsertWorkOrderDoc(activeCompanyId, updatedOrder);
     }
     recordAudit(
       'operaciones',
@@ -434,8 +1119,8 @@ export default function App() {
         return updatedOrder;
       }),
     }));
-    if (updatedOrder && isCloudSession) {
-      void upsertWorkOrderDoc(updatedOrder);
+    if (updatedOrder && useCloudData) {
+      void upsertWorkOrderDoc(activeCompanyId, updatedOrder);
     }
     recordAudit(
       'agenda',
@@ -461,8 +1146,8 @@ export default function App() {
         return updatedOrder;
       }),
     }));
-    if (updatedOrder && isCloudSession) {
-      void upsertWorkOrderDoc(updatedOrder);
+    if (updatedOrder && useCloudData) {
+      void upsertWorkOrderDoc(activeCompanyId, updatedOrder);
     }
     recordAudit('operaciones', 'Cambio de estado de orden', workOrderId, `Estado cambiado a ${status}.`);
   };
@@ -477,8 +1162,29 @@ export default function App() {
         return updatedOrder;
       }),
     }));
-    if (updatedOrder && isCloudSession) {
-      void upsertWorkOrderDoc(updatedOrder);
+    if (updatedOrder) {
+      const orderToSync: WorkOrder = updatedOrder;
+      if (!isOnline) {
+        enqueueAndPersistOfflineTask({
+          companyId: activeCompanyId,
+          kind: 'work_order',
+          entityId: orderToSync.id,
+          workOrderId: orderToSync.id,
+          label: `Foto en ${orderToSync.code}`,
+          payload: orderToSync,
+        });
+      } else if (useCloudData) {
+        void upsertWorkOrderDoc(activeCompanyId, orderToSync).catch(() => {
+          enqueueAndPersistOfflineTask({
+            companyId: activeCompanyId,
+            kind: 'work_order',
+            entityId: orderToSync.id,
+            workOrderId: orderToSync.id,
+            label: `Foto en ${orderToSync.code}`,
+            payload: orderToSync,
+          });
+        });
+      }
     }
   };
 
@@ -500,8 +1206,29 @@ export default function App() {
         return updatedOrder;
       }),
     }));
-    if (updatedOrder && isCloudSession) {
-      void upsertWorkOrderDoc(updatedOrder);
+    if (updatedOrder) {
+      const orderToSync: WorkOrder = updatedOrder;
+      if (!isOnline) {
+        enqueueAndPersistOfflineTask({
+          companyId: activeCompanyId,
+          kind: 'work_order',
+          entityId: orderToSync.id,
+          workOrderId: orderToSync.id,
+          label: `Checklist permiso ${orderToSync.code}`,
+          payload: orderToSync,
+        });
+      } else if (useCloudData) {
+        void upsertWorkOrderDoc(activeCompanyId, orderToSync).catch(() => {
+          enqueueAndPersistOfflineTask({
+            companyId: activeCompanyId,
+            kind: 'work_order',
+            entityId: orderToSync.id,
+            workOrderId: orderToSync.id,
+            label: `Checklist permiso ${orderToSync.code}`,
+            payload: orderToSync,
+          });
+        });
+      }
     }
   };
 
@@ -535,8 +1262,8 @@ export default function App() {
           : req
       ),
     }));
-    if (updatedOrder && isCloudSession) {
-      void upsertWorkOrderDoc(updatedOrder);
+    if (updatedOrder && useCloudData) {
+      void upsertWorkOrderDoc(activeCompanyId, updatedOrder);
     }
     recordAudit('aprobaciones', 'Permiso aprobado', workOrderId, `Permiso visado por ${supervisor}.`);
   };
@@ -545,16 +1272,37 @@ export default function App() {
     const crew = order.assignedCrewId
       ? state.crews.find((c) => c.id === order.assignedCrewId)
       : undefined;
+    const prefix = activeCompany?.codePrefix || 'OT';
+    const normalizedCode =
+      prefix !== 'OT' && order.code.startsWith('OT-')
+        ? `${prefix}-${order.code.slice(3)}`
+        : order.code;
     const enriched: WorkOrder = {
       ...order,
+      code: normalizedCode,
       assignedMemberUids: crew?.memberUids ?? order.assignedMemberUids ?? [],
     };
+    const numericFolio = order.otFolio ? parseInt(order.otFolio.replace(/\D/g, ''), 10) : NaN;
+    const shouldBumpFolio =
+      Number.isFinite(numericFolio) && numericFolio >= state.templateConfig.nextOtFolio;
+    const nextTemplateConfig: CompanyTemplateConfig | null = shouldBumpFolio
+      ? {
+          ...state.templateConfig,
+          nextOtFolio: numericFolio + 1,
+          updatedAt: new Date().toISOString(),
+        }
+      : null;
+
     setState((prev) => ({
       ...prev,
       workOrders: [enriched, ...prev.workOrders],
+      templateConfig: nextTemplateConfig ?? prev.templateConfig,
     }));
-    if (isCloudSession) {
-      void upsertWorkOrderDoc(enriched);
+    if (useCloudData) {
+      void upsertWorkOrderDoc(activeCompanyId, enriched);
+      if (nextTemplateConfig) {
+        void upsertTemplateConfigDoc(activeCompanyId, nextTemplateConfig);
+      }
     }
     recordAudit(
       'agenda',
@@ -562,6 +1310,308 @@ export default function App() {
       enriched.id,
       `${enriched.code} · ${enriched.title} (${enriched.scheduledDate} ${enriched.scheduledTime}).`
     );
+  };
+
+  const handleSaveFieldReport = (
+    report: FieldExecutionRecord,
+    markOrderCompleted: boolean
+  ): FieldExecutionRecord => {
+    const nowIso = new Date().toISOString();
+    const numericFolio = parseInt(report.otFolio.replace(/\D/g, ''), 10);
+    const shouldBumpFolio =
+      Number.isFinite(numericFolio) && numericFolio >= state.templateConfig.nextOtFolio;
+    const nextTemplateConfig: CompanyTemplateConfig | null = shouldBumpFolio
+      ? {
+          ...state.templateConfig,
+          nextOtFolio: numericFolio + 1,
+          updatedAt: nowIso,
+        }
+      : null;
+
+    const targetOrderForCrew = state.workOrders.find((wo) => wo.id === report.workOrderId);
+    const assignedCrew = targetOrderForCrew?.assignedCrewId
+      ? state.crews.find((c) => c.id === targetOrderForCrew.assignedCrewId)
+      : undefined;
+    const partsSync = reconcileSparePartsFromFieldReport({
+      spareParts: state.spareParts,
+      report,
+      order: targetOrderForCrew,
+      crew: assignedCrew,
+      referenceDateIso: REFERENCE_DATE_ISO,
+    });
+    const finalReport = partsSync.normalizedReport;
+
+    const assetSync = syncAssetsFromFieldReport({
+      assets: state.assets,
+      report: finalReport,
+      crew: assignedCrew,
+      referenceDateIso: REFERENCE_DATE_ISO,
+    });
+
+    let updatedOrder: WorkOrder | null = null;
+    setState((prev) => {
+      const exists = prev.fieldReports.some((r) => r.id === finalReport.id);
+      const nextReports = exists
+        ? prev.fieldReports.map((r) => (r.id === finalReport.id ? finalReport : r))
+        : [finalReport, ...prev.fieldReports];
+
+      const nextOrders = prev.workOrders.map((wo) => {
+        if (wo.id !== finalReport.workOrderId) return wo;
+        updatedOrder = {
+          ...wo,
+          otFolio: finalReport.otFolio,
+          purchaseOrderNumber: finalReport.purchaseOrderNumber || wo.purchaseOrderNumber,
+          quoteNumber: finalReport.quoteNumber || wo.quoteNumber,
+          partsCost:
+            partsSync.nextOrderPartsCost !== null ? partsSync.nextOrderPartsCost : wo.partsCost,
+          status: markOrderCompleted
+            ? 'Completada'
+            : wo.status === 'Pendiente'
+            ? 'En Sitio'
+            : wo.status,
+          completedAt: markOrderCompleted ? nowIso : wo.completedAt,
+        };
+        return updatedOrder;
+      });
+
+      const syncedAssetMap = new Map(assetSync.changedAssets.map((a) => [a.id, a]));
+      const nextAssets =
+        syncedAssetMap.size > 0
+          ? prev.assets.map((a) => syncedAssetMap.get(a.id) ?? a)
+          : prev.assets;
+
+      const syncedPartMap = new Map(partsSync.changedSpareParts.map((p) => [p.id, p]));
+      const nextSpareParts =
+        syncedPartMap.size > 0
+          ? prev.spareParts.map((p) => syncedPartMap.get(p.id) ?? p)
+          : prev.spareParts;
+
+      return {
+        ...prev,
+        fieldReports: nextReports,
+        workOrders: nextOrders,
+        assets: nextAssets,
+        spareParts: nextSpareParts,
+        templateConfig: nextTemplateConfig ?? prev.templateConfig,
+      };
+    });
+
+    if (!isOnline) {
+      enqueueAndPersistOfflineTask({
+        companyId: activeCompanyId,
+        kind: 'field_report',
+        entityId: finalReport.id,
+        workOrderId: finalReport.workOrderId,
+        label: `Planilla / OT N° ${finalReport.otFolio}`,
+        payload: finalReport,
+      });
+      if (updatedOrder) {
+        const orderToSync: WorkOrder = updatedOrder;
+        enqueueAndPersistOfflineTask({
+          companyId: activeCompanyId,
+          kind: 'work_order',
+          entityId: orderToSync.id,
+          workOrderId: orderToSync.id,
+          label: `Estado OT ${orderToSync.code}`,
+          payload: orderToSync,
+        });
+      }
+      for (const assetToSync of assetSync.changedAssets) {
+        enqueueAndPersistOfflineTask({
+          companyId: activeCompanyId,
+          kind: 'site_asset',
+          entityId: assetToSync.id,
+          workOrderId: finalReport.workOrderId,
+          label: `Ficha QR ${assetToSync.qrCode}`,
+          payload: assetToSync,
+        });
+      }
+      for (const partToSync of partsSync.changedSpareParts) {
+        enqueueAndPersistOfflineTask({
+          companyId: activeCompanyId,
+          kind: 'spare_part',
+          entityId: partToSync.id,
+          workOrderId: finalReport.workOrderId,
+          label: `Stock ${partToSync.sku}`,
+          payload: partToSync,
+        });
+      }
+    } else if (useCloudData) {
+      void upsertFieldReportDoc(activeCompanyId, finalReport).catch(() => {
+        enqueueAndPersistOfflineTask({
+          companyId: activeCompanyId,
+          kind: 'field_report',
+          entityId: finalReport.id,
+          workOrderId: finalReport.workOrderId,
+          label: `Planilla / OT N° ${finalReport.otFolio}`,
+          payload: finalReport,
+        });
+      });
+      if (updatedOrder) {
+        const orderToSync: WorkOrder = updatedOrder;
+        void upsertWorkOrderDoc(activeCompanyId, orderToSync).catch(() => {
+          enqueueAndPersistOfflineTask({
+            companyId: activeCompanyId,
+            kind: 'work_order',
+            entityId: orderToSync.id,
+            workOrderId: orderToSync.id,
+            label: `Estado OT ${orderToSync.code}`,
+            payload: orderToSync,
+          });
+        });
+      }
+      for (const assetToSync of assetSync.changedAssets) {
+        void upsertAssetDoc(activeCompanyId, assetToSync).catch(() => {
+          enqueueAndPersistOfflineTask({
+            companyId: activeCompanyId,
+            kind: 'site_asset',
+            entityId: assetToSync.id,
+            workOrderId: finalReport.workOrderId,
+            label: `Ficha QR ${assetToSync.qrCode}`,
+            payload: assetToSync,
+          });
+        });
+      }
+      for (const partToSync of partsSync.changedSpareParts) {
+        void upsertSparePartDoc(activeCompanyId, partToSync).catch(() => {
+          enqueueAndPersistOfflineTask({
+            companyId: activeCompanyId,
+            kind: 'spare_part',
+            entityId: partToSync.id,
+            workOrderId: finalReport.workOrderId,
+            label: `Stock ${partToSync.sku}`,
+            payload: partToSync,
+          });
+        });
+      }
+      if (nextTemplateConfig) {
+        void upsertTemplateConfigDoc(activeCompanyId, nextTemplateConfig);
+      }
+    }
+
+    const assetSyncNote =
+      assetSync.changedAssets.length > 0
+        ? ` · ${assetSync.changedAssets.length} ${
+            assetSync.changedAssets.length === 1 ? 'ficha QR actualizada' : 'fichas QR actualizadas'
+          }`
+        : '';
+    const partsSyncNote =
+      partsSync.changedSpareParts.length > 0
+        ? ` · ${partsSync.changedSpareParts.length} ${
+            partsSync.changedSpareParts.length === 1
+              ? 'repuesto actualizado en bodega'
+              : 'repuestos actualizados en bodega'
+          }`
+        : '';
+
+    recordAudit(
+      'operaciones',
+      markOrderCompleted ? 'Cierre técnico de planilla y OT' : 'Borrador de planilla/OT guardado',
+      finalReport.workOrderId,
+      `Folio OT N° ${finalReport.otFolio} · ${finalReport.sheets.length} ${
+        finalReport.sheets.length === 1 ? 'planilla' : 'planillas'
+      } (${finalReport.status})${assetSyncNote}${partsSyncNote}.`
+    );
+
+    return finalReport;
+  };
+
+  const handleGenerateCorrectiveOrderFromReport = (
+    report: FieldExecutionRecord,
+    sourceOrder?: WorkOrder
+  ): WorkOrder | null => {
+    const existingLinked =
+      (report.linkedCorrectiveOrderId
+        ? state.workOrders.find((w) => w.id === report.linkedCorrectiveOrderId)
+        : undefined) ?? state.workOrders.find((w) => w.sourceReportId === report.id);
+
+    if (existingLinked) {
+      if (report.linkedCorrectiveOrderId !== existingLinked.id) {
+        const patchedReport: FieldExecutionRecord = {
+          ...report,
+          linkedCorrectiveOrderId: existingLinked.id,
+        };
+        setState((prev) => ({
+          ...prev,
+          fieldReports: prev.fieldReports.map((r) => (r.id === report.id ? patchedReport : r)),
+        }));
+      }
+      return existingLinked;
+    }
+
+    const resolvedSourceOrder =
+      sourceOrder ?? state.workOrders.find((w) => w.id === report.workOrderId);
+    const targetSite = state.sites.find((s) => s.id === report.siteId);
+    const built = buildCorrectiveWorkOrderFromFindings({
+      company: activeCompany,
+      report,
+      sourceOrder: resolvedSourceOrder,
+      site: targetSite,
+      assets: state.assets,
+      templateConfig: state.templateConfig,
+      existingOrders: state.workOrders,
+      existingReports: state.fieldReports,
+      referenceDateIso: REFERENCE_DATE_ISO,
+    });
+    if (!built) return null;
+
+    const updatedReport: FieldExecutionRecord = {
+      ...report,
+      linkedCorrectiveOrderId: built.order.id,
+      updatedAt: built.order.createdAt,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      workOrders: [built.order, ...prev.workOrders],
+      fieldReports: prev.fieldReports.map((r) => (r.id === report.id ? updatedReport : r)),
+      templateConfig: built.nextTemplateConfig ?? prev.templateConfig,
+    }));
+
+    setPrintPreviewState((prev) =>
+      prev && prev.report.id === report.id ? { ...prev, report: updatedReport } : prev
+    );
+
+    if (useCloudData) {
+      void upsertWorkOrderDoc(activeCompanyId, built.order);
+      void upsertFieldReportDoc(activeCompanyId, updatedReport);
+      if (built.nextTemplateConfig) {
+        void upsertTemplateConfigDoc(activeCompanyId, built.nextTemplateConfig);
+      }
+    }
+
+    recordAudit(
+      'operaciones',
+      'OT correctiva generada desde hallazgos',
+      built.order.id,
+      `${built.order.code} creada automáticamente con ${built.findingsCount} hallazgos (✕/R) desde OT N° ${report.otFolio}.`
+    );
+
+    return built.order;
+  };
+
+  const handleQuickRegisterAssetFromField = (
+    assetInput: Omit<SiteAsset, 'id' | 'qrCode' | 'barcode' | 'history'>
+  ): SiteAsset => {
+    const seq = String(state.assets.length + 1).padStart(3, '0');
+    const prefix = activeCompany?.codePrefix || 'EQ';
+    const newAsset: SiteAsset = {
+      ...assetInput,
+      id: `asset-${Date.now()}`,
+      qrCode: `QR-${prefix}-${seq}`,
+      barcode: `780${Date.now().toString().slice(-10)}`,
+      history: [
+        {
+          id: `h-${Date.now()}`,
+          date: REFERENCE_DATE_ISO,
+          technician: currentUser?.displayName ?? 'Técnico de Terreno',
+          summary: 'Alta rápida en primera visita desde planilla de mantención.',
+          result: 'Aprobado',
+        },
+      ],
+    };
+    handleRegisterAsset(newAsset);
+    return newAsset;
   };
 
   const handleOpenRouteOnMap = (crewId: string | null, siteId: string) => {
@@ -598,11 +1648,11 @@ export default function App() {
       workOrders: updatedOrders,
     }));
 
-    if (isCloudSession) {
-      void upsertCrewDoc(crew);
+    if (useCloudData) {
+      void upsertCrewDoc(activeCompanyId, crew);
       updatedUsers
         .filter((u) => memberUidSet.has(u.uid) || (!isNew && u.crewId === ''))
-        .forEach((u) => void upsertUserProfileDoc(u, false));
+        .forEach((u) => void upsertUserProfileDoc(activeCompanyId, u, false));
     }
 
     recordAudit(
@@ -614,24 +1664,168 @@ export default function App() {
   };
 
   const handleInviteUser = (invitation: UserInvitation) => {
+    const scopedInvitation: UserInvitation = {
+      ...invitation,
+      companyId: activeCompanyId,
+    };
     setState((prev) => ({
       ...prev,
-      invitations: [invitation, ...prev.invitations.filter((i) => i.id !== invitation.id)],
+      invitations: [scopedInvitation, ...prev.invitations.filter((i) => i.id !== scopedInvitation.id)],
     }));
-    if (isCloudSession) {
-      void upsertInvitationDoc(invitation, true);
+    if (useCloudData) {
+      void upsertInvitationDoc(activeCompanyId, scopedInvitation, true);
     }
     recordAudit(
       'usuarios',
       'Invitación pre-asignada',
-      invitation.id,
-      `${invitation.displayName} (${invitation.email}) invitado como ${ROLE_LABELS[invitation.role]}.`
+      scopedInvitation.id,
+      `${scopedInvitation.displayName} (${scopedInvitation.email}) invitado como ${ROLE_LABELS[scopedInvitation.role]}.`
     );
+  };
+
+  const handleCreateStaffMember = async (
+    input: CreateStaffMemberInput
+  ): Promise<StaffActionResult> => {
+    if (!currentUser || !perms.canManageUsers) {
+      return { ok: false, message: 'No tienes permisos para registrar personal.' };
+    }
+
+    if (
+      !perms.canManageSuperadmins &&
+      (input.role === 'admin' || input.role === 'superadmin')
+    ) {
+      return {
+        ok: false,
+        message: 'Solo un Superadmin puede crear cuentas con rol Administrador o Superadmin.',
+      };
+    }
+
+    const usernameCheck = validateUsername(input.username, state.users);
+    if (!usernameCheck.valid) {
+      return { ok: false, message: usernameCheck.reason ?? 'Nombre de usuario inválido.' };
+    }
+
+    const requiresPassword = input.authMethod !== 'google';
+    let passwordHash: string | null = null;
+    if (requiresPassword) {
+      const pwdCheck = validatePasswordStrength(input.initialPassword);
+      if (!pwdCheck.valid) {
+        return { ok: false, message: pwdCheck.reason ?? 'Contraseña inicial inválida.' };
+      }
+      passwordHash = await hashPasswordPbkdf2(input.initialPassword);
+    }
+
+    let provisionedUid = `staff-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`;
+    let authNote: string | undefined;
+
+    if (useCloudData && requiresPassword && input.email) {
+      const authRes = await provisionStaffEmailPasswordAuth(input.email, input.initialPassword);
+      if (authRes.status === 'created' && authRes.firebaseUid) {
+        provisionedUid = authRes.firebaseUid;
+        authNote = authRes.message;
+      } else {
+        authNote = authRes.message;
+      }
+    } else if (!useCloudData && requiresPassword) {
+      authNote =
+        'Contraseña cifrada (PBKDF2-SHA256) generada para esta sesión. En entorno nube también se sincroniza con el almacén seguro de credenciales.';
+    }
+
+    const nowIso = new Date().toISOString();
+    const newUser: UserProfile = {
+      uid: provisionedUid,
+      companyId: activeCompanyId,
+      displayName: input.displayName.trim(),
+      username: usernameCheck.normalized,
+      rut: input.rut?.trim() || undefined,
+      jobTitle: input.jobTitle.trim() || ROLE_LABELS[input.role],
+      email: input.email.trim().toLowerCase(),
+      phone: input.phone.trim(),
+      role: input.role,
+      status: input.status,
+      isPermanentCreator: false,
+      crewId: input.role === 'operario' ? input.crewId : '',
+      specialties: input.role === 'operario' ? ['Puerta de Emergencia', 'Cortina Metálica'] : [],
+      shiftStart: input.shiftStart || '08:00',
+      shiftEnd: input.shiftEnd || '18:00',
+      authMethod: input.authMethod,
+      hasPasswordConfigured: Boolean(passwordHash),
+      mustChangePassword: Boolean(passwordHash && input.mustChangePassword),
+      passwordUpdatedAt: passwordHash ? nowIso : undefined,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const assignedCrew =
+      newUser.role === 'operario' && newUser.crewId
+        ? state.crews.find((c) => c.id === newUser.crewId)
+        : undefined;
+    const updatedCrew: CrewTeam | null = assignedCrew
+      ? {
+          ...assignedCrew,
+          memberUids: Array.from(new Set([...(assignedCrew.memberUids ?? []), newUser.uid])),
+          members: Array.from(new Set([...assignedCrew.members, newUser.displayName])),
+        }
+      : null;
+
+    setState((prev) => ({
+      ...prev,
+      users: [newUser, ...prev.users],
+      crews: updatedCrew
+        ? prev.crews.map((c) => (c.id === updatedCrew.id ? updatedCrew : c))
+        : prev.crews,
+    }));
+
+    if (useCloudData) {
+      void upsertUserProfileDoc(activeCompanyId, newUser, true);
+      if (newUser.email) {
+        void upsertStaffPrivateContactDoc(newUser.uid, newUser.email, newUser.phone);
+      }
+      if (updatedCrew) {
+        void upsertCrewDoc(activeCompanyId, updatedCrew);
+      }
+      if (passwordHash) {
+        const credRecord: StaffCredentialRecord = {
+          uid: newUser.uid,
+          username: usernameCheck.normalized,
+          email: newUser.email ?? '',
+          passwordHash,
+          mustChangePassword: input.mustChangePassword,
+          updatedByUid: currentUser.uid,
+          updatedByName: currentUser.displayName,
+          updatedAt: nowIso,
+        };
+        void upsertStaffCredentialDoc(activeCompanyId, credRecord);
+      }
+    }
+
+    recordAudit(
+      'usuarios',
+      'Miembro registrado en planilla',
+      newUser.uid,
+      `${newUser.displayName} (@${usernameCheck.normalized}) registrado como ${ROLE_LABELS[newUser.role]}${
+        passwordHash ? ' con credencial cifrada.' : ' con acceso Google.'
+      }`
+    );
+
+    return {
+      ok: true,
+      message: `${newUser.displayName} (@${usernameCheck.normalized}) añadido a la planilla correctamente.`,
+      authNote,
+      tempCredentials: passwordHash
+        ? {
+            displayName: newUser.displayName,
+            username: usernameCheck.normalized,
+            email: newUser.email ?? '',
+            password: input.initialPassword,
+          }
+        : undefined,
+    };
   };
 
   const handleUpdateUserProfile = (
     uid: string,
-    updates: { role: UserRole; status: UserStatus; crewId: string; shiftStart: string; shiftEnd: string }
+    updates: UpdateStaffMemberInput
   ): { ok: boolean; message: string } => {
     const target = state.users.find((u) => u.uid === uid);
     if (!target) return { ok: false, message: 'Usuario no encontrado.' };
@@ -640,9 +1834,29 @@ export default function App() {
       return { ok: false, message: check.reason ?? 'Sin permisos.' };
     }
 
+    let nextUsername = target.username;
+    if (updates.username !== undefined) {
+      const usernameCheck = validateUsername(updates.username, state.users, uid);
+      if (!usernameCheck.valid) {
+        return { ok: false, message: usernameCheck.reason ?? 'Usuario inválido.' };
+      }
+      nextUsername = usernameCheck.normalized;
+    }
+
     const updatedUser: UserProfile = {
       ...target,
-      ...updates,
+      displayName: updates.displayName?.trim() || target.displayName,
+      username: nextUsername,
+      rut: updates.rut !== undefined ? updates.rut.trim() : target.rut,
+      jobTitle: updates.jobTitle !== undefined ? updates.jobTitle.trim() : target.jobTitle,
+      email: updates.email !== undefined ? updates.email.trim().toLowerCase() : target.email,
+      phone: updates.phone !== undefined ? updates.phone.trim() : target.phone,
+      role: updates.role,
+      status: updates.status,
+      crewId: updates.role === 'operario' ? updates.crewId : '',
+      shiftStart: updates.shiftStart,
+      shiftEnd: updates.shiftEnd,
+      authMethod: updates.authMethod ?? target.authMethod,
       updatedAt: new Date().toISOString(),
     };
 
@@ -650,16 +1864,140 @@ export default function App() {
       ...prev,
       users: prev.users.map((u) => (u.uid === uid ? updatedUser : u)),
     }));
-    if (isCloudSession) {
-      void upsertUserProfileDoc(updatedUser, false);
+    if (useCloudData) {
+      void upsertUserProfileDoc(activeCompanyId, updatedUser, false);
+      if (updatedUser.email && (updates.email !== undefined || updates.phone !== undefined)) {
+        void upsertStaffPrivateContactDoc(updatedUser.uid, updatedUser.email, updatedUser.phone);
+      }
     }
     recordAudit(
       'usuarios',
-      'Perfil de usuario actualizado',
+      'Perfil de personal actualizado',
       uid,
-      `${target.displayName} -> Rol: ${ROLE_LABELS[updates.role]}, Estado: ${updates.status}.`
+      `${updatedUser.displayName} (@${updatedUser.username ?? suggestUsername(updatedUser.displayName, updatedUser.email)}) -> Rol: ${ROLE_LABELS[updatedUser.role]}, Estado: ${updatedUser.status}.`
     );
-    return { ok: true, message: `Perfil de ${target.displayName} actualizado correctamente.` };
+    return { ok: true, message: `Perfil de ${updatedUser.displayName} actualizado correctamente.` };
+  };
+
+  const handleResetStaffPassword = async (
+    uid: string,
+    input: ResetStaffPasswordInput
+  ): Promise<StaffActionResult> => {
+    if (!currentUser || !perms.canManageUsers) {
+      return { ok: false, message: 'No tienes permisos para gestionar contraseñas.' };
+    }
+    const target = state.users.find((u) => u.uid === uid);
+    if (!target) return { ok: false, message: 'Miembro no encontrado en la planilla.' };
+
+    const check = canModifyUserRole(effectiveRole, target, target.role, target.status);
+    if (!check.allowed || (effectiveRole === 'admin' && target.role === 'admin')) {
+      return {
+        ok: false,
+        message: check.reason ?? 'No puedes rotar la contraseña de este perfil por jerarquía de roles.',
+      };
+    }
+
+    const pwdCheck = validatePasswordStrength(input.newPassword);
+    if (!pwdCheck.valid) {
+      return { ok: false, message: pwdCheck.reason ?? 'La contraseña no cumple la política mínima.' };
+    }
+
+    const passwordHash = await hashPasswordPbkdf2(input.newPassword);
+    const nowIso = new Date().toISOString();
+    const resolvedUsername =
+      target.username || suggestUsername(target.displayName, target.email);
+    const nextAuthMethod =
+      input.authMethod ?? (target.authMethod === 'usuario_clave' ? 'usuario_clave' : 'google_y_clave');
+
+    const updatedUser: UserProfile = {
+      ...target,
+      username: resolvedUsername,
+      authMethod: nextAuthMethod,
+      hasPasswordConfigured: true,
+      mustChangePassword: input.mustChangePassword,
+      passwordUpdatedAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      users: prev.users.map((u) => (u.uid === uid ? updatedUser : u)),
+    }));
+
+    let authNote: string | undefined;
+    if (useCloudData) {
+      void upsertUserProfileDoc(activeCompanyId, updatedUser, false);
+      const credRecord: StaffCredentialRecord = {
+        uid: updatedUser.uid,
+        username: resolvedUsername,
+        email: updatedUser.email ?? '',
+        passwordHash,
+        mustChangePassword: input.mustChangePassword,
+        updatedByUid: currentUser.uid,
+        updatedByName: currentUser.displayName,
+        updatedAt: nowIso,
+      };
+      void upsertStaffCredentialDoc(activeCompanyId, credRecord);
+      if (updatedUser.email) {
+        authNote =
+          'Hash PBKDF2-SHA256 actualizado en la bóveda de credenciales. Si el colaborador ya tiene cuenta activa de correo/contraseña en Firebase Auth, usa también "Enviar enlace por correo" para sincronizar su acceso.';
+      }
+    }
+
+    recordAudit(
+      'usuarios',
+      'Contraseña actualizada',
+      uid,
+      `Nueva credencial cifrada emitida para ${updatedUser.displayName} (@${resolvedUsername}).`
+    );
+
+    return {
+      ok: true,
+      message: `Contraseña cifrada actualizada para ${updatedUser.displayName}.`,
+      authNote,
+      tempCredentials: {
+        displayName: updatedUser.displayName,
+        username: resolvedUsername,
+        email: updatedUser.email ?? '',
+        password: input.newPassword,
+      },
+    };
+  };
+
+  const handleSendStaffPasswordResetEmail = async (
+    uid: string
+  ): Promise<{ ok: boolean; message: string }> => {
+    if (!currentUser || !perms.canManageUsers) {
+      return { ok: false, message: 'No tienes permisos para enviar enlaces de restablecimiento.' };
+    }
+    const target = state.users.find((u) => u.uid === uid);
+    if (!target || !target.email) {
+      return { ok: false, message: 'Este colaborador no tiene un correo electrónico configurado.' };
+    }
+
+    if (useCloudData) {
+      const res = await triggerStaffPasswordResetEmail(target.email);
+      if (res.ok) {
+        recordAudit(
+          'usuarios',
+          'Enlace de recuperación enviado',
+          uid,
+          `Correo de restablecimiento enviado a ${target.displayName} (${target.email}).`
+        );
+      }
+      return res;
+    }
+
+    recordAudit(
+      'usuarios',
+      'Enlace de recuperación simulado',
+      uid,
+      `Solicitud de restablecimiento registrada para ${target.displayName} (${target.email}).`
+    );
+    return {
+      ok: true,
+      message: `Solicitud de restablecimiento registrada para ${target.email}. En sesión nube se enviará el correo oficial de Firebase Auth.`,
+    };
   };
 
   const handleResolveApproval = (
@@ -711,10 +2049,10 @@ export default function App() {
           : prev.expenses,
     }));
 
-    if (isCloudSession) {
-      void upsertApprovalDoc(updatedReq, false);
-      if (updatedWorkOrder) void upsertWorkOrderDoc(updatedWorkOrder);
-      if (updatedExpense) void upsertExpenseDoc(updatedExpense, currentUser.uid);
+    if (useCloudData) {
+      void upsertApprovalDoc(activeCompanyId, updatedReq, false);
+      if (updatedWorkOrder) void upsertWorkOrderDoc(activeCompanyId, updatedWorkOrder);
+      if (updatedExpense) void upsertExpenseDoc(activeCompanyId, updatedExpense, currentUser.uid);
     }
 
     recordAudit(
@@ -772,9 +2110,50 @@ export default function App() {
       }),
     }));
 
-    if (isCloudSession) {
-      void upsertAttendanceDoc(log, true);
-      if (updatedOrder) void upsertWorkOrderDoc(updatedOrder);
+    if (!isOnline) {
+      enqueueAndPersistOfflineTask({
+        companyId: activeCompanyId,
+        kind: 'attendance_log',
+        entityId: log.id,
+        workOrderId: params.workOrder.id,
+        label: `Fichaje llegada ${params.workOrder.code}`,
+        payload: log,
+      });
+      if (updatedOrder) {
+        const orderToSync: WorkOrder = updatedOrder;
+        enqueueAndPersistOfflineTask({
+          companyId: activeCompanyId,
+          kind: 'work_order',
+          entityId: orderToSync.id,
+          workOrderId: orderToSync.id,
+          label: `Estado ${orderToSync.code}`,
+          payload: orderToSync,
+        });
+      }
+    } else if (useCloudData) {
+      void upsertAttendanceDoc(activeCompanyId, log, true).catch(() => {
+        enqueueAndPersistOfflineTask({
+          companyId: activeCompanyId,
+          kind: 'attendance_log',
+          entityId: log.id,
+          workOrderId: params.workOrder.id,
+          label: `Fichaje llegada ${params.workOrder.code}`,
+          payload: log,
+        });
+      });
+      if (updatedOrder) {
+        const orderToSync: WorkOrder = updatedOrder;
+        void upsertWorkOrderDoc(activeCompanyId, orderToSync).catch(() => {
+          enqueueAndPersistOfflineTask({
+            companyId: activeCompanyId,
+            kind: 'work_order',
+            entityId: orderToSync.id,
+            workOrderId: orderToSync.id,
+            label: `Estado ${orderToSync.code}`,
+            payload: orderToSync,
+          });
+        });
+      }
     }
 
     recordAudit(
@@ -814,9 +2193,56 @@ export default function App() {
         : prev.workOrders,
     }));
 
-    if (isCloudSession) {
-      if (updatedLog) void upsertAttendanceDoc(updatedLog, false);
-      if (updatedOrder) void upsertWorkOrderDoc(updatedOrder);
+    if (!isOnline) {
+      if (updatedLog) {
+        const logToSync: AttendanceLog = updatedLog;
+        enqueueAndPersistOfflineTask({
+          companyId: activeCompanyId,
+          kind: 'attendance_log',
+          entityId: logToSync.id,
+          workOrderId: completeOrderId ?? logToSync.workOrderId,
+          label: `Fichaje salida ${checkOutTime}`,
+          payload: logToSync,
+        });
+      }
+      if (updatedOrder) {
+        const orderToSync: WorkOrder = updatedOrder;
+        enqueueAndPersistOfflineTask({
+          companyId: activeCompanyId,
+          kind: 'work_order',
+          entityId: orderToSync.id,
+          workOrderId: orderToSync.id,
+          label: `Cierre ${orderToSync.code}`,
+          payload: orderToSync,
+        });
+      }
+    } else if (useCloudData) {
+      if (updatedLog) {
+        const logToSync: AttendanceLog = updatedLog;
+        void upsertAttendanceDoc(activeCompanyId, logToSync, false).catch(() => {
+          enqueueAndPersistOfflineTask({
+            companyId: activeCompanyId,
+            kind: 'attendance_log',
+            entityId: logToSync.id,
+            workOrderId: completeOrderId ?? logToSync.workOrderId,
+            label: `Fichaje salida ${checkOutTime}`,
+            payload: logToSync,
+          });
+        });
+      }
+      if (updatedOrder) {
+        const orderToSync: WorkOrder = updatedOrder;
+        void upsertWorkOrderDoc(activeCompanyId, orderToSync).catch(() => {
+          enqueueAndPersistOfflineTask({
+            companyId: activeCompanyId,
+            kind: 'work_order',
+            entityId: orderToSync.id,
+            workOrderId: orderToSync.id,
+            label: `Cierre ${orderToSync.code}`,
+            payload: orderToSync,
+          });
+        });
+      }
     }
 
     recordAudit(
@@ -833,9 +2259,14 @@ export default function App() {
     amount: number;
     receiptRef: string;
     siteId?: string;
+    workOrderId?: string;
   }) => {
     const actor = effectiveOperarioProfile ?? currentUser;
     if (!actor) return;
+
+    const linkedOrder = params.workOrderId
+      ? state.workOrders.find((wo) => wo.id === params.workOrderId)
+      : undefined;
 
     const expenseId = `exp-${Date.now()}`;
     const newExpense: ExpenseRecord = {
@@ -844,7 +2275,8 @@ export default function App() {
       category: params.category,
       description: params.description,
       crewId: effectiveOperarioCrew?.id ?? actor.crewId,
-      siteId: params.siteId,
+      siteId: linkedOrder?.siteId ?? params.siteId,
+      workOrderId: linkedOrder?.id,
       amount: params.amount,
       receiptRef: params.receiptRef,
       submittedByUid: actor.uid,
@@ -854,8 +2286,8 @@ export default function App() {
     const approvalReq: ApprovalRequest = {
       id: `apr-${Date.now()}`,
       kind: 'gasto',
-      title: `Gasto ${params.category}: ${params.description}`,
-      summary: `Comprobante ${params.receiptRef} reportado desde campo por ${actor.displayName}.`,
+      title: `Gasto ${params.category}${linkedOrder ? ` (${linkedOrder.code})` : ''}: ${params.description}`,
+      summary: `Comprobante ${params.receiptRef} reportado desde campo por ${actor.displayName}${linkedOrder ? ` · Imputado a ${linkedOrder.code}` : ''}.`,
       targetId: expenseId,
       amount: params.amount,
       requestedByUid: actor.uid,
@@ -873,9 +2305,25 @@ export default function App() {
       approvalRequests: [approvalReq, ...prev.approvalRequests],
     }));
 
-    if (isCloudSession) {
-      void upsertExpenseDoc(newExpense, actor.uid);
-      void upsertApprovalDoc(approvalReq, true);
+    if (!isOnline) {
+      enqueueAndPersistOfflineTask({
+        companyId: activeCompanyId,
+        kind: 'field_expense',
+        entityId: newExpense.id,
+        label: `Gasto ${params.category}`,
+        payload: newExpense,
+      });
+    } else if (useCloudData) {
+      void upsertExpenseDoc(activeCompanyId, newExpense, actor.uid).catch(() => {
+        enqueueAndPersistOfflineTask({
+          companyId: activeCompanyId,
+          kind: 'field_expense',
+          entityId: newExpense.id,
+          label: `Gasto ${params.category}`,
+          payload: newExpense,
+        });
+      });
+      void upsertApprovalDoc(activeCompanyId, approvalReq, true);
     }
 
     recordAudit(
@@ -886,10 +2334,72 @@ export default function App() {
     );
   };
 
-  // ─── Map, Assets, Tools & Finance Handlers ───────────────────────────────
+  // ─── Clients, Branches, Templates, Map, Assets, Tools & Finance Handlers ─
+  const handleSaveClient = (client: ClientAccount, isNew: boolean) => {
+    setState((prev) => ({
+      ...prev,
+      clients: isNew
+        ? [...prev.clients, client]
+        : prev.clients.map((c) => (c.id === client.id ? client : c)),
+    }));
+    if (useCloudData) void upsertClientDoc(activeCompanyId, client);
+    recordAudit(
+      'clientes',
+      isNew ? 'Cliente mandante creado' : 'Cliente mandante actualizado',
+      client.id,
+      `${client.name} (${client.code}) · Nómina ${client.accessLeadDays} días antes.`
+    );
+  };
+
+  const handleSaveSite = (site: SiteLocation, isNew: boolean) => {
+    setState((prev) => ({
+      ...prev,
+      sites: isNew ? [...prev.sites, site] : prev.sites.map((s) => (s.id === site.id ? site : s)),
+    }));
+    if (useCloudData) void upsertSiteDoc(activeCompanyId, site);
+    recordAudit(
+      'clientes',
+      isNew ? 'Sucursal registrada' : 'Sucursal actualizada',
+      site.id,
+      `${site.name} (${site.storeCode ?? site.code}) · ${site.address}.`
+    );
+  };
+
+  const handleUpdateTemplateConfig = (nextConfig: CompanyTemplateConfig, summary: string) => {
+    setState((prev) => ({ ...prev, templateConfig: nextConfig }));
+    if (useCloudData) void upsertTemplateConfigDoc(activeCompanyId, nextConfig);
+    recordAudit('plantillas', 'Plantilla / OT actualizada', 'templates', summary);
+  };
+
+  const handleMarkAccessRosterSent = (orderId: string) => {
+    if (!currentUser) return;
+    const nowIso = new Date().toISOString();
+    let updatedOrder: WorkOrder | null = null;
+    setState((prev) => ({
+      ...prev,
+      workOrders: prev.workOrders.map((wo) => {
+        if (wo.id !== orderId) return wo;
+        updatedOrder = {
+          ...wo,
+          accessRosterSentAt: nowIso,
+          accessRosterSentBy: currentUser.displayName,
+        };
+        return updatedOrder;
+      }),
+    }));
+    if (updatedOrder && useCloudData) {
+      void upsertWorkOrderDoc(activeCompanyId, updatedOrder);
+    }
+    recordAudit(
+      'agenda',
+      'Nómina de acceso enviada',
+      orderId,
+      `Nómina con RUT de técnicos marcada como enviada por ${currentUser.displayName}.`
+    );
+  };
+
   const handleAddSite = (site: SiteLocation) => {
-    setState((prev) => ({ ...prev, sites: [...prev.sites, site] }));
-    if (isCloudSession) void upsertSiteDoc(site);
+    handleSaveSite(site, true);
   };
 
   const handleUpdateCrewPosition = (crewId: string, pos: LatLngPoint, label: string) => {
@@ -902,7 +2412,7 @@ export default function App() {
         return updated;
       }),
     }));
-    if (updated && isCloudSession) void upsertCrewDoc(updated);
+    if (updated && useCloudData) void upsertCrewDoc(activeCompanyId, updated);
   };
 
   const handleLogAssetInspection = (
@@ -928,15 +2438,16 @@ export default function App() {
         return updated;
       }),
     }));
-    if (updated && isCloudSession) void upsertAssetDoc(updated);
+    if (updated && useCloudData) void upsertAssetDoc(activeCompanyId, updated);
   };
 
   const handleCreateOrderFromAsset = (asset: SiteAsset) => {
     const site = state.sites.find((s) => s.id === asset.siteId);
     const nextNum = 106 + state.workOrders.length;
+    const prefix = activeCompany?.codePrefix || 'OT';
     const newOrder: WorkOrder = {
       id: `wo-${Date.now()}`,
-      code: `OT-2026-${nextNum}`,
+      code: `${prefix}-2026-${nextNum}`,
       title: `Preventivo ${asset.qrCode}: ${asset.name}`,
       description: `Revisión programada desde alerta QR en ${asset.zoneInsideStore}. Modelo ${asset.brandModel}.`,
       siteId: asset.siteId,
@@ -965,7 +2476,7 @@ export default function App() {
           { id: 'c3', label: 'Autorización del responsable de tienda', checked: false },
         ],
       },
-      laborCost: 220,
+      laborCost: activeCompany?.currency === 'CLP' ? 185000 : 220,
       partsCost: 0,
     };
     handleCreateWorkOrder(newOrder);
@@ -973,7 +2484,27 @@ export default function App() {
 
   const handleRegisterAsset = (asset: SiteAsset) => {
     setState((prev) => ({ ...prev, assets: [asset, ...prev.assets] }));
-    if (isCloudSession) void upsertAssetDoc(asset);
+    if (useCloudData) void upsertAssetDoc(activeCompanyId, asset);
+    recordAudit(
+      'operaciones',
+      'Equipo QR registrado',
+      asset.id,
+      `${asset.name} (${asset.qrCode}) dado de alta en catálogo.`
+    );
+  };
+
+  const handleUpdateAsset = (asset: SiteAsset) => {
+    setState((prev) => ({
+      ...prev,
+      assets: prev.assets.map((a) => (a.id === asset.id ? asset : a)),
+    }));
+    if (useCloudData) void upsertAssetDoc(activeCompanyId, asset);
+    recordAudit(
+      'operaciones',
+      'Ficha técnica actualizada',
+      asset.id,
+      `Especificaciones actualizadas para ${asset.name} (${asset.qrCode}).`
+    );
   };
 
   const handleToolQrTransition = (params: ToolTransitionParams): { ok: boolean; message: string } => {
@@ -982,9 +2513,9 @@ export default function App() {
       return { ok: false, message: result.error ?? 'Error al procesar código QR.' };
     }
     setState((prev) => ({ ...prev, tools: result.updatedTools }));
-    if (isCloudSession) {
+    if (useCloudData) {
       const updatedTool = result.updatedTools.find((t) => t.id === result.matchedTool!.id);
-      if (updatedTool) void upsertToolDoc(updatedTool);
+      if (updatedTool) void upsertToolDoc(activeCompanyId, updatedTool);
     }
     const actionLabel =
       params.mode === 'checkin'
@@ -995,7 +2526,7 @@ export default function App() {
 
   const handleAddTool = (tool: WorkshopTool) => {
     setState((prev) => ({ ...prev, tools: [tool, ...prev.tools] }));
-    if (isCloudSession) void upsertToolDoc(tool);
+    if (useCloudData) void upsertToolDoc(activeCompanyId, tool);
   };
 
   const handleUpdateInvoiceStatus = (invoiceId: string, status: InvoiceStatus) => {
@@ -1008,14 +2539,58 @@ export default function App() {
         return updated;
       }),
     }));
-    if (updated && isCloudSession) void upsertInvoiceDoc(updated);
+    if (updated && useCloudData) void upsertInvoiceDoc(activeCompanyId, updated);
     recordAudit('finanzas', 'Estado de factura actualizado', invoiceId, `Factura marcada como ${status}.`);
   };
 
   const handleCreateInvoice = (invoice: InvoiceRecord) => {
     setState((prev) => ({ ...prev, invoices: [invoice, ...prev.invoices] }));
-    if (isCloudSession) void upsertInvoiceDoc(invoice);
+    if (useCloudData) void upsertInvoiceDoc(activeCompanyId, invoice);
     recordAudit('finanzas', 'Factura emitida', invoice.id, `${invoice.number} · ${invoice.clientName}.`);
+  };
+
+  const handleSaveWorkOrderClosure = (updatedOrder: WorkOrder, auditSummary: string) => {
+    setState((prev) => ({
+      ...prev,
+      workOrders: prev.workOrders.map((wo) => (wo.id === updatedOrder.id ? updatedOrder : wo)),
+    }));
+    if (useCloudData) {
+      void upsertWorkOrderDoc(activeCompanyId, updatedOrder);
+    }
+    recordAudit('finanzas', 'Cierre Técnico / OC actualizado', updatedOrder.id, auditSummary);
+  };
+
+  const handleCreateInvoiceFromClosure = (order: WorkOrder) => {
+    const existing = state.invoices.find((inv) => inv.workOrderId === order.id);
+    if (existing) return;
+    const site = state.sites.find((s) => s.id === order.siteId);
+    const client = site?.clientId ? state.clients.find((c) => c.id === site.clientId) : undefined;
+    const linkedReport = state.fieldReports.find((r) => r.workOrderId === order.id);
+    const currency = activeCompany?.currency ?? 'CLP';
+    const taxRate = getDefaultTaxRateForCurrency(currency);
+    const prefix = activeCompany?.codePrefix || 'ACM';
+    const ocRef = normalizeOcReference(order.purchaseOrderNumber);
+    const items = buildClosureInvoiceItems(order, linkedReport);
+
+    const invoice: InvoiceRecord = {
+      id: `inv-${Date.now()}`,
+      number: `FAC-${prefix}-2026-0${937 + state.invoices.length}`,
+      workOrderId: order.id,
+      siteId: order.siteId,
+      clientName: client
+        ? `${client.name} / ${site?.name ?? ''}`
+        : (site?.name ?? 'Cliente Mandante'),
+      issueDate: REFERENCE_DATE_ISO,
+      dueDate: '2027-01-02',
+      status: 'Emitida',
+      taxRate,
+      purchaseOrderNumber: ocRef || undefined,
+      quoteNumber: order.quoteNumber || undefined,
+      otFolio: order.otFolio || undefined,
+      items,
+    };
+
+    handleCreateInvoice(invoice);
   };
 
   const handleAddExpense = (expense: ExpenseRecord) => {
@@ -1025,7 +2600,7 @@ export default function App() {
       approvalStatus: 'aprobado',
     };
     setState((prev) => ({ ...prev, expenses: [enriched, ...prev.expenses] }));
-    if (isCloudSession && currentUser) void upsertExpenseDoc(enriched, currentUser.uid);
+    if (useCloudData && currentUser) void upsertExpenseDoc(activeCompanyId, enriched, currentUser.uid);
   };
 
   const handleAdjustPartStock = (partId: string, delta: number) => {
@@ -1038,16 +2613,172 @@ export default function App() {
         return updated;
       }),
     }));
-    if (updated && isCloudSession) void upsertSparePartDoc(updated);
+    if (updated && useCloudData) void upsertSparePartDoc(activeCompanyId, updated);
   };
 
   const handleAddSparePart = (part: SparePartItem) => {
     setState((prev) => ({ ...prev, spareParts: [part, ...prev.spareParts] }));
-    if (isCloudSession) void upsertSparePartDoc(part);
+    if (useCloudData) void upsertSparePartDoc(activeCompanyId, part);
+  };
+
+  const handleCreateLowStockPurchaseOrder = (): { ok: boolean; message: string } => {
+    const po = createLowStockPurchaseOrder(
+      activeCompanyId,
+      state.spareParts,
+      state.purchaseOrders.length
+    );
+    if (!po) {
+      return {
+        ok: false,
+        message: 'No hay repuestos bajo stock mínimo en este momento para generar una orden de compra.',
+      };
+    }
+    const updatedPos = [po, ...state.purchaseOrders];
+    setState((prev) => ({ ...prev, purchaseOrders: updatedPos }));
+    if (useCloudData) void upsertPurchaseOrderDoc(activeCompanyId, po);
+    recordAudit(
+      'finanzas',
+      'OC de reposición emitida',
+      po.id,
+      `${po.poNumber} generada por ${po.items.length} ítem(s) en stock crítico.`
+    );
+    return {
+      ok: true,
+      message: `Orden de compra ${po.poNumber} emitida con ${po.items.length} ítem(s) bajo mínimo.`,
+    };
+  };
+
+  const handleReceivePurchaseOrder = (poId: string): { ok: boolean; message: string } => {
+    const po = state.purchaseOrders.find((p) => p.id === poId);
+    if (!po || po.status !== 'emitida') {
+      return { ok: false, message: 'Esta orden de compra ya fue procesada.' };
+    }
+    const userName = currentUser?.displayName || 'Supervisor';
+    const { updatedParts, updatedPo } = receivePurchaseOrder(po, state.spareParts, userName);
+    const updatedPos = state.purchaseOrders.map((p) => (p.id === poId ? updatedPo : p));
+    setState((prev) => ({
+      ...prev,
+      spareParts: updatedParts,
+      purchaseOrders: updatedPos,
+    }));
+    if (useCloudData) {
+      void upsertPurchaseOrderDoc(activeCompanyId, updatedPo);
+      const affectedIds = new Set(po.items.map((item) => item.sparePartId));
+      updatedParts
+        .filter((part) => affectedIds.has(part.id))
+        .forEach((part) => void upsertSparePartDoc(activeCompanyId, part));
+    }
+    recordAudit(
+      'finanzas',
+      'OC recibida en bodega',
+      po.id,
+      `${po.poNumber} recibida por ${userName}. Stock actualizado en bodega.`
+    );
+    return {
+      ok: true,
+      message: `${po.poNumber} recibida e ingresada a bodega (${po.items.length} ítem(s) actualizados).`,
+    };
+  };
+
+  const handleCancelPurchaseOrder = (poId: string): { ok: boolean; message: string } => {
+    const po = state.purchaseOrders.find((p) => p.id === poId);
+    if (!po || po.status !== 'emitida') {
+      return { ok: false, message: 'Solo se pueden anular órdenes emitidas.' };
+    }
+    const cancelled: PurchaseOrderRecord = {
+      ...po,
+      status: 'cancelada',
+    };
+    setState((prev) => ({
+      ...prev,
+      purchaseOrders: prev.purchaseOrders.map((p) => (p.id === poId ? cancelled : p)),
+    }));
+    if (useCloudData) void upsertPurchaseOrderDoc(activeCompanyId, cancelled);
+    recordAudit('finanzas', 'OC anulada', po.id, `${po.poNumber} marcada como cancelada.`);
+    return { ok: true, message: `Orden de compra ${po.poNumber} anulada.` };
+  };
+
+  const handleBatchSchedulePreventives = (
+    onlyOverdue = false
+  ): { count: number; message: string } => {
+    const allCandidates = findPreventiveSchedulingCandidates(
+      state.assets,
+      state.sites,
+      state.workOrders,
+      state.clients,
+      REFERENCE_DATE_ISO
+    );
+    const selectedCandidates = onlyOverdue
+      ? allCandidates.filter((c) => c.status === 'Vencido')
+      : allCandidates;
+
+    if (selectedCandidates.length === 0) {
+      return {
+        count: 0,
+        message: 'Todos los equipos vencidos o próximos ya cuentan con una orden preventiva activa.',
+      };
+    }
+
+    const batch = buildPreventiveWorkOrdersBatch({
+      candidates: selectedCandidates,
+      codePrefix: activeCompany?.codePrefix || 'OT',
+      currentNextOtFolio: state.templateConfig.nextOtFolio,
+      existingWorkOrders: state.workOrders,
+      existingFieldReports: state.fieldReports,
+      scheduledDate: REFERENCE_DATE_ISO,
+      defaultLaborCost: activeCompany?.currency === 'CLP' ? 185000 : 220,
+    });
+
+    if (batch.newOrders.length === 0) {
+      return {
+        count: 0,
+        message: 'No fue necesario generar nuevas órdenes preventivas.',
+      };
+    }
+
+    const nextTemplateConfig: CompanyTemplateConfig = {
+      ...state.templateConfig,
+      nextOtFolio: batch.nextOtFolio,
+      updatedAt: new Date().toISOString(),
+    };
+
+    setState((prev) => ({
+      ...prev,
+      workOrders: [...batch.newOrders, ...prev.workOrders],
+      templateConfig: nextTemplateConfig,
+    }));
+
+    if (useCloudData) {
+      batch.newOrders.forEach((order) => void upsertWorkOrderDoc(activeCompanyId, order));
+      void upsertTemplateConfigDoc(activeCompanyId, nextTemplateConfig);
+    }
+
+    recordAudit(
+      'agenda',
+      'Programación preventiva masiva',
+      activeCompanyId,
+      `${batch.newOrders.length} OT(s) preventiva(s) generadas automáticamente por alerta de vencimiento.`
+    );
+
+    return {
+      count: batch.newOrders.length,
+      message: `${batch.newOrders.length} orden(es) preventiva(s) programada(s) y listas para asignar cuadrilla.`,
+    };
   };
 
   const handleResetDemo = () => {
-    setState(INITIAL_STATE);
+    if (isDemoSandboxMode) {
+      setCompanyStatesById((prev) => ({
+        ...prev,
+        [DEMO_COMPANY_ID]: INITIAL_STATE,
+      }));
+      setPreviewRole(null);
+      return;
+    }
+    setCompanies(INITIAL_COMPANIES);
+    setCompanyStatesById(INITIAL_COMPANY_STATES);
+    setActiveCompanyId(DEFAULT_COMPANY_ID);
+    setPreviewRole(null);
     window.localStorage.removeItem(STORAGE_KEY);
   };
 
@@ -1071,19 +2802,7 @@ export default function App() {
         authError={authError}
         signingIn={signingIn}
         onGoogleLogin={handleGoogleLogin}
-        onSignOut={handleSignOut}
-      />
-    );
-  }
-
-  if (currentUser.status === 'pendiente') {
-    return (
-      <AuthGateScreen
-        mode="pending"
-        authError={null}
-        signingIn={false}
-        userProfile={currentUser}
-        onGoogleLogin={handleGoogleLogin}
+        onEmailPasswordLogin={handleEmailPasswordLogin}
         onSignOut={handleSignOut}
       />
     );
@@ -1102,6 +2821,61 @@ export default function App() {
     );
   }
 
+  // Mandatory Step 2 Welcome Filter: Choose an authorized company before entering any workspace
+  if (!hasEnteredWorkspace) {
+    return (
+      <AuthGateScreen
+        mode="select_company"
+        authError={authError}
+        signingIn={false}
+        userProfile={currentUser}
+        accessibleCompanies={accessibleCompanies}
+        canManageCompanies={currentUser.role === 'superadmin'}
+        onGoogleLogin={handleGoogleLogin}
+        onSignOut={handleSignOut}
+        onSelectCompany={(companyId) => handleSelectCompany(companyId, true)}
+        onOpenCompaniesAdmin={handleOpenCompaniesAdminFromWelcome}
+      />
+    );
+  }
+
+  if (activeCompany) {
+    const companyAccess = canAccessCompany(currentUser, activeCompany);
+    if (!companyAccess.allowed) {
+      if (companyAccess.reason === 'suspended_company') {
+        return (
+          <AuthGateScreen
+            mode="company_suspended"
+            authError={null}
+            signingIn={false}
+            userProfile={currentUser}
+            companyName={activeCompany.name}
+            onGoogleLogin={handleGoogleLogin}
+            onSignOut={handleSignOut}
+            onReturnToSelector={handleReturnToWelcomeFilter}
+          />
+        );
+      }
+      return (
+        <AuthGateScreen
+          mode="select_company"
+          authError={null}
+          signingIn={false}
+          userProfile={currentUser}
+          accessibleCompanies={accessibleCompanies}
+          canManageCompanies={currentUser.role === 'superadmin'}
+          onGoogleLogin={handleGoogleLogin}
+          onSignOut={handleSignOut}
+          onSelectCompany={(companyId) => handleSelectCompany(companyId, true)}
+          onOpenCompaniesAdmin={handleOpenCompaniesAdminFromWelcome}
+        />
+      );
+    }
+  }
+
+  const brandName = activeCompany?.name ?? 'VigiaOps';
+  const brandAccent = COMPANY_ACCENT_STYLES[activeCompany?.accentColor ?? 'slate'];
+
   // ─── Role-Scoped Navigation Items ────────────────────────────────────────
   const allNavItems: Array<{
     id: NavTab;
@@ -1109,7 +2883,15 @@ export default function App() {
     shortLabel: string;
     icon: React.FC<{ className?: string }>;
     alertCount?: number;
+    infoCount?: number;
   }> = [
+    {
+      id: 'empresas',
+      label: 'Empresas',
+      shortLabel: 'Empresas',
+      icon: Building2,
+      infoCount: companies.length,
+    },
     {
       id: 'operaciones',
       label: perms.isOperarioFocused ? 'Mi Jornada' : 'Operaciones',
@@ -1177,15 +2959,49 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-[#F6F7F9] text-slate-900">
       {/* Desktop Left Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white border-r border-slate-200 z-30">
-        <div className="h-16 px-6 flex items-center gap-2.5 border-b border-slate-200">
-          <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0">
+      <aside className="no-print hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white border-r border-slate-200 z-30">
+        <div className="h-16 px-5 flex items-center gap-2.5 border-b border-slate-200 min-w-0">
+          <div
+            className={`w-8 h-8 rounded-lg ${brandAccent.iconBg} text-white flex items-center justify-center shrink-0`}
+          >
             <Wrench className="w-4 h-4" aria-hidden="true" />
           </div>
-          <span className="font-bold text-lg tracking-tight text-slate-900 whitespace-nowrap">
-            VigiaOps
-          </span>
+          <div className="min-w-0">
+            <span className="block font-bold text-sm tracking-tight text-slate-900 truncate">
+              {brandName}
+            </span>
+            {activeCompany && (
+              <span className="block text-[10px] font-mono text-slate-500 truncate">
+                {activeCompany.codePrefix} · {activeCompany.currency}
+              </span>
+            )}
+          </div>
         </div>
+
+        {/* Superadmin-only Workspace Switcher (completely hidden for company users) */}
+        {perms.canManageCompanies && companies.length > 0 && (
+          <div className="px-3 pt-3 pb-1 border-b border-slate-100">
+            <label
+              htmlFor="desktop-company-switcher"
+              className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-1 mb-1"
+            >
+              Espacio de empresa
+            </label>
+            <select
+              id="desktop-company-switcher"
+              aria-label="Cambiar empresa activa"
+              value={activeCompanyId}
+              onChange={(e) => handleSelectCompany(e.target.value, false)}
+              className="w-full min-h-[38px] px-2.5 py-1.5 mb-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+            >
+              {companies.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({c.codePrefix})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         <nav aria-label="Navegación principal" className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
           {navItems.map((item) => {
@@ -1207,7 +3023,7 @@ export default function App() {
                   <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>{item.label}</span>
                 </span>
-                {item.alertCount !== undefined && item.alertCount > 0 && (
+                {item.alertCount !== undefined && item.alertCount > 0 ? (
                   <span
                     className={`font-mono text-xs font-semibold tabular-nums ${
                       active ? 'text-amber-300' : 'text-red-700'
@@ -1215,27 +3031,47 @@ export default function App() {
                   >
                     {item.alertCount}
                   </span>
-                )}
+                ) : item.infoCount !== undefined && item.infoCount > 0 ? (
+                  <span
+                    className={`font-mono text-xs font-semibold tabular-nums ${
+                      active ? 'text-slate-300' : 'text-slate-500'
+                    }`}
+                  >
+                    {item.infoCount}
+                  </span>
+                ) : null}
               </button>
             );
           })}
         </nav>
 
         {/* Active Account Profile Footer */}
-        <div className="p-4 border-t border-slate-200 space-y-2.5">
-          <div className="space-y-0.5">
+        <div className="p-4 border-t border-slate-200 space-y-1.5">
+          <div className="space-y-0.5 pb-1">
             <p className="text-xs font-bold text-slate-900 truncate">{currentUser.displayName}</p>
             <p className="text-[11px] text-slate-500 truncate">
-              {ROLE_LABELS[effectiveRole]}
-              {previewRole ? ' (Vista previa)' : ''}
+              {isDemoSandboxMode
+                ? 'Modo DEMO público'
+                : `${ROLE_LABELS[effectiveRole]}${previewRole ? ' (Vista previa)' : ''}`}
             </p>
           </div>
+
+          <PWAInstallButton variant="sidebar" />
+
+          <button
+            type="button"
+            onClick={handleReturnToWelcomeFilter}
+            className="w-full min-h-[40px] px-3 py-1.5 text-xs font-medium text-slate-700 hover:text-slate-900 hover:bg-slate-100 rounded-lg inline-flex items-center gap-2 transition-colors cursor-pointer"
+          >
+            <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
+            Cambiar empresa
+          </button>
 
           {isCloudSession ? (
             <button
               type="button"
               onClick={handleSignOut}
-              className="w-full min-h-[40px] px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg inline-flex items-center gap-2 transition-colors"
+              className="w-full min-h-[40px] px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg inline-flex items-center gap-2 transition-colors cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
               Cerrar sesión
@@ -1244,7 +3080,7 @@ export default function App() {
             <button
               type="button"
               onClick={handleResetDemo}
-              className="w-full min-h-[40px] px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg inline-flex items-center gap-2 transition-colors"
+              className="w-full min-h-[40px] px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg inline-flex items-center gap-2 transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
               Restablecer datos base
@@ -1254,14 +3090,16 @@ export default function App() {
       </aside>
 
       {/* Main Content Shell */}
-      <div className="flex-1 flex flex-col lg:pl-64 min-w-0">
+      <div
+        className={`flex-1 flex flex-col lg:pl-64 min-w-0 ${printPreviewState ? 'no-print' : ''}`}
+      >
         {/* Compact Sticky Top Header (52px mobile, 64px desktop) */}
-        <header className="sticky top-0 z-30 h-[52px] lg:h-16 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="lg:hidden font-bold text-base tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-              VigiaOps
+        <header className="no-print sticky top-0 z-30 h-[52px] lg:h-16 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="lg:hidden font-bold text-sm tracking-tight text-slate-900 truncate max-w-[132px] shrink-0">
+              {brandName}
             </span>
-            <span className="lg:hidden text-slate-300" aria-hidden="true">
+            <span className="lg:hidden text-slate-300 shrink-0" aria-hidden="true">
               /
             </span>
             <h1 className="text-sm sm:text-base lg:text-lg font-bold text-slate-900 truncate">
@@ -1270,10 +3108,11 @@ export default function App() {
             </h1>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <span className="hidden md:inline text-xs font-mono text-slate-500 tabular-nums whitespace-nowrap">
               {ROLE_LABELS[effectiveRole]} · {REFERENCE_DATE_ISO}
             </span>
+            <PWAInstallButton variant="compact" className="lg:hidden" />
             {activeTab !== 'mapa' ? (
               <button
                 type="button"
@@ -1297,12 +3136,23 @@ export default function App() {
 
         {/* Main Scrollable Viewport */}
         <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-5 pb-24 lg:pb-8 space-y-5">
+          {/* Offline / Pending Sync Banner (hidden when online & fully synced) */}
+          <OfflineSyncBanner
+            isOnline={isOnline}
+            summary={pendingSyncSummary}
+            isSyncing={isSyncingOffline}
+            syncFeedback={offlineSyncFeedback}
+            onSyncNow={() => void flushOfflineQueue()}
+            onDismissFeedback={() => setOfflineSyncFeedback(null)}
+          />
+
           {/* Non-sticky Role Preview Return Bar (only visible when Superadmin inspects another role) */}
           {previewRole && currentUser.role === 'superadmin' && (
             <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-900">
               <span className="inline-flex items-center gap-2 font-medium">
                 <Eye className="w-4 h-4 shrink-0" aria-hidden="true" />
-                Inspeccionando la vista de <strong>{ROLE_LABELS[previewRole]}</strong>
+                Inspeccionando la vista de <strong>{ROLE_LABELS[previewRole]}</strong> en{' '}
+                <strong>{brandName}</strong>
               </span>
               <button
                 type="button"
@@ -1314,25 +3164,103 @@ export default function App() {
             </div>
           )}
 
+          {/* Non-sticky Public DEMO Sandbox Notice (for non-superadmin users exploring DEMO) */}
+          {isDemoSandboxMode && (
+            <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-blue-950">
+              <span className="inline-flex items-center gap-2 font-medium">
+                <Building2 className="w-4 h-4 text-blue-700 shrink-0" aria-hidden="true" />
+                Entorno público <strong>VigiaOps DEMO</strong> · Los cambios son de prueba en tu sesión y no afectan a otras empresas.
+              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleResetDemo}
+                  className="min-h-[34px] px-3 py-1 bg-white border border-blue-200 hover:bg-blue-100 text-blue-900 text-xs font-semibold rounded-lg whitespace-nowrap cursor-pointer"
+                >
+                  Restablecer DEMO
+                </button>
+                <button
+                  type="button"
+                  onClick={handleReturnToWelcomeFilter}
+                  className="min-h-[34px] px-3 py-1 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg whitespace-nowrap cursor-pointer"
+                >
+                  Cambiar empresa
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Superadmin-only Active Tenant Context Bar (hidden for regular company users) */}
+          {perms.canManageCompanies &&
+            activeCompany &&
+            activeCompany.id !== AC_MONTELEC_COMPANY_ID &&
+            activeTab !== 'empresas' && (
+              <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-blue-950">
+                <span className="inline-flex items-center gap-2 font-medium">
+                  <Building2 className="w-4 h-4 text-blue-700 shrink-0" aria-hidden="true" />
+                  Operando en espacio aislado:{' '}
+                  <strong>{activeCompany.name}</strong> ({activeCompany.codePrefix} ·{' '}
+                  {activeCompany.currency})
+                </span>
+                <button
+                  type="button"
+                  onClick={handleReturnToWelcomeFilter}
+                  className="min-h-[34px] px-3 py-1 bg-white border border-blue-200 hover:bg-blue-100 text-blue-900 text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Cambiar empresa
+                </button>
+              </div>
+            )}
+
+          {activeTab === 'empresas' && perms.canManageCompanies && (
+            <CompaniesAdminView
+              companies={companies}
+              activeCompanyId={activeCompanyId}
+              onSelectCompany={(id) => handleSelectCompany(id, true)}
+              onCreateCompany={handleCreateCompany}
+              onUpdateCompany={handleUpdateCompany}
+              onToggleCompanyStatus={handleToggleCompanyStatus}
+            />
+          )}
+
           {activeTab === 'operaciones' &&
             (perms.isOperarioFocused && effectiveOperarioProfile ? (
               <OperarioHomeView
+                companyId={activeCompanyId}
+                templateConfig={state.templateConfig}
+                isOnline={isOnline}
+                offlineQueue={offlineQueue}
+                localDraftKeys={localDraftKeys}
                 operario={effectiveOperarioProfile}
                 crew={effectiveOperarioCrew}
                 workOrders={visibleWorkOrders}
                 sites={state.sites}
+                assets={state.assets}
                 attendanceLogs={state.attendanceLogs}
+                fieldReports={state.fieldReports}
                 onCheckInWorkOrder={handleCheckInWorkOrder}
                 onCheckOutWorkOrder={(logId, woId, hhmm) =>
                   handleCloseAttendanceLog(logId, hhmm, woId)
                 }
                 onOpenRouteOnMap={handleOpenRouteOnMap}
+                onOpenFieldExecution={(order, focusAssetId) => {
+                  setFieldExecutionFocusAssetId(focusAssetId ?? null);
+                  setFieldExecutionOrderId(order.id);
+                }}
+                onOpenFieldReportPrint={(order, report) =>
+                  setPrintPreviewState({ orderId: order.id, report })
+                }
                 onAddPhoto={handleAddPhoto}
                 onTogglePermitCheck={handleTogglePermitCheck}
                 onSubmitFieldExpense={handleSubmitFieldExpense}
               />
             ) : (
               <OperationsView
+                company={activeCompany}
+                clients={state.clients}
+                templateConfig={state.templateConfig}
+                fieldReports={state.fieldReports}
+                invoices={state.invoices}
                 workOrders={visibleWorkOrders}
                 crews={state.crews}
                 sites={state.sites}
@@ -1345,11 +3273,28 @@ export default function App() {
                 onApprovePermit={handleApprovePermit}
                 onCreateWorkOrder={handleCreateWorkOrder}
                 onOpenRouteOnMap={handleOpenRouteOnMap}
+                onOpenFieldExecution={(order) => setFieldExecutionOrderId(order.id)}
+                onOpenFieldReportPrint={(order, report) =>
+                  setPrintPreviewState({ orderId: order.id, report })
+                }
+                onOpenTechnicalClosure={
+                  perms.canViewFinance
+                    ? (order) => setTechnicalClosureOrderId(order.id)
+                    : undefined
+                }
+                onGenerateCorrectiveOrder={
+                  !perms.isOperarioFocused
+                    ? (order, report) => handleGenerateCorrectiveOrderFromReport(report, order)
+                    : undefined
+                }
               />
             ))}
 
           {activeTab === 'agenda' && perms.allowedTabs.includes('agenda') && (
             <ScheduleView
+              companyName={brandName}
+              clients={state.clients}
+              users={state.users}
               workOrders={state.workOrders}
               crews={state.crews}
               sites={state.sites}
@@ -1357,6 +3302,7 @@ export default function App() {
               canManageSchedule={perms.canManageSchedule}
               onRescheduleOrder={handleRescheduleOrder}
               onCreateScheduledOrder={handleCreateWorkOrder}
+              onMarkAccessRosterSent={handleMarkAccessRosterSent}
               onOpenRouteOnMap={handleOpenRouteOnMap}
             />
           )}
@@ -1375,11 +3321,20 @@ export default function App() {
 
           {activeTab === 'activos' && (
             <StoreAssetsView
+              companyName={brandName}
+              clients={state.clients}
               sites={state.sites}
               assets={state.assets}
+              workOrders={state.workOrders}
               onLogAssetInspection={handleLogAssetInspection}
               onCreateOrderFromAsset={handleCreateOrderFromAsset}
+              onBatchSchedulePreventives={handleBatchSchedulePreventives}
+              onOpenFieldExecutionForAsset={(order, asset) => {
+                setFieldExecutionFocusAssetId(asset.id);
+                setFieldExecutionOrderId(order.id);
+              }}
               onRegisterAsset={handleRegisterAsset}
+              onUpdateAsset={handleUpdateAsset}
             />
           )}
 
@@ -1394,8 +3349,9 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'gestion' && perms.allowedTabs.includes('gestion') && (
+           {activeTab === 'gestion' && perms.allowedTabs.includes('gestion') && (
             <ManagementHubView
+              companyName={brandName}
               currentUser={currentUser}
               effectiveRole={effectiveRole}
               previewRole={previewRole}
@@ -1403,30 +3359,55 @@ export default function App() {
               users={state.users}
               invitations={state.invitations}
               crews={state.crews}
+              clients={state.clients}
+              sites={state.sites}
+              assets={state.assets}
+              templateConfig={state.templateConfig}
               attendanceLogs={state.attendanceLogs}
               approvalRequests={state.approvalRequests}
               auditLogs={state.auditLogs}
+              workOrders={visibleWorkOrders}
+              fieldReports={state.fieldReports}
+              onBatchSchedulePreventives={handleBatchSchedulePreventives}
               onSaveCrew={handleSaveCrew}
+              onSaveClient={handleSaveClient}
+              onSaveSite={handleSaveSite}
+              onUpdateTemplateConfig={handleUpdateTemplateConfig}
               onInviteUser={handleInviteUser}
+              onCreateStaffMember={handleCreateStaffMember}
               onUpdateUserProfile={handleUpdateUserProfile}
+              onResetStaffPassword={handleResetStaffPassword}
+              onSendPasswordResetEmail={handleSendStaffPasswordResetEmail}
               onResolveApproval={handleResolveApproval}
               onCloseAttendanceLog={(logId, hhmm) => handleCloseAttendanceLog(logId, hhmm)}
             />
           )}
 
-          {activeTab === 'finanzas' && perms.canViewFinance && (
+           {activeTab === 'finanzas' && perms.canViewFinance && (
             <FinanceInventoryView
+              company={activeCompany}
+              clients={state.clients}
+              fieldReports={state.fieldReports}
               invoices={state.invoices}
               expenses={state.expenses}
               spareParts={state.spareParts}
+              purchaseOrders={state.purchaseOrders}
               workOrders={state.workOrders}
               sites={state.sites}
               crews={state.crews}
               onUpdateInvoiceStatus={handleUpdateInvoiceStatus}
               onCreateInvoice={handleCreateInvoice}
+              onCreateInvoiceFromClosure={handleCreateInvoiceFromClosure}
               onAddExpense={handleAddExpense}
               onAdjustPartStock={handleAdjustPartStock}
               onAddSparePart={handleAddSparePart}
+              onCreatePurchaseOrder={handleCreateLowStockPurchaseOrder}
+              onReceivePurchaseOrder={handleReceivePurchaseOrder}
+              onCancelPurchaseOrder={handleCancelPurchaseOrder}
+              onOpenTechnicalClosure={(orderId) => setTechnicalClosureOrderId(orderId)}
+              onOpenFieldReportPrint={(order, report) =>
+                setPrintPreviewState({ orderId: order.id, report })
+              }
             />
           )}
         </main>
@@ -1435,7 +3416,7 @@ export default function App() {
       {/* Mobile Fixed Bottom Thumb-Zone Navigation (64px; combined w/ 52px header = 116px <= 15% of 844px) */}
       <nav
         aria-label="Navegación móvil inferior"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe"
+        className="no-print lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe"
       >
         <div
           className={`grid h-16 ${
@@ -1493,7 +3474,7 @@ export default function App() {
         </div>
       </nav>
 
-      {/* Mobile Overflow Bottom Sheet (Activos, Herramientas QR, Finanzas, Sesión) */}
+      {/* Mobile Overflow Bottom Sheet (Empresas [Superadmin only], Activos, Herramientas QR, Finanzas, Sesión) */}
       {mobileMoreOpen && !perms.isOperarioFocused && (
         <div
           role="dialog"
@@ -1503,7 +3484,7 @@ export default function App() {
           onClick={() => setMobileMoreOpen(false)}
         >
           <div
-            className="w-full bg-white rounded-t-3xl border-t border-slate-200 p-5 pb-8 space-y-3"
+            className="w-full bg-white rounded-t-3xl border-t border-slate-200 p-5 pb-8 space-y-3 max-h-[85vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="w-10 h-1.5 bg-slate-300 rounded-full mx-auto mb-2" />
@@ -1518,6 +3499,33 @@ export default function App() {
                 <X className="w-5 h-5" aria-hidden="true" />
               </button>
             </div>
+
+            {perms.canManageCompanies && companies.length > 0 && (
+              <div className="space-y-1 pb-2 border-b border-slate-100">
+                <label
+                  htmlFor="mobile-company-switcher"
+                  className="block text-[11px] font-semibold text-slate-500"
+                >
+                  Cambiar espacio de empresa
+                </label>
+                <select
+                  id="mobile-company-switcher"
+                  aria-label="Cambiar empresa activa móvil"
+                  value={activeCompanyId}
+                  onChange={(e) => {
+                    handleSelectCompany(e.target.value, false);
+                    setMobileMoreOpen(false);
+                  }}
+                  className="w-full min-h-[42px] px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-900"
+                >
+                  {companies.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.codePrefix})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div className="space-y-1.5">
               {mobileOverflowItems.map((item) => {
@@ -1539,29 +3547,195 @@ export default function App() {
                       <Icon className="w-4 h-4" aria-hidden="true" />
                       <span>{item.label}</span>
                     </span>
-                    {item.alertCount !== undefined && item.alertCount > 0 && (
+                    {item.alertCount !== undefined && item.alertCount > 0 ? (
                       <span className="font-mono text-xs font-semibold tabular-nums text-red-700">
                         {item.alertCount}
                       </span>
-                    )}
+                    ) : item.infoCount !== undefined && item.infoCount > 0 ? (
+                      <span className="font-mono text-xs font-semibold tabular-nums text-slate-500">
+                        {item.infoCount}
+                      </span>
+                    ) : null}
                   </button>
                 );
               })}
             </div>
 
-            {isCloudSession && (
+            <div className="pt-2 border-t border-slate-100 space-y-2">
               <button
                 type="button"
-                onClick={handleSignOut}
-                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 inline-flex items-center justify-center gap-2"
+                onClick={handleReturnToWelcomeFilter}
+                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-2"
               >
-                <LogOut className="w-4 h-4" aria-hidden="true" />
-                Cerrar sesión ({currentUser.displayName})
+                <Building2 className="w-4 h-4" aria-hidden="true" />
+                Cambiar empresa
               </button>
-            )}
+
+              {isCloudSession && (
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 inline-flex items-center justify-center gap-2"
+                >
+                  <LogOut className="w-4 h-4" aria-hidden="true" />
+                  Cerrar sesión ({currentUser.displayName})
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
+
+      {/* Fase 2: Field Execution Modal (22-Point Planilla + Digital OT + Signatures) */}
+      {fieldExecutionOrderId &&
+        activeCompany &&
+        (() => {
+          const targetOrder = state.workOrders.find((w) => w.id === fieldExecutionOrderId);
+          if (!targetOrder) return null;
+          const targetSite = state.sites.find((s) => s.id === targetOrder.siteId);
+          const targetClient = targetSite?.clientId
+            ? state.clients.find((c) => c.id === targetSite.clientId)
+            : undefined;
+          const targetCrew = targetOrder.assignedCrewId
+            ? state.crews.find((c) => c.id === targetOrder.assignedCrewId)
+            : undefined;
+          const existingReport = state.fieldReports.find(
+            (r) => r.workOrderId === targetOrder.id
+          );
+
+          return (
+            <FieldExecutionModal
+              company={activeCompany}
+              order={targetOrder}
+              site={targetSite}
+              client={targetClient}
+              crew={targetCrew}
+              assets={state.assets}
+              spareParts={state.spareParts}
+              users={state.users}
+              templateConfig={state.templateConfig}
+              existingReport={existingReport}
+              currentUser={effectiveOperarioProfile ?? currentUser}
+              isOnline={isOnline}
+              initialFocusAssetId={fieldExecutionFocusAssetId}
+              onLocalDraftChanged={handleLocalDraftChanged}
+              onSaveReport={(rep, markCompleted) => handleSaveFieldReport(rep, markCompleted)}
+              onQuickRegisterAsset={handleQuickRegisterAssetFromField}
+              onOpenPrintPreview={(rep) => {
+                setFieldExecutionOrderId(null);
+                setFieldExecutionFocusAssetId(null);
+                setPrintPreviewState({ orderId: targetOrder.id, report: rep });
+              }}
+              onClose={() => {
+                setFieldExecutionOrderId(null);
+                setFieldExecutionFocusAssetId(null);
+              }}
+            />
+          );
+        })()}
+
+      {/* Fase 2: Official Dynamic-Logo PDF & Print Document Preview */}
+      {printPreviewState &&
+        activeCompany &&
+        (() => {
+          const targetOrder = state.workOrders.find((w) => w.id === printPreviewState.orderId);
+          if (!targetOrder) return null;
+          const targetSite = state.sites.find((s) => s.id === targetOrder.siteId);
+          const targetClient = targetSite?.clientId
+            ? state.clients.find((c) => c.id === targetSite.clientId)
+            : undefined;
+          const targetCrew = targetOrder.assignedCrewId
+            ? state.crews.find((c) => c.id === targetOrder.assignedCrewId)
+            : undefined;
+
+          const liveReport =
+            state.fieldReports.find((r) => r.id === printPreviewState.report.id) ??
+            printPreviewState.report;
+          const linkedCorrectiveOrder =
+            (liveReport.linkedCorrectiveOrderId
+              ? state.workOrders.find((w) => w.id === liveReport.linkedCorrectiveOrderId)
+              : undefined) ?? state.workOrders.find((w) => w.sourceReportId === liveReport.id);
+
+          return (
+            <FieldReportPrintModal
+              company={activeCompany}
+              order={targetOrder}
+              site={targetSite}
+              client={targetClient}
+              crew={targetCrew}
+              templateConfig={state.templateConfig}
+              report={liveReport}
+              canCurateReport={!perms.isOperarioFocused}
+              currentUser={currentUser}
+              linkedCorrectiveOrder={linkedCorrectiveOrder}
+              onGenerateCorrectiveOrder={
+                !perms.isOperarioFocused
+                  ? (rep, wo) => handleGenerateCorrectiveOrderFromReport(rep, wo)
+                  : undefined
+              }
+              onUpdateReport={(updated) => {
+                handleSaveFieldReport(updated, false);
+                setPrintPreviewState((prev) => (prev ? { ...prev, report: updated } : null));
+              }}
+              onEditExecution={() => {
+                const oid = targetOrder.id;
+                setPrintPreviewState(null);
+                setFieldExecutionOrderId(oid);
+              }}
+              onOpenTechnicalClosure={
+                perms.canViewFinance
+                  ? () => {
+                      const oid = targetOrder.id;
+                      setPrintPreviewState(null);
+                      setTechnicalClosureOrderId(oid);
+                    }
+                  : undefined
+              }
+              onClose={() => setPrintPreviewState(null)}
+            />
+          );
+        })()}
+
+      {/* Fase 3: Technical Closure Gmail Dispatch & Emergency OC Control Modal */}
+      {technicalClosureOrderId &&
+        currentUser &&
+        (() => {
+          const targetOrder = state.workOrders.find((w) => w.id === technicalClosureOrderId);
+          if (!targetOrder) return null;
+          const targetSite = state.sites.find((s) => s.id === targetOrder.siteId);
+          const targetClient = targetSite?.clientId
+            ? state.clients.find((c) => c.id === targetSite.clientId)
+            : undefined;
+          const targetReport = state.fieldReports.find((r) => r.workOrderId === targetOrder.id);
+          const linkedInvoice = state.invoices.find((inv) => inv.workOrderId === targetOrder.id);
+
+          return (
+            <TechnicalClosureModal
+              company={activeCompany}
+              order={targetOrder}
+              site={targetSite}
+              client={targetClient}
+              fieldReport={targetReport}
+              existingInvoice={linkedInvoice}
+              currentUser={currentUser}
+              isSandboxMode={!useCloudData}
+              onClose={() => setTechnicalClosureOrderId(null)}
+              onSaveWorkOrderClosure={handleSaveWorkOrderClosure}
+              onCreateInvoiceFromClosure={handleCreateInvoiceFromClosure}
+              onOpenFieldReportPrint={(woId) => {
+                const rep = state.fieldReports.find((r) => r.workOrderId === woId);
+                if (rep) {
+                  setTechnicalClosureOrderId(null);
+                  setPrintPreviewState({ orderId: woId, report: rep });
+                }
+              }}
+              onOpenFieldExecution={(woId) => {
+                setTechnicalClosureOrderId(null);
+                setFieldExecutionOrderId(woId);
+              }}
+            />
+          );
+        })()}
     </div>
   );
 }

@@ -1,20 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  AC_MONTELEC_COMPANY_ID,
+  canAccessCompany,
+  canCreateCompany,
   canModifyUserRole,
   computeDelayMinutes,
   computeWorkedMinutes,
+  createEmptyOperationsState,
+  DEMO_COMPANY_ID,
   detectScheduleConflicts,
   evaluateGpsCheckIn,
   filterWorkOrdersForUser,
   findAvailableCrewsForSlot,
   findNextAvailableSlot,
+  getAccessibleCompaniesForUser,
   getRolePermissions,
   isPermanentCreatorEmail,
+  isPublicDemoCompany,
   normalizeInviteId,
+  slugifyCompanyId,
   summarizeAttendanceForDate,
 } from './governanceEngine';
-import { INITIAL_STATE, REFERENCE_DATE_ISO } from '../data/seedData';
+import {
+  INITIAL_COMPANIES,
+  INITIAL_COMPANY_STATES,
+  INITIAL_STATE,
+  REFERENCE_DATE_ISO,
+} from '../data/seedData';
 import type { UserProfile, WorkOrder } from '../types/logistics';
 
 test('permanent creator protection prevents downgrade or suspension by any role', () => {
@@ -189,3 +202,119 @@ test('operario work order scoping and attendance summary', () => {
   assert.ok(summary.totalWorkedMinutes >= 0);
   assert.ok(summary.totalActiveCheckIns >= 1);
 });
+
+test('multi-tenant governance: only superadmins can create or manage companies', () => {
+  assert.equal(canCreateCompany('superadmin'), true);
+  assert.equal(canCreateCompany('admin'), false);
+  assert.equal(canCreateCompany('supervisor'), false);
+  assert.equal(canCreateCompany('operario'), false);
+
+  assert.equal(getRolePermissions('superadmin').canManageCompanies, true);
+  assert.equal(getRolePermissions('superadmin').allowedTabs.includes('empresas'), true);
+
+  assert.equal(getRolePermissions('admin').canManageCompanies, false);
+  assert.equal(getRolePermissions('admin').allowedTabs.includes('empresas'), false);
+
+  assert.equal(getRolePermissions('supervisor').canManageCompanies, false);
+  assert.equal(getRolePermissions('supervisor').allowedTabs.includes('empresas'), false);
+
+  assert.equal(getRolePermissions('operario').canManageCompanies, false);
+  assert.equal(getRolePermissions('operario').allowedTabs.includes('empresas'), false);
+});
+
+test('multi-tenant isolation: public DEMO vs private AC MONTELEC access and company filter scoping', () => {
+  const demoCompany = INITIAL_COMPANIES.find((c) => c.id === DEMO_COMPANY_ID)!;
+  const acMontelec = INITIAL_COMPANIES.find((c) => c.id === AC_MONTELEC_COMPANY_ID)!;
+  const thirdPrivateCompany = {
+    ...acMontelec,
+    id: 'emp_tercero_privado',
+    name: 'Otra Empresa Privada',
+    visibility: 'privada' as const,
+  };
+  const suspendedAc = { ...acMontelec, status: 'suspendida' as const };
+  const allCompanies = [demoCompany, acMontelec, thirdPrivateCompany];
+
+  assert.equal(isPublicDemoCompany(demoCompany), true);
+  assert.equal(isPublicDemoCompany(acMontelec), false);
+
+  const founder: UserProfile = {
+    ...INITIAL_STATE.users[0],
+    companyId: AC_MONTELEC_COMPANY_ID,
+  };
+  const acAdmin: UserProfile = {
+    ...INITIAL_STATE.users.find((u) => u.role === 'admin')!,
+    companyId: AC_MONTELEC_COMPANY_ID,
+    status: 'activo',
+  };
+  const pendingVisitor: UserProfile = {
+    ...acAdmin,
+    uid: 'visitor-uninvited',
+    email: 'visitante@gmail.com',
+    companyId: DEMO_COMPANY_ID,
+    role: 'operario',
+    status: 'pendiente',
+  };
+  const suspendedUser: UserProfile = {
+    ...acAdmin,
+    uid: 'user-suspended',
+    status: 'suspendido',
+  };
+
+  // Uninvited signed-in visitor: CAN enter public DEMO, CANNOT enter AC MONTELEC
+  assert.equal(canAccessCompany(pendingVisitor, demoCompany).allowed, true);
+  assert.deepEqual(canAccessCompany(pendingVisitor, acMontelec), {
+    allowed: false,
+    reason: 'wrong_company',
+  });
+  assert.deepEqual(
+    getAccessibleCompaniesForUser(pendingVisitor, allCompanies).map((c) => c.id),
+    [DEMO_COMPANY_ID]
+  );
+
+  // Active AC MONTELEC admin: CAN enter AC MONTELEC & public DEMO, CANNOT enter third private company or suspended AC
+  assert.equal(canAccessCompany(acAdmin, acMontelec).allowed, true);
+  assert.equal(canAccessCompany(acAdmin, demoCompany).allowed, true);
+  assert.deepEqual(canAccessCompany(acAdmin, thirdPrivateCompany), {
+    allowed: false,
+    reason: 'wrong_company',
+  });
+  assert.deepEqual(canAccessCompany(acAdmin, suspendedAc), {
+    allowed: false,
+    reason: 'suspended_company',
+  });
+  assert.deepEqual(
+    getAccessibleCompaniesForUser(acAdmin, allCompanies).map((c) => c.id),
+    [AC_MONTELEC_COMPANY_ID, DEMO_COMPANY_ID]
+  );
+
+  // Suspended user: blocked from ALL companies including public DEMO
+  assert.equal(canAccessCompany(suspendedUser, demoCompany).allowed, false);
+  assert.equal(canAccessCompany(suspendedUser, acMontelec).allowed, false);
+  assert.deepEqual(getAccessibleCompaniesForUser(suspendedUser, allCompanies), []);
+
+  // Platform Superadmin: can access all companies including suspended ones
+  assert.equal(canAccessCompany(founder, acMontelec).allowed, true);
+  assert.equal(canAccessCompany(founder, demoCompany).allowed, true);
+  assert.equal(canAccessCompany(founder, suspendedAc).allowed, true);
+  assert.equal(getAccessibleCompaniesForUser(founder, allCompanies).length, 3);
+
+  const slug = slugifyCompanyId('Tecno-Puertas Élite & Cía. S.L.', '99');
+  assert.match(slug, /^[a-zA-Z0-9_\-]+$/);
+  assert.ok(slug.startsWith('emp_'));
+
+  const empty = createEmptyOperationsState();
+  assert.equal(empty.workOrders.length, 0);
+  assert.equal(empty.users.length, 0);
+
+  // Seeded DEMO and AC MONTELEC states must have completely disjoint work orders & crews
+  const demoOrderIds = new Set(INITIAL_COMPANY_STATES[DEMO_COMPANY_ID].workOrders.map((w) => w.id));
+  const acOrderIds = INITIAL_COMPANY_STATES[AC_MONTELEC_COMPANY_ID].workOrders.map((w) => w.id);
+  assert.ok(acOrderIds.length > 0);
+  assert.ok(acOrderIds.every((id) => !demoOrderIds.has(id)));
+
+  const demoCrewIds = new Set(INITIAL_COMPANY_STATES[DEMO_COMPANY_ID].crews.map((c) => c.id));
+  const acCrewIds = INITIAL_COMPANY_STATES[AC_MONTELEC_COMPANY_ID].crews.map((c) => c.id);
+  assert.ok(acCrewIds.length > 0);
+  assert.ok(acCrewIds.every((id) => !demoCrewIds.has(id)));
+});
+

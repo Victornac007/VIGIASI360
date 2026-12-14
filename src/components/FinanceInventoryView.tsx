@@ -1,44 +1,78 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
   CheckCircle2,
+  Download,
+  FileText,
+  Mail,
   Minus,
   Package,
   Plus,
   Receipt,
+  Send,
+  ShieldAlert,
+  ShoppingCart,
   Wallet,
   X,
 } from 'lucide-react';
 import type {
   AssetCategory,
+  ClientAccount,
+  CompanyProfile,
   CrewTeam,
   ExpenseCategory,
   ExpenseRecord,
+  FieldExecutionRecord,
   InvoiceRecord,
   InvoiceStatus,
+  PurchaseOrderRecord,
   SiteLocation,
   SparePartItem,
+  TechnicalClosureStage,
   WorkOrder,
 } from '../types/logistics';
 import {
   calculateFinancialSummary,
   calculateInvoiceTotals,
-  formatCurrency,
 } from '../utils/logisticsEngine';
+import {
+  deriveTechnicalClosureStage,
+  evaluateThreeDocPackage,
+  formatCompanyCurrency,
+  getDefaultTaxRateForCurrency,
+  getOrderEstimatedNetAmount,
+  getTechnicalClosureStageMeta,
+  summarizeClosurePipeline,
+} from '../utils/technicalClosureEngine';
+import {
+  buildProfitabilityCsv,
+  calculateCompanyProfitability,
+} from '../utils/profitabilityEngine';
 import { REFERENCE_DATE_ISO } from '../data/seedData';
 
 interface FinanceInventoryViewProps {
+  company: CompanyProfile | null;
+  clients: ClientAccount[];
+  fieldReports: FieldExecutionRecord[];
   invoices: InvoiceRecord[];
   expenses: ExpenseRecord[];
   spareParts: SparePartItem[];
+  purchaseOrders: PurchaseOrderRecord[];
   workOrders: WorkOrder[];
   sites: SiteLocation[];
   crews: CrewTeam[];
   onUpdateInvoiceStatus: (invoiceId: string, status: InvoiceStatus) => void;
   onCreateInvoice: (invoice: InvoiceRecord) => void;
+  onCreateInvoiceFromClosure: (order: WorkOrder) => void;
   onAddExpense: (expense: ExpenseRecord) => void;
   onAdjustPartStock: (partId: string, delta: number) => void;
   onAddSparePart: (part: SparePartItem) => void;
+  onCreatePurchaseOrder: () => { ok: boolean; message: string };
+  onReceivePurchaseOrder: (poId: string) => { ok: boolean; message: string };
+  onCancelPurchaseOrder?: (poId: string) => { ok: boolean; message: string };
+  onOpenTechnicalClosure: (orderId: string) => void;
+  onOpenFieldReportPrint: (order: WorkOrder, report: FieldExecutionRecord) => void;
 }
 
 const EXPENSE_CATEGORIES: ExpenseCategory[] = [
@@ -58,20 +92,47 @@ const ASSET_CATEGORIES: AssetCategory[] = [
   'Iluminación',
 ];
 
+type ClosureFilter =
+  | 'todas'
+  | 'esperando_oc_emergencia'
+  | 'listo_cierre_tecnico'
+  | 'cierre_enviado'
+  | 'facturado_cobrado';
+
 export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
+  company,
+  clients,
+  fieldReports,
   invoices,
   expenses,
   spareParts,
+  purchaseOrders,
   workOrders,
   sites,
   crews,
   onUpdateInvoiceStatus,
   onCreateInvoice,
+  onCreateInvoiceFromClosure,
   onAddExpense,
   onAdjustPartStock,
   onAddSparePart,
+  onCreatePurchaseOrder,
+  onReceivePurchaseOrder,
+  onCancelPurchaseOrder,
+  onOpenTechnicalClosure,
+  onOpenFieldReportPrint,
 }) => {
-  const [activeSubTab, setActiveSubTab] = useState<'facturas' | 'gastos' | 'repuestos'>('facturas');
+  const currency = company?.currency ?? 'USD';
+  const defaultTaxRate = getDefaultTaxRateForCurrency(currency);
+  const fmtMoney = (n: number) => formatCompanyCurrency(n, currency);
+
+  const [activeSubTab, setActiveSubTab] = useState<
+    'cierres' | 'rentabilidad' | 'facturas' | 'gastos' | 'repuestos' | 'ordenes_compra'
+  >('cierres');
+  const [closureFilter, setClosureFilter] = useState<ClosureFilter>('todas');
+  const [profitabilityFilter, setProfitabilityFilter] = useState<
+    'todas' | 'facturadas' | 'alerta_margen'
+  >('todas');
   const [showInvoiceModal, setShowInvoiceModal] = useState(false);
   const [showExpenseModal, setShowExpenseModal] = useState(false);
   const [showPartModal, setShowPartModal] = useState(false);
@@ -89,14 +150,15 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
   const [expAmount, setExpAmount] = useState('');
   const [expReceipt, setExpReceipt] = useState('');
   const [expCrewId, setExpCrewId] = useState(crews[0]?.id ?? '');
+  const [expWorkOrderId, setExpWorkOrderId] = useState('');
   const [expErr, setExpErr] = useState<string | null>(null);
 
   // Spare part form
   const [partName, setPartName] = useState('');
-  const [partCat, setPartCat] = useState<AssetCategory>('Puerta de Emergencia');
+  const [partCat, setPartCat] = useState<AssetCategory>('Cortina Metálica');
   const [partQty, setPartQty] = useState('5');
   const [partMin, setPartMin] = useState('3');
-  const [partCost, setPartCost] = useState('45');
+  const [partCost, setPartCost] = useState(currency === 'CLP' ? '45000' : '45');
   const [partBin, setPartBin] = useState('Estante A-05');
   const [partErr, setPartErr] = useState<string | null>(null);
 
@@ -105,11 +167,22 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
     [invoices, expenses, spareParts]
   );
 
+  const pipelineSummary = useMemo(
+    () => summarizeClosurePipeline(workOrders, fieldReports, invoices),
+    [workOrders, fieldReports, invoices]
+  );
+
   const siteMap = useMemo(() => {
     const map: Record<string, SiteLocation> = {};
     for (const s of sites) map[s.id] = s;
     return map;
   }, [sites]);
+
+  const clientMap = useMemo(() => {
+    const map: Record<string, ClientAccount> = {};
+    for (const c of clients) map[c.id] = c;
+    return map;
+  }, [clients]);
 
   const crewMap = useMemo(() => {
     const map: Record<string, CrewTeam> = {};
@@ -117,11 +190,81 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
     return map;
   }, [crews]);
 
+  const reportByWoId = useMemo(() => {
+    const map: Record<string, FieldExecutionRecord> = {};
+    for (const r of fieldReports) map[r.workOrderId] = r;
+    return map;
+  }, [fieldReports]);
+
+  const invoiceByWoId = useMemo(() => {
+    const map: Record<string, InvoiceRecord> = {};
+    for (const inv of invoices) map[inv.workOrderId] = inv;
+    return map;
+  }, [invoices]);
+
+  const workOrderMap = useMemo(() => {
+    const map: Record<string, WorkOrder> = {};
+    for (const wo of workOrders) map[wo.id] = wo;
+    return map;
+  }, [workOrders]);
+
+  const profitability = useMemo(
+    () =>
+      calculateCompanyProfitability({
+        workOrders,
+        invoices,
+        expenses,
+        sites,
+        clients,
+      }),
+    [workOrders, invoices, expenses, sites, clients]
+  );
+
+  const filteredProfitabilityRows = useMemo(() => {
+    return profitability.rows.filter((row) => {
+      if (profitabilityFilter === 'facturadas') return row.isBilled;
+      if (profitabilityFilter === 'alerta_margen') {
+        return row.grossMargin < 0 || (row.revenueNet > 0 && row.marginPercent < 15);
+      }
+      return true;
+    });
+  }, [profitability.rows, profitabilityFilter]);
+
+  const closureRows = useMemo(() => {
+    const stageWeight: Record<TechnicalClosureStage, number> = {
+      esperando_oc_emergencia: 0,
+      listo_cierre_tecnico: 1,
+      cierre_enviado: 2,
+      en_terreno: 3,
+      facturado: 4,
+      cobrado: 5,
+    };
+
+    return workOrders
+      .map((order) => {
+        const report = reportByWoId[order.id];
+        const stage = deriveTechnicalClosureStage(order, report, invoices);
+        const pkg = evaluateThreeDocPackage(order, report);
+        const invoice = invoiceByWoId[order.id];
+        const site = siteMap[order.siteId];
+        const client = site?.clientId ? clientMap[site.clientId] : undefined;
+        return { order, report, stage, pkg, invoice, site, client };
+      })
+      .filter((row) => {
+        if (closureFilter === 'todas') return true;
+        if (closureFilter === 'facturado_cobrado') {
+          return row.stage === 'facturado' || row.stage === 'cobrado';
+        }
+        return row.stage === closureFilter;
+      })
+      .sort((a, b) => stageWeight[a.stage] - stageWeight[b.stage]);
+  }, [workOrders, reportByWoId, invoices, invoiceByWoId, siteMap, clientMap, closureFilter]);
+
   const handleOpenInvoiceModal = () => {
     const defaultWo = workOrders[0];
     setInvWoId(defaultWo?.id ?? '');
-    setInvLabor(String(defaultWo?.laborCost ?? 240));
-    setInvParts(String(defaultWo?.partsCost ?? 90));
+    setInvLabor(String(defaultWo?.laborCost ?? (currency === 'CLP' ? 250000 : 240)));
+    setInvParts(String(defaultWo?.partsCost ?? (currency === 'CLP' ? 60000 : 90)));
     setInvErr(null);
     setShowInvoiceModal(true);
   };
@@ -136,6 +279,8 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
       return;
     }
     const site = siteMap[wo.siteId];
+    const client = site?.clientId ? clientMap[site.clientId] : undefined;
+    const prefix = company?.codePrefix || 'FAC';
     const items = [
       {
         id: `ii-${Date.now()}-1`,
@@ -157,20 +302,38 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
 
     const record: InvoiceRecord = {
       id: `inv-${Date.now()}`,
-      number: `FAC-2026-0${413 + invoices.length}`,
+      number: `FAC-${prefix}-2026-0${413 + invoices.length}`,
       workOrderId: wo.id,
       siteId: wo.siteId,
-      clientName: site?.name ?? 'Cliente Comercial',
+      clientName: client ? `${client.name} / ${site?.name ?? ''}` : (site?.name ?? 'Cliente Comercial'),
       issueDate: REFERENCE_DATE_ISO,
-      dueDate: '2026-12-18',
+      dueDate: '2027-01-02',
       status: 'Emitida',
-      taxRate: 0.16,
+      taxRate: defaultTaxRate,
+      purchaseOrderNumber: wo.purchaseOrderNumber || undefined,
+      quoteNumber: wo.quoteNumber || undefined,
+      otFolio: wo.otFolio || undefined,
       items,
     };
 
     onCreateInvoice(record);
     setShowInvoiceModal(false);
     setFeedbackMsg(`Factura ${record.number} emitida para ${record.clientName}.`);
+  };
+
+  const handleExportProfitabilityCsv = () => {
+    const csv = buildProfitabilityCsv(filteredProfitabilityRows, currency);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const prefix = (company?.codePrefix ?? 'VIGIA').toLowerCase();
+    a.download = `rentabilidad-ot-${prefix}-${REFERENCE_DATE_ISO}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setFeedbackMsg(
+      `CSV contable exportado (${filteredProfitabilityRows.length} ${filteredProfitabilityRows.length === 1 ? 'OT' : 'OTs'}).`
+    );
   };
 
   const handleAddExpenseSubmit = (e: React.FormEvent) => {
@@ -180,12 +343,15 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
       setExpErr('Ingresa un concepto claro y un importe mayor a 0.');
       return;
     }
+    const linkedWo = expWorkOrderId ? workOrderMap[expWorkOrderId] : undefined;
     const created: ExpenseRecord = {
       id: `exp-${Date.now()}`,
       date: REFERENCE_DATE_ISO,
       category: expCat,
       description: expDesc.trim(),
       crewId: expCrewId || undefined,
+      siteId: linkedWo?.siteId,
+      workOrderId: linkedWo?.id,
       amount: Math.round(amountVal * 100) / 100,
       receiptRef: expReceipt.trim() || `COMP-${Date.now().toString().slice(-4)}`,
     };
@@ -194,8 +360,11 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
     setExpDesc('');
     setExpAmount('');
     setExpReceipt('');
+    setExpWorkOrderId('');
     setExpErr(null);
-    setFeedbackMsg(`Gasto de ${formatCurrency(created.amount)} registrado en ${created.category}.`);
+    setFeedbackMsg(
+      `Gasto de ${fmtMoney(created.amount)} registrado en ${created.category}${linkedWo ? ` (${linkedWo.code})` : ''}.`
+    );
   };
 
   const handleAddPartSubmit = (e: React.FormEvent) => {
@@ -244,40 +413,42 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
         </div>
       )}
 
-      {/* Financial Summary Strip */}
-      <section aria-label="Resumen financiero e inventario" className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      {/* Financial & Technical Closure Summary Strip */}
+      <section aria-label="Resumen financiero y cierre técnico" className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <div className="bg-white border border-slate-200 rounded-2xl p-4">
-          <p className="text-xs font-medium text-slate-500">Facturado emitido</p>
+          <p className="text-xs font-medium text-slate-500">Por cerrar / cobrar (Neto)</p>
           <p className="text-xl sm:text-2xl font-bold text-slate-900 mt-1 font-mono tabular-nums">
-            {formatCurrency(summary.totalBilled)}
+            {fmtMoney(pipelineSummary.pendingBillingEstimate)}
           </p>
           <p className="text-xs text-slate-500 mt-1 tabular-nums">
-            Por cobrar: {formatCurrency(summary.totalPending)}
+            {pipelineSummary.listoCierreCount} listas cierre · {pipelineSummary.esperandoOcCount} esperando OC
           </p>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-2xl p-4">
-          <p className="text-xs font-medium text-slate-500">Cobrado efectivo</p>
-          <p className="text-xl sm:text-2xl font-bold text-emerald-700 mt-1 font-mono tabular-nums">
-            {formatCurrency(summary.totalCollected)}
+          <p className="text-xs font-medium text-slate-500">Facturado emitido</p>
+          <p className="text-xl sm:text-2xl font-bold text-blue-800 mt-1 font-mono tabular-nums">
+            {fmtMoney(summary.totalBilled)}
           </p>
-          <p className="text-xs text-slate-500 mt-1">Ingresos confirmados</p>
+          <p className="text-xs text-slate-500 mt-1 tabular-nums">
+            Cobrado: {fmtMoney(summary.totalCollected)}
+          </p>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-2xl p-4">
           <p className="text-xs font-medium text-slate-500">Gastos operativos</p>
           <p className="text-xl sm:text-2xl font-bold text-amber-700 mt-1 font-mono tabular-nums">
-            {formatCurrency(summary.totalExpenses)}
+            {fmtMoney(summary.totalExpenses)}
           </p>
           <p className="text-xs text-slate-500 mt-1 tabular-nums">
-            Margen neto: {formatCurrency(summary.netMargin)}
+            Margen neto: {fmtMoney(summary.netMargin)}
           </p>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-2xl p-4">
           <p className="text-xs font-medium text-slate-500">Valor stock repuestos</p>
           <p className="text-xl sm:text-2xl font-bold text-slate-900 mt-1 font-mono tabular-nums">
-            {formatCurrency(summary.inventoryValue)}
+            {fmtMoney(summary.inventoryValue)}
           </p>
           <p
             className={`text-xs mt-1 tabular-nums ${
@@ -294,9 +465,37 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
         <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div
             role="tablist"
-            aria-label="Módulos de finanzas e inventario"
+            aria-label="Módulos de cierre técnico, finanzas e inventario"
             className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl overflow-x-auto"
           >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSubTab === 'cierres'}
+              onClick={() => setActiveSubTab('cierres')}
+              className={`min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                activeSubTab === 'cierres'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Mail className="w-4 h-4" aria-hidden="true" />
+              Cierre Técnico y Cobro ({workOrders.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSubTab === 'rentabilidad'}
+              onClick={() => setActiveSubTab('rentabilidad')}
+              className={`min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                activeSubTab === 'rentabilidad'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <BarChart3 className="w-4 h-4" aria-hidden="true" />
+              Rentabilidad OT ({profitability.rows.length})
+            </button>
             <button
               type="button"
               role="tab"
@@ -339,9 +538,33 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
               <Package className="w-4 h-4" aria-hidden="true" />
               Repuestos ({spareParts.length})
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSubTab === 'ordenes_compra'}
+              onClick={() => setActiveSubTab('ordenes_compra')}
+              className={`min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                activeSubTab === 'ordenes_compra'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <ShoppingCart className="w-4 h-4" aria-hidden="true" />
+              Órdenes de Compra ({purchaseOrders.length})
+            </button>
           </div>
 
           <div className="shrink-0">
+            {activeSubTab === 'rentabilidad' && (
+              <button
+                type="button"
+                onClick={handleExportProfitabilityCsv}
+                className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <Download className="w-4 h-4" aria-hidden="true" />
+                Exportar CSV contable
+              </button>
+            )}
             {activeSubTab === 'facturas' && (
               <button
                 type="button"
@@ -381,6 +604,428 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
           </div>
         </div>
 
+        {/* Sub-tab 0: Cierre Técnico y Trazabilidad de Cobro */}
+        {activeSubTab === 'cierres' && (
+          <div>
+            {/* Stage Filter Bar */}
+            <div className="px-4 sm:px-5 py-3 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'todas', label: `Todas (${workOrders.length})` },
+                    {
+                      id: 'esperando_oc_emergencia',
+                      label: `Esperando OC (${pipelineSummary.esperandoOcCount})`,
+                    },
+                    {
+                      id: 'listo_cierre_tecnico',
+                      label: `Listas cierre (${pipelineSummary.listoCierreCount})`,
+                    },
+                    {
+                      id: 'cierre_enviado',
+                      label: `Cierre enviado (${pipelineSummary.cierreEnviadoCount})`,
+                    },
+                    {
+                      id: 'facturado_cobrado',
+                      label: `Facturadas (${pipelineSummary.facturadoCount + pipelineSummary.cobradoCount})`,
+                    },
+                  ] as const
+                ).map((item) => {
+                  const active = closureFilter === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setClosureFilter(item.id)}
+                      className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-xs text-slate-500">
+                Paquete estándar: OC + Cotización + Orden de Servicio enviados por Gmail
+              </p>
+            </div>
+
+            {closureRows.length === 0 ? (
+              <div className="p-10 text-center text-sm text-slate-500">
+                No hay órdenes en esta etapa del cierre técnico.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {closureRows.map(({ order, report, stage, pkg, invoice, site, client }) => {
+                  const meta = getTechnicalClosureStageMeta(stage);
+                  const netAmount = getOrderEstimatedNetAmount(order);
+                  return (
+                    <article
+                      key={order.id}
+                      className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-slate-50/50 transition-colors"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+                          <span className="font-mono font-bold text-slate-900">{order.code}</span>
+                          {pkg.otFolio && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono text-slate-700">OT N° {pkg.otFolio}</span>
+                            </>
+                          )}
+                          <span aria-hidden="true">·</span>
+                          <span className={`font-semibold ${meta.toneClass}`}>{meta.label}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono font-semibold text-slate-800 tabular-nums">
+                            {fmtMoney(netAmount)} neto
+                          </span>
+                        </div>
+
+                        <h3 className="text-sm sm:text-base font-bold text-slate-900">
+                          {order.title}
+                        </h3>
+
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
+                          <span className="font-medium text-slate-800">
+                            {client ? `${client.name} · ` : ''}
+                            {site?.name ?? 'Sucursal'}
+                          </span>
+                          <span className="font-mono text-slate-500">
+                            Docs {pkg.readyCount}/3:
+                          </span>
+                          <span
+                            className={`font-mono ${
+                              pkg.hasOc ? 'text-emerald-700 font-semibold' : 'text-amber-700 font-semibold'
+                            }`}
+                          >
+                            {pkg.hasOc ? pkg.ocNumber : 'OC pendiente'}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span
+                            className={`font-mono ${
+                              pkg.hasQuote ? 'text-emerald-700 font-semibold' : 'text-amber-700'
+                            }`}
+                          >
+                            {pkg.hasQuote ? pkg.quoteNumber : 'Sin cotización'}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span
+                            className={
+                              pkg.hasServiceOrder ? 'text-emerald-700 font-semibold' : 'text-slate-500'
+                            }
+                          >
+                            {pkg.hasServiceOrder ? 'OT cerrada' : 'OT en curso'}
+                          </span>
+                        </div>
+
+                        {stage === 'esperando_oc_emergencia' && (
+                          <p className="text-xs text-amber-800 flex items-center gap-1.5 pt-0.5">
+                            <ShieldAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            {order.technicalClosure?.emergencyOcRequestedAt
+                              ? `OC solicitada el ${order.technicalClosure.emergencyOcRequestedAt.slice(0, 10)} — registra el N° de OC apenas llegue para despachar el cierre.`
+                              : 'Emergencia ejecutada sin OC previa — envía OT + Cotización al mandante para solicitar la OC.'}
+                          </p>
+                        )}
+
+                        {order.technicalClosure?.closureSentAt && (
+                          <p className="text-xs text-indigo-800 pt-0.5">
+                            Cierre enviado el{' '}
+                            <span className="font-mono tabular-nums">
+                              {order.technicalClosure.closureSentAt.slice(0, 16).replace('T', ' ')}
+                            </span>{' '}
+                            a {order.technicalClosure.closureSentTo}
+                            {invoice ? ` · Factura ${invoice.number} (${invoice.status})` : ''}
+                          </p>
+                        )}
+                      </div>
+
+                      {/* Action Buttons */}
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {report && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenFieldReportPrint(order, report)}
+                            aria-label={`Ver PDF de ${order.code}`}
+                            className="min-h-[42px] px-3 py-2 border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap"
+                          >
+                            <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                            Ver PDF
+                          </button>
+                        )}
+
+                        {stage === 'esperando_oc_emergencia' ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenTechnicalClosure(order.id)}
+                            aria-label={`Pedir o registrar OC de ${order.code}`}
+                            className="min-h-[42px] px-3.5 py-2 bg-amber-800 hover:bg-amber-900 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap"
+                          >
+                            <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                            Pedir / Registrar OC
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onOpenTechnicalClosure(order.id)}
+                            aria-label={`Cierre técnico Gmail de ${order.code}`}
+                            className={`min-h-[42px] px-3.5 py-2 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap ${
+                              stage === 'listo_cierre_tecnico'
+                                ? 'bg-slate-900 hover:bg-slate-800 text-white'
+                                : 'border border-slate-300 bg-white hover:bg-slate-50 text-slate-800'
+                            }`}
+                          >
+                            <Mail className="w-3.5 h-3.5" aria-hidden="true" />
+                            {stage === 'listo_cierre_tecnico'
+                              ? 'Enviar Cierre Gmail'
+                              : stage === 'cierre_enviado'
+                              ? 'Ver Cierre / Reenviar'
+                              : 'Cierre / OC'}
+                          </button>
+                        )}
+
+                        {!invoice &&
+                          (stage === 'cierre_enviado' || stage === 'listo_cierre_tecnico') && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onCreateInvoiceFromClosure(order);
+                                setFeedbackMsg(
+                                  `Factura emitida para ${order.code} (${pkg.ocNumber || 'respaldo comercial'}).`
+                                );
+                              }}
+                              aria-label={`Emitir factura para ${order.code}`}
+                              className="min-h-[42px] px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap"
+                            >
+                              <Receipt className="w-3.5 h-3.5" aria-hidden="true" />
+                              Emitir factura
+                            </button>
+                          )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Sub-tab 1: Rentabilidad Real por OT */}
+        {activeSubTab === 'rentabilidad' && (
+          <div>
+            {/* Compact Margin Summary Strip (flat hairline cells, no nested cards) */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 border-b border-slate-200 bg-slate-50/70">
+              <div className="p-4">
+                <p className="text-xs text-slate-500">Ingreso neto cartera</p>
+                <p className="text-base sm:text-lg font-bold text-slate-900 font-mono tabular-nums mt-0.5">
+                  {fmtMoney(profitability.summary.totalRevenueNet)}
+                </p>
+                <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                  {profitability.summary.billedOrdersCount} facturadas ({fmtMoney(profitability.summary.billedRevenueNet)})
+                </p>
+              </div>
+              <div className="p-4">
+                <p className="text-xs text-slate-500">Mano de obra + Bodega</p>
+                <p className="text-base sm:text-lg font-bold text-slate-900 font-mono tabular-nums mt-0.5">
+                  {fmtMoney(profitability.summary.totalLaborCost + profitability.summary.totalPartsCost)}
+                </p>
+                <p className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
+                  MO {fmtMoney(profitability.summary.totalLaborCost)} · Rep.{' '}
+                  {fmtMoney(profitability.summary.totalPartsCost)}
+                </p>
+              </div>
+              <div className="p-4">
+                <p className="text-xs text-slate-500">Gastos aprobados en obra</p>
+                <p className="text-base sm:text-lg font-bold text-amber-700 font-mono tabular-nums mt-0.5">
+                  {fmtMoney(profitability.summary.totalDirectExpenses)}
+                </p>
+                <p className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
+                  {profitability.summary.unassignedExpenses > 0
+                    ? `Sin OT asignada: ${fmtMoney(profitability.summary.unassignedExpenses)}`
+                    : '100% imputados a OT'}
+                </p>
+              </div>
+              <div className="p-4">
+                <p className="text-xs text-slate-500">Margen operativo real</p>
+                <p
+                  className={`text-base sm:text-lg font-bold font-mono tabular-nums mt-0.5 ${
+                    profitability.summary.totalMargin < 0 ? 'text-red-700' : 'text-emerald-700'
+                  }`}
+                >
+                  {fmtMoney(profitability.summary.totalMargin)}
+                </p>
+                <p className="text-[11px] text-slate-600 mt-0.5 font-mono tabular-nums">
+                  {profitability.summary.avgMarginPercent}% margen promedio ·{' '}
+                  {profitability.summary.lowMarginCount} en alerta
+                </p>
+              </div>
+            </div>
+
+            {/* Filter Toolbar */}
+            <div className="px-4 sm:px-5 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'todas', label: `Todas las OT (${profitability.rows.length})` },
+                    { id: 'facturadas', label: `Facturadas (${profitability.summary.billedOrdersCount})` },
+                    {
+                      id: 'alerta_margen',
+                      label: `Margen bajo / negativo (${profitability.summary.lowMarginCount})`,
+                    },
+                  ] as const
+                ).map((item) => {
+                  const active = profitabilityFilter === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setProfitabilityFilter(item.id)}
+                      className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-xs text-slate-500">
+                Cruza ingreso facturable vs mano de obra, repuestos descontados de bodega y gastos aprobados
+              </p>
+            </div>
+
+            {filteredProfitabilityRows.length === 0 ? (
+              <div className="p-10 text-center text-sm text-slate-500">
+                No hay órdenes de trabajo en este filtro de rentabilidad.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {filteredProfitabilityRows.map((row) => {
+                  const isNegative = row.grossMargin < 0;
+                  const isLowMargin = !isNegative && row.revenueNet > 0 && row.marginPercent < 15;
+                  const linkedOrder = workOrderMap[row.workOrderId];
+                  const linkedReport = reportByWoId[row.workOrderId];
+
+                  return (
+                    <article
+                      key={row.workOrderId}
+                      className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-slate-50/50 transition-colors"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+                          <span className="font-mono font-bold text-slate-900">{row.code}</span>
+                          {row.otFolio && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono text-slate-700">OT N° {row.otFolio}</span>
+                            </>
+                          )}
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {row.clientName} · {row.siteName}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span
+                            className={`font-mono ${
+                              row.isBilled ? 'text-blue-800 font-semibold' : 'text-slate-600'
+                            }`}
+                          >
+                            {row.invoiceNumber
+                              ? `${row.invoiceNumber} (${row.invoiceStatus})`
+                              : `Valor ref. (${row.status})`}
+                          </span>
+                        </div>
+
+                        <h3 className="text-sm sm:text-base font-bold text-slate-900">
+                          {row.title}
+                        </h3>
+
+                        <p className="text-xs text-slate-600 font-mono tabular-nums">
+                          MO: {fmtMoney(row.laborCost)} · Repuestos bodega:{' '}
+                          <strong className="text-slate-900">{fmtMoney(row.partsCost)}</strong> ·
+                          Gastos OT: {fmtMoney(row.directExpensesApproved)}
+                          {row.directExpensesPending > 0
+                            ? ` · Pend. aprob.: ${fmtMoney(row.directExpensesPending)}`
+                            : ''}
+                          {' · '}Costo total: {fmtMoney(row.totalCost)}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap sm:flex-nowrap items-center justify-between lg:justify-end gap-4 shrink-0">
+                        <div className="text-left lg:text-right">
+                          <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+                            Neto: {fmtMoney(row.revenueNet)}
+                          </p>
+                          <p
+                            className={`text-base sm:text-lg font-bold font-mono tabular-nums ${
+                              isNegative
+                                ? 'text-red-700'
+                                : isLowMargin
+                                ? 'text-amber-700'
+                                : 'text-emerald-700'
+                            }`}
+                          >
+                            {fmtMoney(row.grossMargin)} ({row.marginPercent}%)
+                          </p>
+                          <p
+                            className={`text-[11px] font-semibold inline-flex items-center gap-1 ${
+                              isNegative
+                                ? 'text-red-700'
+                                : isLowMargin
+                                ? 'text-amber-700'
+                                : 'text-emerald-700'
+                            }`}
+                          >
+                            {isNegative ? (
+                              <>
+                                <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+                                Margen negativo
+                              </>
+                            ) : isLowMargin ? (
+                              <>
+                                <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+                                Margen ajustado
+                              </>
+                            ) : (
+                              <>
+                                <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+                                Margen saludable
+                              </>
+                            )}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          {linkedOrder && linkedReport && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenFieldReportPrint(linkedOrder, linkedReport)}
+                              className="min-h-[40px] px-3 py-1.5 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-xl whitespace-nowrap"
+                            >
+                              Ver OT
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onOpenTechnicalClosure(row.workOrderId)}
+                            className="min-h-[40px] px-3 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-900 text-xs font-semibold rounded-xl whitespace-nowrap"
+                          >
+                            Cierre / Cobro
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Sub-tab 1: Facturación */}
         {activeSubTab === 'facturas' && (
           <div className="divide-y divide-slate-100">
@@ -403,6 +1048,18 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                       <span className="font-mono font-semibold text-slate-900">{inv.number}</span>
                       <span aria-hidden="true">·</span>
                       <span className={`font-semibold ${statusColor}`}>{inv.status}</span>
+                      {inv.purchaseOrderNumber && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono text-slate-700">{inv.purchaseOrderNumber}</span>
+                        </>
+                      )}
+                      {inv.otFolio && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono text-slate-700">OT N° {inv.otFolio}</span>
+                        </>
+                      )}
                       <span aria-hidden="true">·</span>
                       <span className="tabular-nums">Emisión: {inv.issueDate}</span>
                       <span aria-hidden="true">·</span>
@@ -412,7 +1069,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                     <ul className="mt-1.5 space-y-0.5 text-xs text-slate-600">
                       {inv.items.map((item) => (
                         <li key={item.id} className="tabular-nums">
-                          {item.qty}× {item.description} ({formatCurrency(item.unitPrice)})
+                          {item.qty}× {item.description} ({fmtMoney(item.unitPrice)})
                         </li>
                       ))}
                     </ul>
@@ -421,10 +1078,11 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                   <div className="flex flex-wrap sm:flex-nowrap items-center justify-between lg:justify-end gap-4 shrink-0">
                     <div className="text-left lg:text-right">
                       <p className="text-[11px] text-slate-500 font-mono tabular-nums">
-                        Subt. {formatCurrency(totals.subtotal)} + IVA {formatCurrency(totals.tax)}
+                        Neto {fmtMoney(totals.subtotal)} + IVA ({Math.round(inv.taxRate * 100)}%){' '}
+                        {fmtMoney(totals.tax)}
                       </p>
                       <p className="text-lg font-bold text-slate-900 font-mono tabular-nums">
-                        {formatCurrency(totals.total)}
+                        {fmtMoney(totals.total)}
                       </p>
                     </div>
                     {inv.status !== 'Pagada' ? (
@@ -456,6 +1114,20 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
           <div className="divide-y divide-slate-100">
             {expenses.map((exp) => {
               const crew = exp.crewId ? crewMap[exp.crewId] : undefined;
+              const linkedWo = exp.workOrderId ? workOrderMap[exp.workOrderId] : undefined;
+              const statusLabel =
+                exp.approvalStatus === 'pendiente'
+                  ? 'Pendiente aprobación'
+                  : exp.approvalStatus === 'rechazado'
+                  ? 'Rechazado'
+                  : 'Aprobado';
+              const statusClass =
+                exp.approvalStatus === 'pendiente'
+                  ? 'text-amber-700 font-semibold'
+                  : exp.approvalStatus === 'rechazado'
+                  ? 'text-red-700 font-semibold'
+                  : 'text-emerald-700 font-semibold';
+
               return (
                 <div
                   key={exp.id}
@@ -468,14 +1140,27 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                       <span className="font-semibold text-slate-800">{exp.category}</span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono">Ref. {exp.receiptRef}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className={statusClass}>{statusLabel}</span>
+                      {linkedWo && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono font-semibold text-blue-800">
+                            OT {linkedWo.code}
+                          </span>
+                        </>
+                      )}
                     </div>
                     <p className="text-sm sm:text-base font-semibold text-slate-900 mt-1">
                       {exp.description}
                     </p>
-                    {crew && <p className="text-xs text-slate-500 mt-0.5">Imputado a: {crew.name}</p>}
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {crew ? `Imputado a: ${crew.name}` : 'Gasto operativo'}
+                      {linkedWo ? ` · Obra: ${linkedWo.title}` : ''}
+                    </p>
                   </div>
                   <p className="text-base sm:text-lg font-bold text-slate-900 font-mono tabular-nums shrink-0">
-                    {formatCurrency(exp.amount)}
+                    {fmtMoney(exp.amount)}
                   </p>
                 </div>
               );
@@ -514,9 +1199,16 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                       {part.name}
                     </h3>
                     <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
-                      Costo unitario: {formatCurrency(part.unitCost)} · Valorizado:{' '}
-                      {formatCurrency(part.quantity * part.unitCost)}
+                      Costo unitario: {fmtMoney(part.unitCost)} · Valorizado:{' '}
+                      {fmtMoney(part.quantity * part.unitCost)}
                     </p>
+                    {part.lastConsumption && (
+                      <p className="text-[11px] text-blue-800 mt-0.5 font-mono tabular-nums">
+                        Último consumo en obra: OT N° {part.lastConsumption.otFolio} (-
+                        {part.lastConsumption.quantity} {part.unit}) · {part.lastConsumption.date} ·{' '}
+                        {part.lastConsumption.technician}
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
@@ -551,6 +1243,136 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {/* Sub-tab 6: Órdenes de Compra de Repuestos */}
+        {activeSubTab === 'ordenes_compra' && (
+          <div className="divide-y divide-slate-100">
+            <div className="p-4 sm:p-5 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200">
+              <div>
+                <h3 className="text-sm sm:text-base font-bold text-slate-900">
+                  Órdenes de compra a proveedores
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Reposición automática de insumos bajo stock mínimo y confirmación de ingreso a bodega.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const res = onCreatePurchaseOrder();
+                  setFeedbackMsg(res.message);
+                }}
+                className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center gap-2 whitespace-nowrap cursor-pointer shrink-0"
+              >
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                Generar OC por Stock Crítico
+              </button>
+            </div>
+
+            {purchaseOrders.length === 0 ? (
+              <div className="p-10 text-center">
+                <p className="text-sm font-semibold text-slate-800">
+                  No hay órdenes de compra registradas
+                </p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Usa el botón superior para generar una OC automática con los repuestos bajo mínimo.
+                </p>
+              </div>
+            ) : (
+              purchaseOrders.map((po) => {
+                const isReceived = po.status === 'recibida';
+                const isCancelled = po.status === 'cancelada';
+                const statusColor = isReceived
+                  ? 'text-emerald-700'
+                  : isCancelled
+                  ? 'text-slate-500'
+                  : 'text-amber-700';
+                const statusLabel = isReceived
+                  ? `Recibida · ${po.receivedAt ?? ''}`
+                  : isCancelled
+                  ? 'Anulada'
+                  : 'Emitida · Pendiente recepción';
+
+                return (
+                  <article
+                    key={po.id}
+                    className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-start justify-between gap-4"
+                  >
+                    <div className="space-y-2 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
+                        <span className="font-mono font-bold text-slate-900">{po.poNumber}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-medium text-slate-800">{po.supplierName}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums">Creada: {po.createdAt}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className={`font-semibold ${statusColor}`}>{statusLabel}</span>
+                      </div>
+
+                      <p className="text-sm font-bold text-slate-900 font-mono tabular-nums">
+                        Total OC: {fmtMoney(po.totalAmount)}
+                      </p>
+                      {po.notes && <p className="text-xs text-slate-600">{po.notes}</p>}
+
+                      <div className="pt-2 border-t border-slate-100 space-y-1">
+                        {po.items.map((item, idx) => (
+                          <div
+                            key={`${po.id}-${item.sparePartId}-${idx}`}
+                            className="flex items-center justify-between gap-4 text-xs font-mono tabular-nums text-slate-700"
+                          >
+                            <span className="truncate">
+                              [{item.sku}] {item.name} × {item.qty}
+                            </span>
+                            <span className="shrink-0 font-semibold text-slate-900">
+                              {fmtMoney(item.qty * item.unitCost)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {po.status === 'emitida' ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = onReceivePurchaseOrder(po.id);
+                              setFeedbackMsg(res.message);
+                            }}
+                            aria-label={`Recibir orden de compra ${po.poNumber}`}
+                            className="min-h-[44px] px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                            Recibir e ingresar stock
+                          </button>
+                          {onCancelPurchaseOrder && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const res = onCancelPurchaseOrder(po.id);
+                                setFeedbackMsg(res.message);
+                              }}
+                              className="min-h-[44px] px-3.5 py-2 border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-medium rounded-xl whitespace-nowrap cursor-pointer"
+                            >
+                              Anular
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        <span className={`text-xs font-semibold ${statusColor}`}>
+                          {isReceived
+                            ? `Ingresada a bodega por ${po.receivedBy ?? 'Supervisor'}`
+                            : 'Orden cancelada'}
+                        </span>
+                      )}
+                    </div>
+                  </article>
+                );
+              })
+            )}
           </div>
         )}
       </section>
@@ -603,11 +1425,11 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <label className="block">
-                  <span className="text-xs font-semibold text-slate-700">Mano de obra (USD) *</span>
+                  <span className="text-xs font-semibold text-slate-700">Mano de obra ({currency}) *</span>
                   <input
                     type="number"
                     min={1}
-                    step="0.01"
+                    step={currency === 'CLP' ? '1' : '0.01'}
                     required
                     value={invLabor}
                     onChange={(e) => setInvLabor(e.target.value)}
@@ -615,17 +1437,21 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                   />
                 </label>
                 <label className="block">
-                  <span className="text-xs font-semibold text-slate-700">Repuestos (USD)</span>
+                  <span className="text-xs font-semibold text-slate-700">Repuestos ({currency})</span>
                   <input
                     type="number"
                     min={0}
-                    step="0.01"
+                    step={currency === 'CLP' ? '1' : '0.01'}
                     value={invParts}
                     onChange={(e) => setInvParts(e.target.value)}
                     className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm font-mono border border-slate-200 rounded-xl"
                   />
                 </label>
               </div>
+
+              <p className="text-xs text-slate-500">
+                Se aplicará IVA estándar de {Math.round(defaultTaxRate * 100)}% ({currency}).
+              </p>
 
               {invErr && <p className="text-xs text-red-700">{invErr}</p>}
 
@@ -679,7 +1505,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                   required
                   value={expDesc}
                   onChange={(e) => setExpDesc(e.target.value)}
-                  placeholder="Ej. Combustible unidad Gamma / Compra cerradura"
+                  placeholder="Ej. Combustible unidad 01 / Pernos grado 8"
                   className="mt-1 w-full min-h-[44px] px-3.5 py-2 text-sm border border-slate-200 rounded-xl"
                 />
               </label>
@@ -701,15 +1527,15 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                 </label>
 
                 <label className="block">
-                  <span className="text-xs font-semibold text-slate-700">Importe (USD) *</span>
+                  <span className="text-xs font-semibold text-slate-700">Importe ({currency}) *</span>
                   <input
                     type="number"
-                    min={0.01}
-                    step="0.01"
+                    min={currency === 'CLP' ? 1 : 0.01}
+                    step={currency === 'CLP' ? '1' : '0.01'}
                     required
                     value={expAmount}
                     onChange={(e) => setExpAmount(e.target.value)}
-                    placeholder="0.00"
+                    placeholder="0"
                     className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm font-mono border border-slate-200 rounded-xl"
                   />
                 </label>
@@ -737,11 +1563,30 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                     type="text"
                     value={expReceipt}
                     onChange={(e) => setExpReceipt(e.target.value)}
-                    placeholder="Ej. TKT-4092"
+                    placeholder="Ej. BOL-4092"
                     className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm font-mono border border-slate-200 rounded-xl"
                   />
                 </label>
               </div>
+
+              <label className="block">
+                <span className="text-xs font-semibold text-slate-700">
+                  Imputar a Orden de Trabajo (para margen por OT)
+                </span>
+                <select
+                  aria-label="Orden de trabajo imputada"
+                  value={expWorkOrderId}
+                  onChange={(e) => setExpWorkOrderId(e.target.value)}
+                  className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                >
+                  <option value="">Sin OT específica (gasto general)</option>
+                  {workOrders.map((wo) => (
+                    <option key={wo.id} value={wo.id}>
+                      {wo.code} — {siteMap[wo.siteId]?.name ?? wo.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
               {expErr && <p className="text-xs text-red-700">{expErr}</p>}
 
@@ -795,7 +1640,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                   required
                   value={partName}
                   onChange={(e) => setPartName(e.target.value)}
-                  placeholder="Ej. Selector de cierre cortafuegos"
+                  placeholder="Ej. Contactor inversor de giro 380V"
                   className="mt-1 w-full min-h-[44px] px-3.5 py-2 text-sm border border-slate-200 rounded-xl"
                 />
               </label>
@@ -849,11 +1694,11 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                   />
                 </label>
                 <label className="block">
-                  <span className="text-xs font-semibold text-slate-700">Costo USD</span>
+                  <span className="text-xs font-semibold text-slate-700">Costo ({currency})</span>
                   <input
                     type="number"
-                    min={0.5}
-                    step="0.01"
+                    min={currency === 'CLP' ? 1 : 0.5}
+                    step={currency === 'CLP' ? '1' : '0.01'}
                     value={partCost}
                     onChange={(e) => setPartCost(e.target.value)}
                     className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm font-mono border border-slate-200 rounded-xl"

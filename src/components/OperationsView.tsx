@@ -2,12 +2,13 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
-  Check,
   CheckCircle2,
   ChevronRight,
-  Clock,
+  ClipboardCheck,
   Download,
   FileCheck2,
+  FileText,
+  Mail,
   MapPin,
   Navigation,
   Phone,
@@ -15,13 +16,19 @@ import {
   Search,
   Sparkles,
   Upload,
-  Users,
+  Wrench,
   X,
 } from 'lucide-react';
 import type {
   AssetCategory,
+  ClientAccount,
+  CompanyProfile,
+  CompanyTemplateConfig,
   CrewTeam,
+  FieldExecutionRecord,
+  InvoiceRecord,
   PhotoEvidence,
+  ServiceType,
   SiteAsset,
   SiteLocation,
   WorkOrder,
@@ -29,10 +36,21 @@ import type {
   WorkOrderStatus,
 } from '../types/logistics';
 import { generatePermitReportText } from '../utils/logisticsEngine';
+import { allocateNextOtFolio } from '../utils/fieldExecutionEngine';
+import { SERVICE_TYPE_LABELS } from '../utils/montelecConfigEngine';
+import {
+  deriveTechnicalClosureStage,
+  getTechnicalClosureStageMeta,
+} from '../utils/technicalClosureEngine';
 import { PHOTO_ASSETS, REFERENCE_DATE_ISO } from '../data/seedData';
 import { SafeImage } from './SafeImage';
 
 interface OperationsViewProps {
+  company: CompanyProfile | null;
+  clients: ClientAccount[];
+  templateConfig: CompanyTemplateConfig;
+  fieldReports: FieldExecutionRecord[];
+  invoices?: InvoiceRecord[];
   workOrders: WorkOrder[];
   crews: CrewTeam[];
   sites: SiteLocation[];
@@ -45,6 +63,10 @@ interface OperationsViewProps {
   onApprovePermit: (workOrderId: string, supervisor: string, notes: string) => void;
   onCreateWorkOrder: (order: WorkOrder) => void;
   onOpenRouteOnMap: (crewId: string | null, siteId: string) => void;
+  onOpenFieldExecution: (order: WorkOrder) => void;
+  onOpenFieldReportPrint: (order: WorkOrder, report: FieldExecutionRecord) => void;
+  onOpenTechnicalClosure?: (order: WorkOrder) => void;
+  onGenerateCorrectiveOrder?: (order: WorkOrder, report: FieldExecutionRecord) => WorkOrder | null;
 }
 
 const CATEGORIES: AssetCategory[] = [
@@ -66,6 +88,11 @@ const DEFAULT_PHOTO_BY_CATEGORY: Record<AssetCategory, string> = {
 };
 
 export const OperationsView: React.FC<OperationsViewProps> = ({
+  company,
+  clients,
+  templateConfig,
+  fieldReports,
+  invoices = [],
   workOrders,
   crews,
   sites,
@@ -78,6 +105,10 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   onApprovePermit,
   onCreateWorkOrder,
   onOpenRouteOnMap,
+  onOpenFieldExecution,
+  onOpenFieldReportPrint,
+  onOpenTechnicalClosure,
+  onGenerateCorrectiveOrder,
 }) => {
   const [statusFilter, setStatusFilter] = useState<'Todas' | 'Urgentes' | 'En Curso' | 'Pendientes' | 'Completadas'>('Todas');
   const [searchTerm, setSearchTerm] = useState('');
@@ -91,10 +122,12 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   const [newTitle, setNewTitle] = useState('');
   const [newDescription, setNewDescription] = useState('');
   const [newSiteId, setNewSiteId] = useState(sites[0]?.id ?? '');
-  const [newCategory, setNewCategory] = useState<AssetCategory>('Puerta de Emergencia');
+  const [newCategory, setNewCategory] = useState<AssetCategory>('Cortina Metálica');
+  const [newServiceType, setNewServiceType] = useState<ServiceType>('preventiva_cortinas');
+  const [newPurchaseOrder, setNewPurchaseOrder] = useState('');
   const [newPriority, setNewPriority] = useState<WorkOrderPriority>('Normal');
   const [newCrewId, setNewCrewId] = useState<string>('');
-  const [newTime, setNewTime] = useState('17:00');
+  const [newTime, setNewTime] = useState('07:00');
   const [formError, setFormError] = useState<string | null>(null);
 
   // Photo form state inside detail modal
@@ -118,6 +151,20 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     for (const c of crews) map[c.id] = c;
     return map;
   }, [crews]);
+
+  const clientMap = useMemo(() => {
+    const map: Record<string, ClientAccount> = {};
+    for (const cl of clients) map[cl.id] = cl;
+    return map;
+  }, [clients]);
+
+  const reportByOrderId = useMemo(() => {
+    const map = new Map<string, FieldExecutionRecord>();
+    for (const fr of fieldReports) {
+      map.set(fr.workOrderId, fr);
+    }
+    return map;
+  }, [fieldReports]);
 
   const urgentActiveOrders = useMemo(
     () => workOrders.filter((wo) => wo.priority === 'Urgente' && wo.status !== 'Completada'),
@@ -186,12 +233,14 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   const openCreateModal = (urgent: boolean) => {
     setCreateAsUrgent(urgent);
     setNewPriority(urgent ? 'Urgente' : 'Normal');
+    setNewServiceType(urgent ? 'correctiva_emergencia' : 'preventiva_cortinas');
+    setNewPurchaseOrder('');
     setNewTitle('');
     setNewDescription('');
     setNewSiteId(sites[0]?.id ?? '');
-    setNewCategory('Puerta de Emergencia');
+    setNewCategory('Cortina Metálica');
     setNewCrewId('');
-    setNewTime('17:15');
+    setNewTime(urgent ? '17:15' : '07:00');
     setFormError(null);
     setShowCreateModal(true);
   };
@@ -204,10 +253,18 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     }
 
     const site = siteMap[newSiteId];
-    const nextNum = 105 + workOrders.length;
+    const existingFolios = [
+      ...workOrders.map((w) => w.otFolio ?? ''),
+      ...fieldReports.map((r) => r.otFolio),
+    ].filter(Boolean);
+    const { folio } = allocateNextOtFolio(templateConfig.nextOtFolio, existingFolios);
+    const prefix = company?.codePrefix || 'OT';
     const order: WorkOrder = {
       id: `wo-${Date.now()}`,
-      code: `OT-2026-${nextNum}`,
+      code: `${prefix}-2026-${folio}`,
+      otFolio: folio,
+      serviceType: newServiceType,
+      purchaseOrderNumber: newPurchaseOrder.trim() || undefined,
       title: newTitle.trim(),
       description:
         newDescription.trim() ||
@@ -228,8 +285,8 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
         permitNumber: `PT-2026-${890 + workOrders.length}`,
         status: 'Borrador',
         siteSupervisor: site?.contactName ?? 'Responsable del local',
-        scheduledWindow: `${newTime} – 20:00`,
-        workTypeTags: [newCategory, newPriority === 'Urgente' ? 'Intervención Prioritaria' : 'Preventivo'],
+        scheduledWindow: `${newTime} – 10:00`,
+        workTypeTags: [newCategory, SERVICE_TYPE_LABELS[newServiceType]],
         notes: site?.accessNotes ?? '',
         checklist: [
           { id: 'c1', label: 'Nómina de técnicos y seguros vigentes verificados', checked: true },
@@ -243,7 +300,9 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
 
     onCreateWorkOrder(order);
     setShowCreateModal(false);
-    setFeedbackBanner(`Orden ${order.code} creada para ${site?.name ?? 'el local seleccionado'}.`);
+    setFeedbackBanner(
+      `Orden ${order.code} (Folio OT N° ${folio}) creada para ${site?.name ?? 'el local seleccionado'}.`
+    );
   };
 
   const handlePhotoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -377,6 +436,14 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onOpenFieldExecution(wo)}
+                      className="min-h-[44px] px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs font-medium rounded-xl inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                    >
+                      <ClipboardCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                      Planilla / OT
+                    </button>
                     <button
                       type="button"
                       onClick={() => onOpenRouteOnMap(wo.assignedCrewId, wo.siteId)}
@@ -552,7 +619,22 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
             <div className="divide-y divide-slate-100">
               {filteredOrders.map((wo) => {
                 const site = siteMap[wo.siteId];
-                const crew = wo.assignedCrewId ? crewMap[wo.assignedCrewId] : undefined;
+                const client = site?.clientId ? clientMap[site.clientId] : undefined;
+                const fieldReport = reportByOrderId.get(wo.id);
+                const reportFindingsCount = fieldReport
+                  ? fieldReport.sheets.reduce(
+                      (acc, sh) =>
+                        acc + sh.items.filter((i) => i.status === 'R' || i.status === 'X').length,
+                      0
+                    )
+                  : 0;
+                const linkedCorrectiveOrder = fieldReport
+                  ? (fieldReport.linkedCorrectiveOrderId
+                      ? workOrders.find((o) => o.id === fieldReport.linkedCorrectiveOrderId)
+                      : undefined) ?? workOrders.find((o) => o.sourceReportId === fieldReport.id)
+                  : undefined;
+                const closureStage = deriveTechnicalClosureStage(wo, fieldReport, invoices);
+                const closureMeta = getTechnicalClosureStageMeta(closureStage);
                 const statusColor =
                   wo.status === 'Completada'
                     ? 'text-emerald-700'
@@ -566,6 +648,12 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
                           <span className="font-mono font-semibold text-slate-800">{wo.code}</span>
+                          {wo.otFolio && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono text-slate-700">Folio N° {wo.otFolio}</span>
+                            </>
+                          )}
                           <span aria-hidden="true">·</span>
                           <span
                             className={`font-semibold ${
@@ -594,10 +682,29 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                           <span className="font-medium text-slate-800">
                             {site?.name ?? 'Local'}
                           </span>
-                          <span aria-hidden="true">·</span>
-                          <span>{site?.venueType}</span>
+                          {client && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{client.name}</span>
+                            </>
+                          )}
                           <span aria-hidden="true">·</span>
                           <span>{wo.category}</span>
+                          {wo.purchaseOrderNumber ? (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono text-slate-700">
+                                {wo.purchaseOrderNumber.toUpperCase().startsWith('OC')
+                                  ? wo.purchaseOrderNumber
+                                  : `OC ${wo.purchaseOrderNumber}`}
+                              </span>
+                            </>
+                          ) : closureStage === 'esperando_oc_emergencia' ? (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-semibold text-amber-800">Sin OC previa (Emergencia)</span>
+                            </>
+                          ) : null}
                         </div>
 
                         {/* Secondary operational metadata row */}
@@ -614,12 +721,67 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                               {wo.permit.status}
                             </strong>
                           </span>
+                          <span>
+                            Planilla/OT:{' '}
+                            <strong
+                              className={
+                                fieldReport?.status === 'Cerrado Técnico'
+                                  ? 'text-emerald-700 font-medium'
+                                  : fieldReport
+                                  ? 'text-blue-700 font-medium'
+                                  : 'text-slate-600 font-medium'
+                              }
+                            >
+                              {fieldReport ? fieldReport.status : 'Sin iniciar'}
+                            </strong>
+                          </span>
+                          {fieldReport?.officeReview && (
+                            <span>
+                              Oficina:{' '}
+                              <strong
+                                className={
+                                  fieldReport.officeReview.status === 'Aprobado Oficina'
+                                    ? 'text-emerald-700 font-semibold'
+                                    : fieldReport.officeReview.status === 'Observado'
+                                    ? 'text-amber-700 font-semibold'
+                                    : 'text-slate-600 font-medium'
+                                }
+                              >
+                                {fieldReport.officeReview.status === 'Aprobado Oficina'
+                                  ? 'Visado Oficina'
+                                  : fieldReport.officeReview.status}
+                              </strong>
+                            </span>
+                          )}
+                          {fieldReport?.selectedCollagePhotoIds &&
+                            fieldReport.selectedCollagePhotoIds.length > 0 && (
+                              <span className="tabular-nums">
+                                Collage:{' '}
+                                <strong className="text-slate-700 font-medium">
+                                  {fieldReport.selectedCollagePhotoIds.length} fotos
+                                </strong>
+                              </span>
+                            )}
+                          {closureStage !== 'en_terreno' && (
+                            <span>
+                              Cierre:{' '}
+                              <strong className={`${closureMeta.toneClass} font-semibold`}>
+                                {closureMeta.shortLabel}
+                              </strong>
+                            </span>
+                          )}
+                          {wo.sourceOtFolio && (
+                            <span className="font-mono text-amber-800 font-semibold">
+                              Origen: OT N° {wo.sourceOtFolio}
+                            </span>
+                          )}
+                          {linkedCorrectiveOrder && (
+                            <span className="font-mono text-emerald-800 font-semibold">
+                              Seguimiento: {linkedCorrectiveOrder.code} ({linkedCorrectiveOrder.status})
+                            </span>
+                          )}
                           <span className="tabular-nums">
                             Fotos: <strong className="text-slate-700">{wo.photos.length}</strong>
-                          </span>
-                          <span>
-                            Asignación:{' '}
-                            <strong className="text-slate-700">{wo.assignmentMode}</strong>
                           </span>
                           {wo.estimatedArrivalMin && wo.status !== 'Completada' && (
                             <span className="tabular-nums">
@@ -631,7 +793,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                       </div>
 
                       {/* Manual crew selector + action triggers */}
-                      <div className="flex flex-col sm:items-end gap-2 shrink-0 sm:w-64">
+                      <div className="flex flex-col sm:items-end gap-2 shrink-0 sm:w-72">
                         <label className="w-full">
                           <span className="sr-only">Asignar cuadrilla a {wo.code}</span>
                           <select
@@ -648,16 +810,68 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                           </select>
                         </label>
 
-                        <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 w-full sm:justify-end">
+                        <div className="flex flex-wrap items-center gap-1.5 w-full sm:justify-end">
                           <button
                             type="button"
-                            onClick={() => openOrderDetail(wo, 'fotos')}
-                            aria-label={`Fotos de ${wo.code}`}
-                            className="min-h-[40px] px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 border border-slate-200 rounded-lg inline-flex items-center gap-1 whitespace-nowrap"
+                            onClick={() => onOpenFieldExecution(wo)}
+                            aria-label={`Planilla y OT de ${wo.code}`}
+                            className="min-h-[40px] px-2.5 py-1.5 text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-lg inline-flex items-center gap-1 whitespace-nowrap"
                           >
-                            <Camera className="w-3.5 h-3.5" aria-hidden="true" />
-                            Fotos
+                            <ClipboardCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                            Planilla / OT
                           </button>
+                          {fieldReport && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenFieldReportPrint(wo, fieldReport)}
+                              aria-label={`Ver PDF de ${wo.code}`}
+                              className="min-h-[40px] px-2.5 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg inline-flex items-center gap-1 whitespace-nowrap"
+                            >
+                              <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                              PDF
+                            </button>
+                          )}
+                          {fieldReport &&
+                            reportFindingsCount > 0 &&
+                            !linkedCorrectiveOrder &&
+                            onGenerateCorrectiveOrder && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const created = onGenerateCorrectiveOrder(wo, fieldReport);
+                                  if (created) {
+                                    setFeedbackBanner(
+                                      `Orden correctiva ${created.code} generada con ${reportFindingsCount} hallazgos desde OT N° ${fieldReport.otFolio}.`
+                                    );
+                                  }
+                                }}
+                                aria-label={`Generar OT correctiva desde ${wo.code}`}
+                                className="min-h-[40px] px-2.5 py-1.5 text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-lg inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                              >
+                                <Wrench className="w-3.5 h-3.5" aria-hidden="true" />
+                                OT Correctiva ({reportFindingsCount})
+                              </button>
+                            )}
+                          {onOpenTechnicalClosure &&
+                            (fieldReport ||
+                              closureStage === 'esperando_oc_emergencia' ||
+                              wo.status === 'Completada') && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenTechnicalClosure(wo)}
+                                aria-label={`Cierre técnico Gmail de ${wo.code}`}
+                                className={`min-h-[40px] px-2.5 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1 whitespace-nowrap ${
+                                  closureStage === 'esperando_oc_emergencia'
+                                    ? 'bg-amber-800 hover:bg-amber-900 text-white'
+                                    : 'bg-slate-900 hover:bg-slate-800 text-white'
+                                }`}
+                              >
+                                <Mail className="w-3.5 h-3.5" aria-hidden="true" />
+                                {closureStage === 'esperando_oc_emergencia'
+                                  ? 'Pedir OC'
+                                  : 'Cierre / Gmail'}
+                              </button>
+                            )}
                           <button
                             type="button"
                             onClick={() => openOrderDetail(wo, 'permiso')}
@@ -905,10 +1119,37 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => {
+                        const target = selectedOrder;
+                        setSelectedOrderId(null);
+                        onOpenFieldExecution(target);
+                      }}
+                      className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-xl inline-flex items-center gap-2 whitespace-nowrap"
+                    >
+                      <ClipboardCheck className="w-4 h-4" aria-hidden="true" />
+                      Abrir Planilla 22 pts y OT Digital
+                    </button>
+                    {reportByOrderId.get(selectedOrder.id) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = selectedOrder;
+                          const rep = reportByOrderId.get(target.id)!;
+                          setSelectedOrderId(null);
+                          onOpenFieldReportPrint(target, rep);
+                        }}
+                        className="min-h-[44px] px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium rounded-xl inline-flex items-center gap-2 whitespace-nowrap"
+                      >
+                        <FileText className="w-4 h-4" aria-hidden="true" />
+                        Ver / Imprimir PDF Oficial
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
                         setSelectedOrderId(null);
                         onOpenRouteOnMap(selectedOrder.assignedCrewId, selectedOrder.siteId);
                       }}
-                      className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium rounded-xl inline-flex items-center gap-2"
+                      className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium rounded-xl inline-flex items-center gap-2 whitespace-nowrap"
                     >
                       <Navigation className="w-4 h-4" aria-hidden="true" />
                       Abrir ruta y ETA en Google Maps
@@ -1172,6 +1413,23 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                 </label>
 
                 <label className="block">
+                  <span className="text-xs font-semibold text-slate-700">Tipo de servicio / Planilla</span>
+                  <select
+                    value={newServiceType}
+                    onChange={(e) => setNewServiceType(e.target.value as ServiceType)}
+                    className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                  >
+                    {(Object.keys(SERVICE_TYPE_LABELS) as ServiceType[]).map((st) => (
+                      <option key={st} value={st}>
+                        {SERVICE_TYPE_LABELS[st]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block">
                   <span className="text-xs font-semibold text-slate-700">Tipo de equipo</span>
                   <select
                     value={newCategory}
@@ -1184,6 +1442,19 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                       </option>
                     ))}
                   </select>
+                </label>
+
+                <label className="block">
+                  <span className="text-xs font-semibold text-slate-700">
+                    N° Orden de Compra (opcional en emergencias)
+                  </span>
+                  <input
+                    type="text"
+                    value={newPurchaseOrder}
+                    onChange={(e) => setNewPurchaseOrder(e.target.value)}
+                    placeholder="Ej. OC-4500192840"
+                    className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm font-mono border border-slate-200 rounded-xl"
+                  />
                 </label>
               </div>
 

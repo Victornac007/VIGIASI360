@@ -1,30 +1,51 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
-  Barcode,
   Building2,
   CalendarClock,
   CheckCircle2,
+  ClipboardCheck,
   ClipboardPlus,
+  Pencil,
   Plus,
-  QrCode,
+  Printer,
   ScanLine,
   Search,
   X,
 } from 'lucide-react';
-import type { AssetCategory, SiteAsset, SiteLocation } from '../types/logistics';
+import type {
+  AssetCategory,
+  ClientAccount,
+  CurtainTechnicalSpecs,
+  SiteAsset,
+  SiteLocation,
+  WorkOrder,
+} from '../types/logistics';
 import {
   addDaysToIsoDate,
   computeMaintenanceStatus,
   getStoreAssetAlerts,
 } from '../utils/logisticsEngine';
+import { findPreventiveSchedulingCandidates } from '../utils/analyticsEngine';
+import { formatCurtainSpecsSummary } from '../utils/montelecConfigEngine';
+import {
+  findActiveWorkOrderForAsset,
+  matchAssetByQrCode,
+  parseScannedQrCode,
+} from '../utils/qrAssetEngine';
 import { PHOTO_ASSETS, REFERENCE_DATE_ISO } from '../data/seedData';
 import { BarcodeStrip, QrCodeMatrix } from './QrCodeMatrix';
 import { SafeImage } from './SafeImage';
+import { ClientLogoBadge } from './ClientLogoBadge';
+import { QrCameraScanner } from './QrCameraScanner';
+import { QrLabelPrintModal } from './QrLabelPrintModal';
 
 interface StoreAssetsViewProps {
+  companyName?: string;
+  clients: ClientAccount[];
   sites: SiteLocation[];
   assets: SiteAsset[];
+  workOrders?: WorkOrder[];
   onLogAssetInspection: (
     assetId: string,
     technician: string,
@@ -32,7 +53,10 @@ interface StoreAssetsViewProps {
     result: 'Aprobado' | 'Con Observaciones' | 'Reparación Mayor'
   ) => void;
   onCreateOrderFromAsset: (asset: SiteAsset) => void;
+  onBatchSchedulePreventives?: (onlyOverdue?: boolean) => { count: number; message: string };
+  onOpenFieldExecutionForAsset?: (order: WorkOrder, asset: SiteAsset) => void;
   onRegisterAsset: (asset: SiteAsset) => void;
+  onUpdateAsset?: (asset: SiteAsset) => void;
 }
 
 const CATEGORIES: AssetCategory[] = [
@@ -54,43 +78,84 @@ const PHOTO_BY_CAT: Record<AssetCategory, string> = {
 };
 
 export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
+  companyName = 'VigiaOps',
+  clients,
   sites,
   assets,
+  workOrders = [],
   onLogAssetInspection,
   onCreateOrderFromAsset,
+  onBatchSchedulePreventives,
+  onOpenFieldExecutionForAsset,
   onRegisterAsset,
+  onUpdateAsset,
 }) => {
+  const [selectedClientId, setSelectedClientId] = useState<string>('ALL');
   const [selectedSiteId, setSelectedSiteId] = useState<string>('ALL');
   const [alertFilter, setAlertFilter] = useState<'Todos' | 'Alertas' | 'Vencido' | 'Próxima Revisión'>('Todos');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [showScannerModal, setShowScannerModal] = useState(false);
-  const [scanInput, setScanInput] = useState('');
   const [scanError, setScanError] = useState<string | null>(null);
+  const [printLabelIds, setPrintLabelIds] = useState<string[] | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
 
   // Inspection form
-  const [inspTech, setInspTech] = useState('Diego Morales');
+  const [inspTech, setInspTech] = useState('Alejandro Lozano');
   const [inspSummary, setInspSummary] = useState('');
   const [inspResult, setInspResult] = useState<'Aprobado' | 'Con Observaciones' | 'Reparación Mayor'>('Aprobado');
   const [inspError, setInspError] = useState<string | null>(null);
 
+  // Inline Curtain Specs editor inside Asset Detail Modal
+  const [editingSpecs, setEditingSpecs] = useState(false);
+  const [editOpMode, setEditOpMode] = useState<'Automatizada' | 'Manual'>('Automatizada');
+  const [editWidthMm, setEditWidthMm] = useState('');
+  const [editHeightMm, setEditHeightMm] = useState('');
+  const [editMotorType, setEditMotorType] = useState('');
+  const [editMotorKg, setEditMotorKg] = useState('');
+  const [editAxleType, setEditAxleType] = useState('');
+  const [editSpringCount, setEditSpringCount] = useState('');
+  const [editGuideProfile, setEditGuideProfile] = useState('');
+  const [editSlatType, setEditSlatType] = useState('');
+
   // Register new asset form
+  const prefersShutter = assets.some((a) => a.category === 'Cortina Metálica');
   const [newName, setNewName] = useState('');
   const [newSiteId, setNewSiteId] = useState(sites[0]?.id ?? '');
-  const [newCat, setNewCat] = useState<AssetCategory>('Puerta de Emergencia');
+  const [newCat, setNewCat] = useState<AssetCategory>(
+    prefersShutter ? 'Cortina Metálica' : 'Puerta de Emergencia'
+  );
   const [newZone, setNewZone] = useState('');
   const [newBrand, setNewBrand] = useState('');
   const [newInterval, setNewInterval] = useState('90');
   const [newCriticality, setNewCriticality] = useState<'Crítico' | 'Alto' | 'Estándar'>('Crítico');
+  const [newOpMode, setNewOpMode] = useState<'Automatizada' | 'Manual'>('Automatizada');
+  const [newWidthMm, setNewWidthMm] = useState('');
+  const [newHeightMm, setNewHeightMm] = useState('');
+  const [newMotorType, setNewMotorType] = useState('');
+  const [newMotorKg, setNewMotorKg] = useState('');
+  const [newAxleType, setNewAxleType] = useState('');
+  const [newSpringCount, setNewSpringCount] = useState('');
+  const [newGuideProfile, setNewGuideProfile] = useState('');
+  const [newSlatType, setNewSlatType] = useState('');
   const [addError, setAddError] = useState<string | null>(null);
+
+  const clientMap = useMemo(() => new Map(clients.map((c) => [c.id, c])), [clients]);
 
   const siteMap = useMemo(() => {
     const map: Record<string, SiteLocation> = {};
     for (const s of sites) map[s.id] = s;
     return map;
   }, [sites]);
+
+  const visibleSites = useMemo(
+    () =>
+      selectedClientId === 'ALL'
+        ? sites
+        : sites.filter((s) => s.clientId === selectedClientId),
+    [sites, selectedClientId]
+  );
 
   const enrichedAssets = useMemo(() => {
     return assets.map((asset) => ({
@@ -104,10 +169,24 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
     [assets]
   );
 
+  const unscheduledDueCount = useMemo(
+    () =>
+      findPreventiveSchedulingCandidates(
+        assets,
+        sites,
+        workOrders,
+        clients,
+        REFERENCE_DATE_ISO
+      ).length,
+    [assets, sites, workOrders, clients]
+  );
+
   const filteredAssets = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return enrichedAssets
       .filter(({ asset, alert }) => {
+        const site = siteMap[asset.siteId];
+        if (selectedClientId !== 'ALL' && site?.clientId !== selectedClientId) return false;
         if (selectedSiteId !== 'ALL' && asset.siteId !== selectedSiteId) return false;
         if (alertFilter === 'Alertas' && alert.status === 'Al Día') return false;
         if (alertFilter === 'Vencido' && alert.status !== 'Vencido') return false;
@@ -120,34 +199,69 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
           asset.barcode.toLowerCase().includes(q) ||
           asset.zoneInsideStore.toLowerCase().includes(q) ||
           asset.category.toLowerCase().includes(q) ||
-          (siteMap[asset.siteId]?.name.toLowerCase().includes(q) ?? false)
+          formatCurtainSpecsSummary(asset.shutterSpecs).toLowerCase().includes(q) ||
+          (site?.name.toLowerCase().includes(q) ?? false)
         );
       })
       .sort((a, b) => a.alert.daysRemaining - b.alert.daysRemaining);
-  }, [enrichedAssets, selectedSiteId, alertFilter, searchQuery, siteMap]);
+  }, [enrichedAssets, selectedClientId, selectedSiteId, alertFilter, searchQuery, siteMap]);
 
   const selectedAssetObj = useMemo(
     () => enrichedAssets.find((e) => e.asset.id === selectedAssetId) ?? null,
     [enrichedAssets, selectedAssetId]
   );
 
+  const startEditSpecs = (asset: SiteAsset) => {
+    const s = asset.shutterSpecs;
+    setEditOpMode(s?.operationMode ?? 'Automatizada');
+    setEditWidthMm(s?.widthMm ? String(s.widthMm) : '');
+    setEditHeightMm(s?.heightMm ? String(s.heightMm) : '');
+    setEditMotorType(s?.motorType ?? '');
+    setEditMotorKg(s?.motorCapacityKg ? String(s.motorCapacityKg) : '');
+    setEditAxleType(s?.axleType ?? '');
+    setEditSpringCount(s?.springCount !== undefined ? String(s.springCount) : '');
+    setEditGuideProfile(s?.guideProfile ?? '');
+    setEditSlatType(s?.slatType ?? '');
+    setEditingSpecs(true);
+  };
+
+  const handleSaveEditedSpecs = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedAssetObj || !onUpdateAsset) return;
+    const specs: CurtainTechnicalSpecs = {
+      operationMode: editOpMode,
+      widthMm: parseInt(editWidthMm, 10) || undefined,
+      heightMm: parseInt(editHeightMm, 10) || undefined,
+      motorType: editMotorType.trim() || undefined,
+      motorCapacityKg: parseInt(editMotorKg, 10) || undefined,
+      axleType: editAxleType.trim() || undefined,
+      springCount: editSpringCount.trim() ? parseInt(editSpringCount, 10) : undefined,
+      guideProfile: editGuideProfile.trim() || undefined,
+      slatType: editSlatType.trim() || undefined,
+    };
+    onUpdateAsset({ ...selectedAssetObj.asset, shutterSpecs: specs });
+    setEditingSpecs(false);
+    setFeedbackMsg(`Ficha técnica de ${selectedAssetObj.asset.name} actualizada correctamente.`);
+  };
+
   const handleScanLookup = (codeRaw: string) => {
-    const cleaned = codeRaw.trim().toUpperCase();
-    if (!cleaned) {
+    const token = parseScannedQrCode(codeRaw);
+    if (!token) {
       setScanError('Ingresa o escanea un código QR o código de barras.');
       return;
     }
-    const found = assets.find(
-      (a) => a.qrCode.toUpperCase() === cleaned || a.barcode.toUpperCase() === cleaned
-    );
+    const found =
+      matchAssetByQrCode(assets, token) ??
+      assets.find((a) => a.barcode.toUpperCase() === token.toUpperCase()) ??
+      null;
     if (!found) {
-      setScanError(`No se encontró ningún equipo registrado con el código "${cleaned}".`);
+      setScanError(`No se encontró ningún equipo registrado con el código "${token}".`);
       return;
     }
     setShowScannerModal(false);
-    setScanInput('');
     setScanError(null);
     setSelectedAssetId(found.id);
+    setFeedbackMsg(`Etiqueta ${found.qrCode} reconocida: ${found.name}.`);
   };
 
   const handleInspectionSubmit = (e: React.FormEvent) => {
@@ -179,6 +293,21 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
     const intervalNum = Math.max(15, parseInt(newInterval, 10) || 90);
     const seq = String(assets.length + 1).padStart(3, '0');
     const prefix = newCat.slice(0, 3).toUpperCase().replace(/[^A-Z]/g, 'E');
+    const shutterSpecs: CurtainTechnicalSpecs | undefined =
+      newCat === 'Cortina Metálica'
+        ? {
+            operationMode: newOpMode,
+            widthMm: parseInt(newWidthMm, 10) || undefined,
+            heightMm: parseInt(newHeightMm, 10) || undefined,
+            motorType: newMotorType.trim() || undefined,
+            motorCapacityKg: parseInt(newMotorKg, 10) || undefined,
+            axleType: newAxleType.trim() || undefined,
+            springCount: newSpringCount.trim() ? parseInt(newSpringCount, 10) : undefined,
+            guideProfile: newGuideProfile.trim() || undefined,
+            slatType: newSlatType.trim() || undefined,
+          }
+        : undefined;
+
     const created: SiteAsset = {
       id: `ast-${Date.now()}`,
       qrCode: `AST-${prefix}-${seq}`,
@@ -187,8 +316,9 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
       name: newName.trim(),
       category: newCat,
       zoneInsideStore: newZone.trim(),
-      brandModel: newBrand.trim() || 'Especificación estándar comercial',
+      brandModel: newBrand.trim() || (shutterSpecs ? `Cortina ${shutterSpecs.operationMode}` : 'Especificación estándar comercial'),
       serialNumber: `SN-${Date.now().toString().slice(-6)}`,
+      shutterSpecs,
       inspectionIntervalDays: intervalNum,
       lastInspectionDate: REFERENCE_DATE_ISO,
       nextInspectionDate: addDaysToIsoDate(REFERENCE_DATE_ISO, intervalNum),
@@ -209,6 +339,14 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
     setNewName('');
     setNewZone('');
     setNewBrand('');
+    setNewWidthMm('');
+    setNewHeightMm('');
+    setNewMotorType('');
+    setNewMotorKg('');
+    setNewAxleType('');
+    setNewSpringCount('');
+    setNewGuideProfile('');
+    setNewSlatType('');
     setAddError(null);
     setFeedbackMsg(`Equipo ${created.qrCode} registrado en ${siteMap[newSiteId]?.name}.`);
   };
@@ -280,28 +418,96 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onBatchSchedulePreventives && unscheduledDueCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const res = onBatchSchedulePreventives(false);
+                  setFeedbackMsg(res.message);
+                }}
+                className="min-h-[44px] px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <CalendarClock className="w-4 h-4" aria-hidden="true" />
+                Programar preventivos ({unscheduledDueCount})
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
-                setScanInput('');
                 setScanError(null);
                 setShowScannerModal(true);
               }}
-              className="min-h-[44px] px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap"
+              className="min-h-[44px] px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <ScanLine className="w-4 h-4" aria-hidden="true" />
-              Escanear QR / Barras
+              Escanear QR
+            </button>
+            <button
+              type="button"
+              disabled={filteredAssets.length === 0}
+              onClick={() => setPrintLabelIds(filteredAssets.map((e) => e.asset.id))}
+              className="min-h-[44px] px-3.5 py-2 border border-slate-200 hover:bg-slate-50 disabled:opacity-40 text-slate-800 text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <Printer className="w-4 h-4 text-slate-600" aria-hidden="true" />
+              Imprimir etiquetas QR ({filteredAssets.length})
             </button>
             <button
               type="button"
               onClick={() => setShowAddModal(true)}
-              className="min-h-[44px] px-3.5 py-2 border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap"
+              className="min-h-[44px] px-3.5 py-2 border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <Plus className="w-4 h-4" aria-hidden="true" />
               Registrar equipo
             </button>
           </div>
         </div>
+
+        {/* Client Account Filter Strip */}
+        {clients.length > 0 && (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedClientId('ALL');
+                setSelectedSiteId('ALL');
+              }}
+              className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                selectedClientId === 'ALL'
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              Todos los mandantes ({clients.length})
+            </button>
+            {clients.map((client) => {
+              const active = selectedClientId === client.id;
+              return (
+                <button
+                  key={client.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedClientId(client.id);
+                    setSelectedSiteId('ALL');
+                  }}
+                  className={`min-h-[38px] px-2.5 py-1 rounded-xl text-xs font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0 border cursor-pointer transition-colors ${
+                    active
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  <ClientLogoBadge
+                    name={client.name}
+                    code={client.code}
+                    logoUrl={client.logoUrl}
+                    accentColor={client.accentColor}
+                    size="sm"
+                  />
+                  <span>{client.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Interactive Store Selector Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
@@ -314,17 +520,20 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
                 : 'bg-slate-50 text-slate-800 border-slate-200 hover:border-slate-300'
             }`}
           >
-            <p className="text-xs font-semibold">Todos los locales</p>
+            <p className="text-xs font-semibold">
+              {selectedClientId === 'ALL' ? 'Todos los locales' : 'Todas las sucursales'}
+            </p>
             <p
               className={`text-xs mt-1 tabular-nums ${
                 selectedSiteId === 'ALL' ? 'text-slate-300' : 'text-slate-500'
               }`}
             >
-              {assets.length} equipos · {globalSummary.overdue + globalSummary.upcoming} alertas
+              {visibleSites.length} {visibleSites.length === 1 ? 'sucursal' : 'sucursales'} ·{' '}
+              {filteredAssets.length} equipos
             </p>
           </button>
 
-          {sites.map((site) => {
+          {visibleSites.map((site) => {
             const siteAssets = assets.filter((a) => a.siteId === site.id);
             const alerts = getStoreAssetAlerts(siteAssets, REFERENCE_DATE_ISO);
             const active = selectedSiteId === site.id;
@@ -350,6 +559,8 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
                   className={`text-[11px] mt-1 tabular-nums ${
                     active
                       ? 'text-slate-300'
+                      : siteAssets.length === 0
+                      ? 'text-amber-700 font-medium'
                       : alerts.overdue > 0
                       ? 'text-red-700 font-medium'
                       : alerts.upcoming > 0
@@ -357,12 +568,15 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
                       : 'text-slate-500'
                   }`}
                 >
-                  {siteAssets.length} {siteAssets.length === 1 ? 'equipo' : 'equipos'} ·{' '}
-                  {alerts.overdue > 0
-                    ? `${alerts.overdue} vencido${alerts.overdue > 1 ? 's' : ''}`
-                    : alerts.upcoming > 0
-                    ? `${alerts.upcoming} próximo${alerts.upcoming > 1 ? 's' : ''}`
-                    : 'Al día'}
+                  {siteAssets.length === 0
+                    ? '0 equipos · Alta en 1ra visita'
+                    : `${siteAssets.length} ${siteAssets.length === 1 ? 'equipo' : 'equipos'} · ${
+                        alerts.overdue > 0
+                          ? `${alerts.overdue} vencido${alerts.overdue > 1 ? 's' : ''}`
+                          : alerts.upcoming > 0
+                          ? `${alerts.upcoming} próximo${alerts.upcoming > 1 ? 's' : ''}`
+                          : 'Al día'
+                      }`}
                 </p>
               </button>
             );
@@ -455,11 +669,19 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
                     </h3>
 
                     <p className="text-xs font-medium text-slate-800 mt-1">
+                      {site?.clientId && clientMap.get(site.clientId)
+                        ? `${clientMap.get(site.clientId)?.name} · `
+                        : ''}
                       {site?.name} · {asset.category}
                     </p>
                     <p className="text-xs text-slate-600 mt-0.5">
                       Ubicación en tienda: {asset.zoneInsideStore}
                     </p>
+                    {asset.shutterSpecs && (
+                      <p className="text-[11px] font-medium text-blue-800 mt-1 font-mono">
+                        {formatCurtainSpecsSummary(asset.shutterSpecs)}
+                      </p>
+                    )}
 
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 mt-2 font-mono tabular-nums">
                       <span>Últ. rev: {asset.lastInspectionDate}</span>
@@ -494,6 +716,7 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
                       type="button"
                       onClick={() => {
                         setSelectedAssetId(asset.id);
+                        setEditingSpecs(false);
                         setInspSummary('');
                         setInspError(null);
                       }}
@@ -548,7 +771,7 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
                   <div className="flex items-center gap-3">
                     <QrCodeMatrix value={selectedAssetObj.asset.qrCode} size={86} />
                     <div className="text-xs space-y-1">
-                      <p className="font-semibold text-slate-900">Etiqueta digital QR / Barras</p>
+                      <p className="font-semibold text-slate-900">Etiqueta QR escaneable</p>
                       <p className="text-slate-600">
                         Zona: {selectedAssetObj.asset.zoneInsideStore}
                       </p>
@@ -556,11 +779,228 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
                       <p className="font-mono text-slate-500">
                         S/N: {selectedAssetObj.asset.serialNumber}
                       </p>
+                      <button
+                        type="button"
+                        onClick={() => setPrintLabelIds([selectedAssetObj.asset.id])}
+                        className="mt-1 inline-flex items-center gap-1.5 text-blue-700 hover:text-blue-800 font-semibold cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                        Imprimir etiqueta QR
+                      </button>
                     </div>
                   </div>
+                  {(() => {
+                    const activeOrder = findActiveWorkOrderForAsset(
+                      workOrders,
+                      selectedAssetObj.asset
+                    );
+                    if (!activeOrder || !onOpenFieldExecutionForAsset) return null;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetAsset = selectedAssetObj.asset;
+                          setSelectedAssetId(null);
+                          onOpenFieldExecutionForAsset(activeOrder, targetAsset);
+                        }}
+                        className="w-full min-h-[42px] px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl inline-flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <ClipboardCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        Abrir Planilla de esta cortina ({activeOrder.code})
+                      </button>
+                    );
+                  })()}
                   <BarcodeStrip value={selectedAssetObj.asset.barcode} className="w-full" />
                 </div>
               </div>
+
+              {/* Structured Curtain Technical Specs Card + Inline Editor */}
+              {selectedAssetObj.asset.category === 'Cortina Metálica' && (
+                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Ficha técnica de cortina metálica
+                    </h3>
+                    {onUpdateAsset && !editingSpecs && (
+                      <button
+                        type="button"
+                        onClick={() => startEditSpecs(selectedAssetObj.asset)}
+                        className="min-h-[34px] px-2.5 py-1 bg-white border border-slate-200 hover:bg-slate-100 text-slate-800 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                        Editar ficha
+                      </button>
+                    )}
+                  </div>
+
+                  {editingSpecs ? (
+                    <form onSubmit={handleSaveEditedSpecs} className="space-y-3">
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
+                        <label className="block space-y-1">
+                          <span className="font-medium text-slate-700">Modalidad</span>
+                          <select
+                            value={editOpMode}
+                            onChange={(e) =>
+                              setEditOpMode(e.target.value as 'Automatizada' | 'Manual')
+                            }
+                            className="w-full min-h-[38px] px-2.5 py-1.5 bg-white border border-slate-200 rounded-xl"
+                          >
+                            <option value="Automatizada">Automatizada</option>
+                            <option value="Manual">Manual</option>
+                          </select>
+                        </label>
+                        <label className="block space-y-1">
+                          <span className="font-medium text-slate-700">Ancho (mm)</span>
+                          <input
+                            type="number"
+                            value={editWidthMm}
+                            onChange={(e) => setEditWidthMm(e.target.value)}
+                            placeholder="Ej. 10000"
+                            className="w-full min-h-[38px] px-2.5 py-1.5 bg-white border border-slate-200 rounded-xl font-mono"
+                          />
+                        </label>
+                        <label className="block space-y-1">
+                          <span className="font-medium text-slate-700">Alto (mm)</span>
+                          <input
+                            type="number"
+                            value={editHeightMm}
+                            onChange={(e) => setEditHeightMm(e.target.value)}
+                            placeholder="Ej. 4300"
+                            className="w-full min-h-[38px] px-2.5 py-1.5 bg-white border border-slate-200 rounded-xl font-mono"
+                          />
+                        </label>
+                        <label className="block space-y-1">
+                          <span className="font-medium text-slate-700">Tipo de motor</span>
+                          <input
+                            type="text"
+                            value={editMotorType}
+                            onChange={(e) => setEditMotorType(e.target.value)}
+                            placeholder="Ej. Motor Lateral"
+                            className="w-full min-h-[38px] px-2.5 py-1.5 bg-white border border-slate-200 rounded-xl"
+                          />
+                        </label>
+                        <label className="block space-y-1">
+                          <span className="font-medium text-slate-700">Capacidad (kg)</span>
+                          <input
+                            type="number"
+                            value={editMotorKg}
+                            onChange={(e) => setEditMotorKg(e.target.value)}
+                            placeholder="Ej. 1000"
+                            className="w-full min-h-[38px] px-2.5 py-1.5 bg-white border border-slate-200 rounded-xl font-mono"
+                          />
+                        </label>
+                        <label className="block space-y-1">
+                          <span className="font-medium text-slate-700">N° resortes</span>
+                          <input
+                            type="number"
+                            value={editSpringCount}
+                            onChange={(e) => setEditSpringCount(e.target.value)}
+                            placeholder="Ej. 4"
+                            className="w-full min-h-[38px] px-2.5 py-1.5 bg-white border border-slate-200 rounded-xl font-mono"
+                          />
+                        </label>
+                        <label className="block space-y-1">
+                          <span className="font-medium text-slate-700">Tipo de eje</span>
+                          <input
+                            type="text"
+                            value={editAxleType}
+                            onChange={(e) => setEditAxleType(e.target.value)}
+                            placeholder="Eje tubular / Octógono"
+                            className="w-full min-h-[38px] px-2.5 py-1.5 bg-white border border-slate-200 rounded-xl"
+                          />
+                        </label>
+                        <label className="block space-y-1">
+                          <span className="font-medium text-slate-700">Perfil guías</span>
+                          <input
+                            type="text"
+                            value={editGuideProfile}
+                            onChange={(e) => setEditGuideProfile(e.target.value)}
+                            placeholder="Ej. U 75x45 Ángulo 5mm"
+                            className="w-full min-h-[38px] px-2.5 py-1.5 bg-white border border-slate-200 rounded-xl"
+                          />
+                        </label>
+                        <label className="block space-y-1">
+                          <span className="font-medium text-slate-700">Tipo lámina</span>
+                          <input
+                            type="text"
+                            value={editSlatType}
+                            onChange={(e) => setEditSlatType(e.target.value)}
+                            placeholder="Microperforada / Ciegalisa"
+                            className="w-full min-h-[38px] px-2.5 py-1.5 bg-white border border-slate-200 rounded-xl"
+                          />
+                        </label>
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingSpecs(false)}
+                          className="min-h-[36px] px-3 py-1 bg-white border border-slate-200 text-slate-700 text-xs font-medium rounded-lg"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="submit"
+                          className="min-h-[36px] px-3.5 py-1 bg-slate-900 text-white text-xs font-semibold rounded-lg"
+                        >
+                          Guardar ficha
+                        </button>
+                      </div>
+                    </form>
+                  ) : selectedAssetObj.asset.shutterSpecs ? (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
+                      <div className="bg-white border border-slate-200 rounded-xl p-2.5">
+                        <span className="block text-[11px] text-slate-500">Modalidad</span>
+                        <span className="font-semibold text-slate-900">
+                          {selectedAssetObj.asset.shutterSpecs.operationMode}
+                        </span>
+                      </div>
+                      <div className="bg-white border border-slate-200 rounded-xl p-2.5">
+                        <span className="block text-[11px] text-slate-500">Medidas (mm)</span>
+                        <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                          {selectedAssetObj.asset.shutterSpecs.widthMm &&
+                          selectedAssetObj.asset.shutterSpecs.heightMm
+                            ? `${selectedAssetObj.asset.shutterSpecs.widthMm} x ${selectedAssetObj.asset.shutterSpecs.heightMm}`
+                            : 'Por levantar'}
+                        </span>
+                      </div>
+                      <div className="bg-white border border-slate-200 rounded-xl p-2.5">
+                        <span className="block text-[11px] text-slate-500">Motor / Capacidad</span>
+                        <span className="font-semibold text-slate-900">
+                          {selectedAssetObj.asset.shutterSpecs.motorType || '—'}
+                          {selectedAssetObj.asset.shutterSpecs.motorCapacityKg
+                            ? ` (${selectedAssetObj.asset.shutterSpecs.motorCapacityKg} kg)`
+                            : ''}
+                        </span>
+                      </div>
+                      <div className="bg-white border border-slate-200 rounded-xl p-2.5">
+                        <span className="block text-[11px] text-slate-500">Eje / Resortes</span>
+                        <span className="font-semibold text-slate-900">
+                          {selectedAssetObj.asset.shutterSpecs.axleType || '—'}
+                          {selectedAssetObj.asset.shutterSpecs.springCount
+                            ? ` · ${selectedAssetObj.asset.shutterSpecs.springCount} resortes`
+                            : ''}
+                        </span>
+                      </div>
+                      <div className="bg-white border border-slate-200 rounded-xl p-2.5">
+                        <span className="block text-[11px] text-slate-500">Perfil guías</span>
+                        <span className="font-semibold text-slate-900">
+                          {selectedAssetObj.asset.shutterSpecs.guideProfile || '—'}
+                        </span>
+                      </div>
+                      <div className="bg-white border border-slate-200 rounded-xl p-2.5">
+                        <span className="block text-[11px] text-slate-500">Tipo de lámina</span>
+                        <span className="font-semibold text-slate-900">
+                          {selectedAssetObj.asset.shutterSpecs.slatType || '—'}
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-500">
+                      Sin medidas ni especificaciones registradas aún. Pulsa &quot;Editar ficha&quot; para completar el levantamiento técnico.
+                    </p>
+                  )}
+                </div>
+              )}
 
               {/* Log Technical Inspection Form */}
               <form
@@ -631,7 +1071,17 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
                     <div key={entry.id} className="p-3 text-xs space-y-1">
                       <div className="flex items-center justify-between text-slate-500">
                         <span className="font-mono font-semibold text-slate-800">{entry.date}</span>
-                        <span className="font-semibold text-emerald-700">{entry.result}</span>
+                        <span
+                          className={`font-semibold ${
+                            entry.result === 'Reparación Mayor'
+                              ? 'text-red-700'
+                              : entry.result === 'Con Observaciones'
+                              ? 'text-amber-700'
+                              : 'text-emerald-700'
+                          }`}
+                        >
+                          {entry.result}
+                        </span>
                       </div>
                       <p className="text-slate-700">{entry.summary}</p>
                       <p className="text-slate-500">Técnico: {entry.technician}</p>
@@ -644,83 +1094,37 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
         </div>
       )}
 
-      {/* QR / Barcode Lookup Modal */}
+      {/* Real Camera + Photo + Manual QR Scanner Modal */}
       {showScannerModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="asset-scan-title"
-          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
-        >
-          <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl border border-slate-200 overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h2 id="asset-scan-title" className="text-base font-bold text-slate-900">
-                Lectura de QR o código de barras de equipo
-              </h2>
-              <button
-                type="button"
-                onClick={() => setShowScannerModal(false)}
-                aria-label="Cerrar escáner de equipos"
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl hover:bg-slate-100"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="p-5 space-y-4">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  handleScanLookup(scanInput);
-                }}
-                className="space-y-3"
-              >
-                <label className="block">
-                  <span className="text-xs font-semibold text-slate-700">
-                    Código QR o EAN de etiqueta
-                  </span>
-                  <input
-                    type="text"
-                    value={scanInput}
-                    onChange={(e) => setScanInput(e.target.value)}
-                    placeholder="Ej. AST-PUE-001 o 780100200305"
-                    className="mt-1 w-full min-h-[44px] px-3.5 py-2 text-sm font-mono border border-slate-200 rounded-xl"
-                  />
-                </label>
-                {scanError && <p className="text-xs text-red-700">{scanError}</p>}
-                <button
-                  type="submit"
-                  className="w-full min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium rounded-xl"
-                >
-                  Buscar ficha del equipo
-                </button>
-              </form>
+        <QrCameraScanner
+          title="Escanear etiqueta QR de cortina o equipo"
+          subtitle="Abre al instante la ficha técnica permanente o salta directo a su planilla de mantención."
+          placeholder="Ej. QR-ACM-E643-01"
+          errorMessage={scanError}
+          onClearError={() => setScanError(null)}
+          onDetected={handleScanLookup}
+          onClose={() => {
+            setShowScannerModal(false);
+            setScanError(null);
+          }}
+          quickOptions={enrichedAssets.slice(0, 8).map(({ asset }) => ({
+            code: asset.qrCode,
+            label: asset.name,
+            sublabel: siteMap[asset.siteId]?.name,
+          }))}
+        />
+      )}
 
-              <div className="pt-3 border-t border-slate-100">
-                <p className="text-xs font-semibold text-slate-500 mb-2">
-                  Lectura rápida de equipos con alerta activa
-                </p>
-                <div className="space-y-1.5">
-                  {enrichedAssets
-                    .filter((e) => e.alert.status !== 'Al Día')
-                    .slice(0, 4)
-                    .map(({ asset }) => (
-                      <button
-                        key={asset.id}
-                        type="button"
-                        onClick={() => handleScanLookup(asset.qrCode)}
-                        className="w-full min-h-[44px] px-3 py-2 text-left text-xs bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl flex items-center justify-between gap-2"
-                      >
-                        <span className="truncate font-medium text-slate-800">{asset.name}</span>
-                        <span className="font-mono font-semibold text-blue-700 shrink-0">
-                          {asset.qrCode}
-                        </span>
-                      </button>
-                    ))}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+      {/* Printable Adhesive QR Labels Modal */}
+      {printLabelIds && (
+        <QrLabelPrintModal
+          companyName={companyName}
+          assets={assets}
+          sites={sites}
+          clients={clients}
+          initialSelectedIds={printLabelIds}
+          onClose={() => setPrintLabelIds(null)}
+        />
       )}
 
       {/* Register New Store Equipment Modal */}
@@ -841,6 +1245,109 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
                   </select>
                 </label>
               </div>
+
+              {newCat === 'Cortina Metálica' && (
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                  <p className="text-xs font-bold text-slate-900">
+                    Ficha técnica de cortina (medidas mm, motor, guías y eje)
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
+                    <label className="block space-y-1">
+                      <span className="font-medium text-slate-700">Modalidad</span>
+                      <select
+                        value={newOpMode}
+                        onChange={(e) =>
+                          setNewOpMode(e.target.value as 'Automatizada' | 'Manual')
+                        }
+                        className="w-full min-h-[40px] px-2.5 py-1.5 bg-white border border-slate-200 rounded-xl"
+                      >
+                        <option value="Automatizada">Automatizada</option>
+                        <option value="Manual">Manual</option>
+                      </select>
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-medium text-slate-700">Ancho (mm)</span>
+                      <input
+                        type="number"
+                        value={newWidthMm}
+                        onChange={(e) => setNewWidthMm(e.target.value)}
+                        placeholder="Ej. 6000"
+                        className="w-full min-h-[40px] px-2.5 py-1.5 bg-white border border-slate-200 rounded-xl font-mono"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-medium text-slate-700">Alto (mm)</span>
+                      <input
+                        type="number"
+                        value={newHeightMm}
+                        onChange={(e) => setNewHeightMm(e.target.value)}
+                        placeholder="Ej. 3800"
+                        className="w-full min-h-[40px] px-2.5 py-1.5 bg-white border border-slate-200 rounded-xl font-mono"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-medium text-slate-700">Tipo de motor</span>
+                      <input
+                        type="text"
+                        value={newMotorType}
+                        onChange={(e) => setNewMotorType(e.target.value)}
+                        placeholder="Ej. Motor Lateral"
+                        className="w-full min-h-[40px] px-2.5 py-1.5 bg-white border border-slate-200 rounded-xl"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-medium text-slate-700">Capacidad (kg)</span>
+                      <input
+                        type="number"
+                        value={newMotorKg}
+                        onChange={(e) => setNewMotorKg(e.target.value)}
+                        placeholder="Ej. 1000"
+                        className="w-full min-h-[40px] px-2.5 py-1.5 bg-white border border-slate-200 rounded-xl font-mono"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-medium text-slate-700">N° resortes</span>
+                      <input
+                        type="number"
+                        value={newSpringCount}
+                        onChange={(e) => setNewSpringCount(e.target.value)}
+                        placeholder="Ej. 4"
+                        className="w-full min-h-[40px] px-2.5 py-1.5 bg-white border border-slate-200 rounded-xl font-mono"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-medium text-slate-700">Tipo de eje</span>
+                      <input
+                        type="text"
+                        value={newAxleType}
+                        onChange={(e) => setNewAxleType(e.target.value)}
+                        placeholder="Eje tubular / Octógono"
+                        className="w-full min-h-[40px] px-2.5 py-1.5 bg-white border border-slate-200 rounded-xl"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-medium text-slate-700">Perfil guías</span>
+                      <input
+                        type="text"
+                        value={newGuideProfile}
+                        onChange={(e) => setNewGuideProfile(e.target.value)}
+                        placeholder="U 75x45 Ángulo 5mm"
+                        className="w-full min-h-[40px] px-2.5 py-1.5 bg-white border border-slate-200 rounded-xl"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-medium text-slate-700">Tipo lámina</span>
+                      <input
+                        type="text"
+                        value={newSlatType}
+                        onChange={(e) => setNewSlatType(e.target.value)}
+                        placeholder="Microperforada / Ciega"
+                        className="w-full min-h-[40px] px-2.5 py-1.5 bg-white border border-slate-200 rounded-xl"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
 
               {addError && <p className="text-xs text-red-700">{addError}</p>}
 

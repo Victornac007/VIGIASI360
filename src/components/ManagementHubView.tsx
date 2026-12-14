@@ -1,15 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import {
+  CalendarClock,
   Check,
   Clock,
+  Download,
   Eye,
   FileCheck2,
   History,
-  Lock,
   MapPin,
   Plus,
   Shield,
-  UserPlus,
   Users,
   X,
 } from 'lucide-react';
@@ -19,24 +19,49 @@ import type {
   AttendanceLog,
   AuditLog,
   AuditModule,
+  ClientAccount,
+  CompanyTemplateConfig,
   CrewTeam,
+  FieldExecutionRecord,
+  SiteAsset,
+  SiteLocation,
   UserInvitation,
   UserProfile,
   UserRole,
-  UserStatus,
+  WorkOrder,
 } from '../types/logistics';
 import { REFERENCE_DATE_ISO, WORKSHOP_ORIGIN } from '../data/seedData';
 import {
-  canModifyUserRole,
   getRolePermissions,
-  normalizeInviteId,
   ROLE_LABELS,
   summarizeAttendanceForDate,
 } from '../utils/governanceEngine';
+import {
+  buildOperationalAnalyticsCsv,
+  calculateOperationalAnalytics,
+} from '../utils/analyticsEngine';
+import {
+  StaffRosterTab,
+  type CreateStaffMemberInput,
+  type ResetStaffPasswordInput,
+  type StaffActionResult,
+  type UpdateStaffMemberInput,
+} from './StaffRosterTab';
+import { ClientsBranchesTab } from './ClientsBranchesTab';
+import { TemplatesConfigTab } from './TemplatesConfigTab';
 
-type HubTab = 'equipos' | 'asistencia' | 'aprobaciones' | 'usuarios' | 'auditoria';
+type HubTab =
+  | 'clientes'
+  | 'plantillas'
+  | 'equipos'
+  | 'planilla'
+  | 'asistencia'
+  | 'aprobaciones'
+  | 'auditoria'
+  | 'analitica';
 
 interface ManagementHubViewProps {
+  companyName: string;
   currentUser: UserProfile;
   effectiveRole: UserRole;
   previewRole: UserRole | null;
@@ -44,15 +69,31 @@ interface ManagementHubViewProps {
   users: UserProfile[];
   invitations: UserInvitation[];
   crews: CrewTeam[];
+  clients: ClientAccount[];
+  sites: SiteLocation[];
+  assets: SiteAsset[];
+  templateConfig: CompanyTemplateConfig;
   attendanceLogs: AttendanceLog[];
   approvalRequests: ApprovalRequest[];
   auditLogs: AuditLog[];
+  workOrders: WorkOrder[];
+  fieldReports: FieldExecutionRecord[];
+  onBatchSchedulePreventives?: (onlyOverdue?: boolean) => { count: number; message: string };
   onSaveCrew: (crew: CrewTeam, isNew: boolean) => void;
+  onSaveClient: (client: ClientAccount, isNew: boolean) => void;
+  onSaveSite: (site: SiteLocation, isNew: boolean) => void;
+  onUpdateTemplateConfig: (nextConfig: CompanyTemplateConfig, summary: string) => void;
   onInviteUser: (invitation: UserInvitation) => void;
+  onCreateStaffMember: (input: CreateStaffMemberInput) => Promise<StaffActionResult>;
   onUpdateUserProfile: (
     uid: string,
-    updates: { role: UserRole; status: UserStatus; crewId: string; shiftStart: string; shiftEnd: string }
+    updates: UpdateStaffMemberInput
   ) => { ok: boolean; message: string };
+  onResetStaffPassword: (
+    uid: string,
+    input: ResetStaffPasswordInput
+  ) => Promise<StaffActionResult>;
+  onSendPasswordResetEmail: (uid: string) => Promise<{ ok: boolean; message: string }>;
   onResolveApproval: (requestId: string, decision: 'aprobado' | 'rechazado', notes: string) => void;
   onCloseAttendanceLog: (logId: string, checkOutTime: string) => void;
 }
@@ -67,6 +108,7 @@ const ALL_SPECIALTIES: AssetCategory[] = [
 ];
 
 export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
+  companyName,
   currentUser,
   effectiveRole,
   previewRole,
@@ -74,18 +116,31 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
   users,
   invitations,
   crews,
+  clients,
+  sites,
+  assets,
+  templateConfig,
   attendanceLogs,
   approvalRequests,
   auditLogs,
+  workOrders,
+  fieldReports,
+  onBatchSchedulePreventives,
   onSaveCrew,
+  onSaveClient,
+  onSaveSite,
+  onUpdateTemplateConfig,
   onInviteUser,
+  onCreateStaffMember,
   onUpdateUserProfile,
+  onResetStaffPassword,
+  onSendPasswordResetEmail,
   onResolveApproval,
   onCloseAttendanceLog,
 }) => {
   const perms = useMemo(() => getRolePermissions(effectiveRole), [effectiveRole]);
   const realPerms = useMemo(() => getRolePermissions(currentUser.role), [currentUser.role]);
-  const [subTab, setSubTab] = useState<HubTab>('equipos');
+  const [subTab, setSubTab] = useState<HubTab>('clientes');
   const [notice, setNotice] = useState<string | null>(null);
 
   // Crew builder state
@@ -99,14 +154,6 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
   const [crewLeadUid, setCrewLeadUid] = useState('');
   const [crewMemberUids, setCrewMemberUids] = useState<string[]>([]);
   const [crewSpecialties, setCrewSpecialties] = useState<AssetCategory[]>(['Puerta de Emergencia']);
-
-  // Invite user form state
-  const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteName, setInviteName] = useState('');
-  const [inviteRole, setInviteRole] = useState<UserRole>('operario');
-  const [inviteCrewId, setInviteCrewId] = useState<string>(crews[0]?.id ?? '');
-  const [inviteShiftStart, setInviteShiftStart] = useState('08:00');
-  const [inviteShiftEnd, setInviteShiftEnd] = useState('18:00');
 
   // Approvals note map & filter
   const [approvalNotes, setApprovalNotes] = useState<Record<string, string>>({});
@@ -228,52 +275,21 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
     );
   };
 
-  const handleInviteSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanEmail = inviteEmail.trim().toLowerCase();
-    if (!cleanEmail || !inviteName.trim()) return;
-    const inv: UserInvitation = {
-      id: normalizeInviteId(cleanEmail),
-      email: cleanEmail,
-      displayName: inviteName.trim(),
-      role: inviteRole,
-      crewId: inviteRole === 'operario' ? inviteCrewId : '',
-      specialties: inviteRole === 'operario' ? ['Puerta de Emergencia', 'Cortina Metálica'] : [],
-      shiftStart: inviteShiftStart,
-      shiftEnd: inviteShiftEnd,
-      status: 'pendiente',
-      invitedByUid: currentUser.uid,
-      createdAt: new Date().toISOString(),
-    };
-    onInviteUser(inv);
-    setInviteEmail('');
-    setInviteName('');
-    setNotice(`Invitación emitida para ${cleanEmail} con rol ${ROLE_LABELS[inviteRole]}.`);
-  };
-
-  const handleRoleStatusChange = (
-    user: UserProfile,
-    nextRole: UserRole,
-    nextStatus: UserStatus,
-    nextCrewId: string
-  ) => {
-    const check = canModifyUserRole(effectiveRole, user, nextRole, nextStatus);
-    if (!check.allowed) {
-      setNotice(check.reason ?? 'Acción no permitida para este perfil.');
-      return;
-    }
-    const res = onUpdateUserProfile(user.uid, {
-      role: nextRole,
-      status: nextStatus,
-      crewId: nextRole === 'operario' ? nextCrewId : '',
-      shiftStart: user.shiftStart,
-      shiftEnd: user.shiftEnd,
-    });
-    setNotice(res.message);
-  };
-
   const tabItems: Array<{ id: HubTab; label: string; count?: number; visible: boolean }> = [
+    {
+      id: 'clientes',
+      label: 'Clientes y Sucursales',
+      count: clients.length,
+      visible: perms.canManageCrews,
+    },
+    {
+      id: 'plantillas',
+      label: 'Plantillas y Campos',
+      count: templateConfig.templates.length,
+      visible: perms.canManageUsers,
+    },
     { id: 'equipos', label: 'Equipos y Operarios', count: crews.length, visible: perms.canManageCrews },
+    { id: 'planilla', label: 'Planilla de Personal', count: users.length, visible: perms.canManageUsers },
     {
       id: 'asistencia',
       label: 'Asistencia GPS',
@@ -286,8 +302,8 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
       count: pendingApprovalsCount,
       visible: perms.canApproveRequests,
     },
-    { id: 'usuarios', label: 'Usuarios y Roles', count: users.length, visible: perms.canManageUsers },
     { id: 'auditoria', label: 'Auditoría', count: auditLogs.length, visible: perms.canViewAudit },
+    { id: 'analitica', label: 'Analítica y SLAs', visible: perms.canViewAudit },
   ];
 
   const availableTabs = tabItems.filter((t) => t.visible);
@@ -382,6 +398,30 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
+      )}
+
+      {/* ─── SUB-TAB 0: CLIENTES MANDANTES Y SUCURSALES ──────────────────── */}
+      {activeTab === 'clientes' && perms.canManageCrews && (
+        <ClientsBranchesTab
+          companyName={companyName}
+          clients={clients}
+          sites={sites}
+          assets={assets}
+          onSaveClient={onSaveClient}
+          onSaveSite={onSaveSite}
+          onNotice={setNotice}
+        />
+      )}
+
+      {/* ─── SUB-TAB 0B: PLANTILLAS DE SERVICIO Y CAMPOS OT ──────────────── */}
+      {activeTab === 'plantillas' && perms.canManageUsers && (
+        <TemplatesConfigTab
+          companyName={companyName}
+          templateConfig={templateConfig}
+          sites={sites}
+          onUpdateTemplateConfig={onUpdateTemplateConfig}
+          onNotice={setNotice}
+        />
       )}
 
       {/* ─── SUB-TAB 1: DYNAMIC CREW BUILDER ─────────────────────────────── */}
@@ -756,258 +796,22 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
         </div>
       )}
 
-      {/* ─── SUB-TAB 4: USERS & RBAC ROLES ───────────────────────────────── */}
-      {activeTab === 'usuarios' && perms.canManageUsers && (
-        <div className="space-y-5">
-          {/* Invite / Pre-assign form */}
-          <form
-            onSubmit={handleInviteSubmit}
-            className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4"
-          >
-            <div className="flex items-center gap-2">
-              <UserPlus className="w-4 h-4 text-blue-700" aria-hidden="true" />
-              <h2 className="text-sm font-bold text-slate-900">
-                Invitar y pre-asignar usuario por correo Google
-              </h2>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              <label className="block space-y-1 text-xs font-medium text-slate-700">
-                <span>Nombre completo</span>
-                <input
-                  type="text"
-                  required
-                  value={inviteName}
-                  onChange={(e) => setInviteName(e.target.value)}
-                  placeholder="Ej. Carlos Mendoza"
-                  className="w-full min-h-[42px] px-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-900"
-                />
-              </label>
-
-              <label className="block space-y-1 text-xs font-medium text-slate-700">
-                <span>Correo Google</span>
-                <input
-                  type="email"
-                  required
-                  value={inviteEmail}
-                  onChange={(e) => setInviteEmail(e.target.value)}
-                  placeholder="usuario@empresa.com"
-                  className="w-full min-h-[42px] px-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-900"
-                />
-              </label>
-
-              <label className="block space-y-1 text-xs font-medium text-slate-700">
-                <span>Rol asignado</span>
-                <select
-                  value={inviteRole}
-                  onChange={(e) => setInviteRole(e.target.value as UserRole)}
-                  className="w-full min-h-[42px] px-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-900"
-                >
-                  <option value="operario">Operario de campo</option>
-                  <option value="supervisor">Supervisor de operaciones</option>
-                  {perms.canManageSuperadmins && <option value="admin">Administrador</option>}
-                  {perms.canManageSuperadmins && <option value="superadmin">Superadmin (Creador)</option>}
-                </select>
-              </label>
-
-              {inviteRole === 'operario' && (
-                <label className="block space-y-1 text-xs font-medium text-slate-700">
-                  <span>Cuadrilla inicial</span>
-                  <select
-                    value={inviteCrewId}
-                    onChange={(e) => setInviteCrewId(e.target.value)}
-                    className="w-full min-h-[42px] px-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-900"
-                  >
-                    <option value="">Sin cuadrilla</option>
-                    {crews.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-
-              <label className="block space-y-1 text-xs font-medium text-slate-700">
-                <span>Turno inicio</span>
-                <input
-                  type="time"
-                  value={inviteShiftStart}
-                  onChange={(e) => setInviteShiftStart(e.target.value)}
-                  className="w-full min-h-[42px] px-3 py-2 border border-slate-200 rounded-xl font-mono text-xs text-slate-900"
-                />
-              </label>
-
-              <label className="block space-y-1 text-xs font-medium text-slate-700">
-                <span>Turno fin</span>
-                <input
-                  type="time"
-                  value={inviteShiftEnd}
-                  onChange={(e) => setInviteShiftEnd(e.target.value)}
-                  className="w-full min-h-[42px] px-3 py-2 border border-slate-200 rounded-xl font-mono text-xs text-slate-900"
-                />
-              </label>
-            </div>
-
-            <div className="flex justify-end">
-              <button
-                type="submit"
-                className="min-h-[42px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl whitespace-nowrap"
-              >
-                Crear pre-asignación
-              </button>
-            </div>
-          </form>
-
-          {/* Directory of Users */}
-          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-            <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
-              <h2 className="text-sm font-bold text-slate-900">Directorio de perfiles y permisos</h2>
-              <span className="text-xs text-slate-500 font-mono tabular-nums">{users.length} cuentas</span>
-            </div>
-
-            <div className="divide-y divide-slate-100">
-              {users.map((user) => {
-                const lockedCreator = user.isPermanentCreator;
-                const adminBlockedOnSuper =
-                  effectiveRole === 'admin' && user.role === 'superadmin';
-                const disabled = lockedCreator || adminBlockedOnSuper;
-
-                return (
-                  <div
-                    key={user.uid}
-                    className="px-4 sm:px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
-                  >
-                    <div className="space-y-0.5 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="text-sm font-semibold text-slate-900">{user.displayName}</p>
-                        {lockedCreator && (
-                          <span className="inline-flex items-center gap-1 text-xs font-medium text-blue-700">
-                            <Lock className="w-3 h-3" aria-hidden="true" />
-                            Creador permanente
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-slate-500">
-                        {ROLE_LABELS[user.role]} · Turno{' '}
-                        <span className="font-mono tabular-nums">
-                          {user.shiftStart}–{user.shiftEnd}
-                        </span>
-                        {user.email ? ` · ${user.email}` : ''}
-                      </p>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <select
-                        aria-label={`Rol de ${user.displayName}`}
-                        disabled={disabled}
-                        value={user.role}
-                        onChange={(e) =>
-                          handleRoleStatusChange(
-                            user,
-                            e.target.value as UserRole,
-                            user.status,
-                            user.crewId
-                          )
-                        }
-                        className="min-h-[38px] px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 disabled:opacity-60"
-                      >
-                        <option value="operario">Operario</option>
-                        <option value="supervisor">Supervisor</option>
-                        {(perms.canManageSuperadmins || user.role === 'admin') && (
-                          <option value="admin">Administrador</option>
-                        )}
-                        {(perms.canManageSuperadmins || user.role === 'superadmin') && (
-                          <option value="superadmin">Superadmin</option>
-                        )}
-                      </select>
-
-                      {user.role === 'operario' && (
-                        <select
-                          aria-label={`Cuadrilla de ${user.displayName}`}
-                          disabled={disabled}
-                          value={user.crewId}
-                          onChange={(e) =>
-                            handleRoleStatusChange(user, user.role, user.status, e.target.value)
-                          }
-                          className="min-h-[38px] px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 disabled:opacity-60"
-                        >
-                          <option value="">Sin cuadrilla</option>
-                          {crews.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name}
-                            </option>
-                          ))}
-                        </select>
-                      )}
-
-                      <select
-                        aria-label={`Estado de ${user.displayName}`}
-                        disabled={disabled}
-                        value={user.status}
-                        onChange={(e) =>
-                          handleRoleStatusChange(
-                            user,
-                            user.role,
-                            e.target.value as UserStatus,
-                            user.crewId
-                          )
-                        }
-                        className="min-h-[38px] px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 disabled:opacity-60"
-                      >
-                        <option value="activo">Activo</option>
-                        <option value="pendiente">Pendiente</option>
-                        <option value="suspendido">Suspendido</option>
-                      </select>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Pending Invitations */}
-          {invitations.length > 0 && (
-            <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-              <div className="px-4 sm:px-5 py-3 border-b border-slate-200">
-                <h3 className="text-xs font-bold text-slate-900">
-                  Invitaciones pre-asignadas ({invitations.length})
-                </h3>
-              </div>
-              <div className="divide-y divide-slate-100">
-                {invitations.map((inv) => (
-                  <div
-                    key={inv.id}
-                    className="px-4 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-                  >
-                    <div>
-                      <span className="font-semibold text-slate-900">{inv.displayName}</span>
-                      <span className="text-slate-400 mx-1.5">·</span>
-                      <span className="font-mono text-slate-600">{inv.email}</span>
-                      <span className="text-slate-400 mx-1.5">·</span>
-                      <span className="text-slate-700">{ROLE_LABELS[inv.role]}</span>
-                    </div>
-                    <span
-                      className={`font-medium ${
-                        inv.status === 'aceptada'
-                          ? 'text-emerald-700'
-                          : inv.status === 'pendiente'
-                          ? 'text-amber-700'
-                          : 'text-slate-500'
-                      }`}
-                    >
-                      {inv.status === 'aceptada'
-                        ? 'Activada'
-                        : inv.status === 'pendiente'
-                        ? 'Esperando primer ingreso Google'
-                        : 'Revocada'}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
+      {/* ─── SUB-TAB 2: PLANILLA DE PERSONAL (ROLES, USUARIOS Y CONTRASEÑAS) ── */}
+      {activeTab === 'planilla' && perms.canManageUsers && (
+        <StaffRosterTab
+          companyName={companyName}
+          currentUser={currentUser}
+          effectiveRole={effectiveRole}
+          users={users}
+          invitations={invitations}
+          crews={crews}
+          onCreateStaffMember={onCreateStaffMember}
+          onUpdateUserProfile={onUpdateUserProfile}
+          onResetStaffPassword={onResetStaffPassword}
+          onSendPasswordResetEmail={onSendPasswordResetEmail}
+          onInviteUser={onInviteUser}
+          onNotice={setNotice}
+        />
       )}
 
       {/* ─── SUB-TAB 5: IMMUTABLE AUDIT LOG ──────────────────────────────── */}
@@ -1031,6 +835,8 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
               className="min-h-[38px] px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900"
             >
               <option value="todos">Todos los módulos</option>
+              <option value="clientes">Clientes y Sucursales</option>
+              <option value="plantillas">Plantillas y Campos OT</option>
               <option value="usuarios">Usuarios y Roles</option>
               <option value="equipos">Equipos</option>
               <option value="agenda">Agenda</option>
@@ -1252,6 +1058,217 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* ─── SUB-TAB: ANALÍTICA Y SLAS ───────────────────────────────────── */}
+      {activeTab === 'analitica' && perms.canViewAudit && (
+        <div className="space-y-6">
+          {(() => {
+            const analytics = calculateOperationalAnalytics(
+              workOrders,
+              fieldReports,
+              crews,
+              clients,
+              sites,
+              assets,
+              REFERENCE_DATE_ISO
+            );
+            const pendingPreventiveTotal =
+              analytics.overdueUnscheduledCount + analytics.dueSoonUnscheduledCount;
+
+            const handleExportAnalyticsCsv = () => {
+              const csv = buildOperationalAnalyticsCsv(companyName, analytics);
+              const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = `sla-operaciones-${REFERENCE_DATE_ISO}.csv`;
+              document.body.appendChild(a);
+              a.click();
+              document.body.removeChild(a);
+              URL.revokeObjectURL(url);
+              setNotice('Reporte SLA de operaciones exportado en CSV.');
+            };
+
+            return (
+              <>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900">
+                      Analítica operativa, SLAs y cobertura preventiva
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Cumplimiento técnico por cuadrilla, cartera de mandantes y alertas preventivas sin OT asignada.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {onBatchSchedulePreventives && pendingPreventiveTotal > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = onBatchSchedulePreventives(false);
+                          setNotice(res.message);
+                        }}
+                        className="min-h-[42px] px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                      >
+                        <CalendarClock className="w-4 h-4" aria-hidden="true" />
+                        Programar {pendingPreventiveTotal} preventivos pendientes
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleExportAnalyticsCsv}
+                      className="min-h-[42px] px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                    >
+                      <Download className="w-4 h-4" aria-hidden="true" />
+                      Exportar reporte SLA
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                  <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+                    <p className="text-xs text-slate-500 font-medium">Órdenes Totales</p>
+                    <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
+                      {analytics.totalOrders}
+                    </p>
+                    <p className="text-xs text-emerald-700 font-medium mt-1 font-mono tabular-nums">
+                      {analytics.completedOrdersCount} completadas ({analytics.completionRatePercent}%)
+                    </p>
+                  </div>
+                  <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+                    <p className="text-xs text-slate-500 font-medium">Urgencias Atendidas</p>
+                    <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
+                      {analytics.urgentCompletedCount} / {analytics.urgentOrdersCount}
+                    </p>
+                    <p className="text-xs text-slate-500 mt-1">SLA crítico de emergencia</p>
+                  </div>
+                  <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+                    <p className="text-xs text-slate-500 font-medium">Planilla 22 Puntos</p>
+                    <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
+                      {analytics.hasChecklistData ? `${analytics.checklistCompliancePercent}%` : 'Sin med.'}
+                    </p>
+                    <p className="text-xs text-blue-800 mt-1 font-mono tabular-nums">
+                      {analytics.hasChecklistData
+                        ? `${analytics.totalChecklistItems} puntos auditados`
+                        : 'Sin planillas registradas'}
+                    </p>
+                  </div>
+                  <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+                    <p className="text-xs text-slate-500 font-medium">Preventivos Sin OT</p>
+                    <p
+                      className={`text-2xl font-bold font-mono tabular-nums mt-1 ${
+                        analytics.overdueUnscheduledCount > 0 ? 'text-red-700' : 'text-slate-900'
+                      }`}
+                    >
+                      {pendingPreventiveTotal}
+                    </p>
+                    <p className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
+                      {analytics.overdueUnscheduledCount} vencidos · {analytics.dueSoonUnscheduledCount} próx.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                  {/* Crew Performance */}
+                  <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+                    <div className="px-5 py-4 border-b border-slate-200">
+                      <h3 className="text-sm font-bold text-slate-900">
+                        Rendimiento por cuadrilla
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Órdenes cerradas respecto a la carga asignada por equipo.
+                      </p>
+                    </div>
+                    <div className="divide-y divide-slate-100">
+                      {analytics.crewMetrics.length === 0 ? (
+                        <p className="p-5 text-xs text-slate-500">Sin cuadrillas configuradas.</p>
+                      ) : (
+                        analytics.crewMetrics.map((cm) => (
+                          <div
+                            key={cm.crewId}
+                            className="px-5 py-3.5 flex items-center justify-between gap-4"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-slate-900 truncate">
+                                {cm.crewName}
+                              </p>
+                              <p className="text-xs text-slate-500 truncate">
+                                Líder: {cm.leaderName}
+                              </p>
+                            </div>
+                            <div className="text-right shrink-0 font-mono tabular-nums">
+                              <p className="text-xs font-bold text-emerald-700">
+                                {cm.efficiencyPercent}% efectividad
+                              </p>
+                              <p className="text-[11px] text-slate-500">
+                                {cm.completedCount} / {cm.assignedCount} OTs
+                              </p>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </section>
+
+                  {/* Client SLA Breakdown */}
+                  <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+                    <div className="px-5 py-4 border-b border-slate-200">
+                      <h3 className="text-sm font-bold text-slate-900">
+                        SLA y estado preventivo por mandante
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Cumplimiento de visitas y equipos vencidos por cliente.
+                      </p>
+                    </div>
+                    <div className="divide-y divide-slate-100">
+                      {analytics.clientSlaMetrics.length === 0 ? (
+                        <p className="p-5 text-xs text-slate-500">
+                          Sin movimientos registrados por mandante todavía.
+                        </p>
+                      ) : (
+                        analytics.clientSlaMetrics.map((cli) => (
+                          <div
+                            key={cli.clientId}
+                            className="px-5 py-3.5 flex items-center justify-between gap-4"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-slate-900 truncate">
+                                {cli.clientName}
+                              </p>
+                              <p className="text-xs text-slate-500 font-mono tabular-nums">
+                                {cli.totalAssets} equipos ·{' '}
+                                <span
+                                  className={
+                                    cli.overdueAssets > 0
+                                      ? 'font-semibold text-red-700'
+                                      : 'text-slate-600'
+                                  }
+                                >
+                                  {cli.overdueAssets} vencidos
+                                </span>
+                                {cli.unscheduledDueAssets > 0 &&
+                                  ` · ${cli.unscheduledDueAssets} sin OT`}
+                              </p>
+                            </div>
+                            <div className="text-right shrink-0 font-mono tabular-nums">
+                              <p className="text-xs font-bold text-slate-900">
+                                {cli.slaCompletionPercent}% SLA
+                              </p>
+                              <p className="text-[11px] text-slate-500">
+                                {cli.completedOrders} / {cli.totalOrders} OTs
+                              </p>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </section>
+                </div>
+              </>
+            );
+          })()}
         </div>
       )}
     </div>

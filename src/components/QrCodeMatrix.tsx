@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import QRCode from 'qrcode';
 
 interface QrCodeMatrixProps {
   value: string;
@@ -7,80 +8,58 @@ interface QrCodeMatrixProps {
 }
 
 /**
- * Deterministic visual QR matrix SVG derived from an asset or tool code.
- * Includes the 3 standard finder patterns and deterministic data modules.
+ * Real ISO/IEC 18004 scannable QR code SVG generated synchronously via `qrcode`.
+ * Every label rendered or printed by VigiaOps can be scanned by any smartphone camera
+ * or by the built-in VigiaOps camera QR scanner.
  */
 export const QrCodeMatrix: React.FC<QrCodeMatrixProps> = ({ value, size = 84, className = '' }) => {
-  const cells = useMemo(() => {
-    const gridSize = 21;
-    const matrix: boolean[][] = Array.from({ length: gridSize }, () =>
-      Array.from({ length: gridSize }, () => false)
-    );
-
-    const drawFinder = (r0: number, c0: number) => {
-      for (let r = 0; r < 7; r++) {
-        for (let c = 0; c < 7; c++) {
-          const isOuter = r === 0 || r === 6 || c === 0 || c === 6;
-          const isInner = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-          matrix[r0 + r][c0 + c] = isOuter || isInner;
+  const qrData = useMemo(() => {
+    const safeValue = (value || 'VIGIAOPS').trim();
+    try {
+      const qr = QRCode.create(safeValue, { errorCorrectionLevel: 'M' });
+      const moduleCount = qr.modules.size;
+      const data = qr.modules.data;
+      const pathParts: string[] = [];
+      for (let r = 0; r < moduleCount; r++) {
+        for (let c = 0; c < moduleCount; c++) {
+          if (data[r * moduleCount + c]) {
+            pathParts.push(`M${c},${r}h1v1h-1z`);
+          }
         }
       }
-    };
-
-    drawFinder(0, 0);
-    drawFinder(0, gridSize - 7);
-    drawFinder(gridSize - 7, 0);
-
-    // Deterministic hash stream from code string
-    let seed = 2166136261;
-    for (let i = 0; i < value.length; i++) {
-      seed ^= value.charCodeAt(i);
-      seed = Math.imul(seed, 16777619);
+      return {
+        moduleCount,
+        pathData: pathParts.join(''),
+      };
+    } catch {
+      return {
+        moduleCount: 21,
+        pathData: 'M0,0h7v7h-7z',
+      };
     }
-
-    const isReserved = (r: number, c: number) => {
-      const topLeft = r < 8 && c < 8;
-      const topRight = r < 8 && c >= gridSize - 8;
-      const bottomLeft = r >= gridSize - 8 && c < 8;
-      return topLeft || topRight || bottomLeft;
-    };
-
-    for (let r = 0; r < gridSize; r++) {
-      for (let c = 0; c < gridSize; c++) {
-        if (isReserved(r, c)) continue;
-        if (r === 6 || c === 6) {
-          matrix[r][c] = (r + c) % 2 === 0;
-          continue;
-        }
-        seed ^= seed << 13;
-        seed ^= seed >>> 17;
-        seed ^= seed << 5;
-        matrix[r][c] = (seed & 1) === 1;
-      }
-    }
-
-    const rects: Array<{ x: number; y: number }> = [];
-    for (let r = 0; r < gridSize; r++) {
-      for (let c = 0; c < gridSize; c++) {
-        if (matrix[r][c]) rects.push({ x: c, y: r });
-      }
-    }
-    return rects;
   }, [value]);
+
+  const quietZone = 2;
+  const viewBoxSize = qrData.moduleCount + quietZone * 2;
 
   return (
     <svg
       width={size}
       height={size}
-      viewBox="-1 -1 23 23"
+      viewBox={`${-quietZone} ${-quietZone} ${viewBoxSize} ${viewBoxSize}`}
       role="img"
       aria-label={`Código QR ${value}`}
+      shapeRendering="crispEdges"
       className={`bg-white rounded-lg border border-slate-200 ${className}`}
     >
-      <rect x="-1" y="-1" width="23" height="23" fill="#FFFFFF" />
-      {cells.map((cell, i) => (
-        <rect key={i} x={cell.x} y={cell.y} width="1" height="1" fill="#0F172A" />
-      ))}
+      <rect
+        x={-quietZone}
+        y={-quietZone}
+        width={viewBoxSize}
+        height={viewBoxSize}
+        fill="#FFFFFF"
+      />
+      <path d={qrData.pathData} fill="#0F172A" />
     </svg>
   );
 };
@@ -109,7 +88,9 @@ export const BarcodeStrip: React.FC<BarcodeStripProps> = ({ value, className = '
   }, [value]);
 
   return (
-    <div className={`inline-flex flex-col items-center bg-white border border-slate-200 rounded-lg px-3 py-2 ${className}`}>
+    <div
+      className={`inline-flex flex-col items-center bg-white border border-slate-200 rounded-lg px-3 py-2 ${className}`}
+    >
       <svg
         width="100%"
         height="34"

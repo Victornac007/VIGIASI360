@@ -1,26 +1,25 @@
-# VigiaOps Security Specification (Phase 0 — Payload-First TDD)
+# VigiaOps Multi-Tenant Security Specification (Phase 0 — Payload-First TDD)
 
 ## 1. Core Data Invariants
-1. **Immutable Permanent Creators**: `carmenvherrera01@gmail.com` and `victornac38@gmail.com` (with `email_verified == true`) always hold permanent `superadmin` privileges. No Admin, Supervisor, or Operario may downgrade, suspend, or delete a `superadmin` account.
-2. **No Self-Assigned Escalation**: During user registration (`create` on `/users/{uid}`), non-founder users cannot assign themselves `superadmin`, `admin`, or `supervisor` unless matching a verified invitation or remaining `operario` + `pendiente`.
-3. **PII Isolation**: User email, phone, and emergency contact live in `/users/{uid}/private/contact` and are readable ONLY by the document owner, Admins, and Superadmins. No blanket `list` on private subcollections.
-4. **Strict Role Partitioning**:
-   - `invoices`: readable/writable strictly by `superadmin` and `admin` (never `operario`).
-   - `workOrders`: Operarios can only read orders where their UID is in `assignedMemberUids` and can only update field-execution keys (`status`, `photos`, `permit`, `updatedAt`) when the order is not locked in terminal `Completada` state.
-   - `attendanceLogs`: Operarios can only create/close their own logs (`userId == request.auth.uid`) and cannot forge another user's check-in.
-   - `auditLogs`: Strictly append-only (`update` and `delete` denied for everyone, including Superadmins). `actorUid` must equal `request.auth.uid` and `createdAt == request.time`.
-5. **Path & Payload Hygiene**: Every single-doc operation validates `isValidId()` (`^[a-zA-Z0-9_\-]+$`, `<= 128` chars), every string enforces `.size()`, every array enforces bounded `.size()`, and every update invokes `isValid[Entity](incoming())` + `affectedKeys().hasOnly(...)`.
+1. **Immutable Permanent Platform Superadmins**: `carmenvherrera01@gmail.com` and `victornac38@gmail.com` (with `email_verified == true`) hold permanent platform-level `superadmin` privileges. Only Platform Superadmins may create, list, suspend, or delete tenant companies under `/companies/{companyId}`.
+2. **Strict Multi-Tenant Physical & Rule Isolation**: Every company's operational collections live exclusively inside `/companies/{companyId}/{collection}/{docId}`. Non-superadmin users belong strictly to one `orgId` (`companyId`) stored in `/users/{uid}` and can NEVER read, list, create, update, or delete any document under a different `companyId`, nor list `/companies`.
+3. **Instant Company Suspension Master Gate**: Every tenant subcollection checks `isCompanyActive(companyId)` via parent document `/companies/{companyId}`. Setting a company's `status` to `'suspendida'` synchronously terminates all operational reads/writes for that company's users.
+4. **No Cross-Tenant User/Invitation Escalation**:
+   - Company Admins can ONLY list/manage users and create `supervisor`/`operario` invitations strictly within their own `myProfile().orgId`.
+   - Invited users claiming `/invitations/{inviteId}` MUST match the invitation's exact `orgId`, `role`, and `crewId` atomically.
+5. **PII Isolation**: User email, phone, and emergency contact live in `/users/{uid}/private/contact` and are readable ONLY by the owner, a same-company Admin, or a Platform Superadmin.
+6. **Append-Only Audit Trail & Terminal Locking**: `/companies/{companyId}/auditLogs/{logId}` rejects `update` and `delete` for everyone. Completed work orders (`status == 'Completada'`) reject operario mutations.
 
 ## 2. The "Dirty Dozen" Attack Payloads (All Must Return PERMISSION_DENIED)
-1. **Self-Promote to Superadmin**: Uninvited user creates `/users/attacker_uid` with `{ role: "superadmin", status: "activo" }`.
-2. **Downgrade Permanent Creator**: Admin attempts `update` on creator `/users/{creatorUid}` setting `{ role: "operario", status: "suspendido" }`.
-3. **Shadow Field Injection**: Operario updates `/workOrders/wo-101` adding ghost key `{ isApprovedByCfo: true }`.
-4. **Unverified Email Spoofing**: Token with `email: "carmenvherrera01@gmail.com"` and `email_verified: false` tries to read `/invoices/inv-1`.
-5. **PII Horizontal Scrape**: Operario tries `get` on `/users/other_uid/private/contact`.
-6. **Invoice Access by Operario**: Operario tries `get` or `list` on `/invoices`.
-7. **Audit Log Tampering**: Admin attempts `delete` or `update` on `/auditLogs/log-1`.
-8. **Forged Audit Actor**: Supervisor creates `/auditLogs/log-2` with `actorUid: "someone_else"`.
-9. **Terminal WorkOrder Mutation**: Operario attempts to modify a work order whose `status == "Completada"`.
-10. **Forged Attendance Check-in**: Operario creates `/attendanceLogs/att-9` with `userId: "other_operario_uid"`.
-11. **Oversized Document ID Poisoning**: Authenticated user attempts `create` on `/crews/aaa...200chars...` or with invalid characters `../admin`.
-12. **Client Timestamp Forgery**: User creates `/auditLogs/log-3` with backdated `createdAt` instead of `request.time`.
+1. **Company Creation by Non-Superadmin**: Company Admin attempts `create` on `/companies/emp_rogue`.
+2. **Cross-Tenant WorkOrder Read**: Admin of `emp_a` attempts `get` or `list` on `/companies/emp_b/workOrders`.
+3. **Cross-Tenant Company Enumeration**: Admin or Operario of `emp_a` attempts `list` on `/companies`.
+4. **Cross-Tenant Invitation Forgery**: Admin of `emp_a` attempts `create` on `/invitations/inv_x` with `orgId: "emp_b"`.
+5. **Cross-Tenant User Hijack**: Admin of `emp_a` attempts `update` on `/users/{uid_of_emp_b}` or tries changing their own `orgId` to `"emp_b"`.
+6. **Suspended Company Bypass**: Active Admin of `emp_b` attempts `create` on `/companies/emp_b/workOrders/wo-9` after Superadmin sets `/companies/emp_b.status = "suspendida"`.
+7. **Self-Promote to Superadmin or Admin**: Uninvited user creates `/users/attacker_uid` with `{ role: "admin", status: "activo" }`.
+8. **Downgrade Permanent Creator**: Admin attempts `update` on creator `/users/{creatorUid}` setting `{ role: "operario", status: "suspendido" }`.
+9. **Cross-Tenant PII Scrape**: Admin of `emp_a` tries `get` on `/users/{uid_of_emp_b}/private/contact`.
+10. **Invoice Access by Operario**: Operario tries `get` or `list` on `/companies/{myCompany}/invoices`.
+11. **Audit Log Tampering**: Company Admin attempts `delete` or `update` on `/companies/{myCompany}/auditLogs/log-1`.
+12. **Shadow Field Injection / Client Timestamp Forgery**: User updates `/companies/{myCompany}/workOrders/wo-1` adding ghost key `{ isBypassed: true }` or backdated `updatedAt`.

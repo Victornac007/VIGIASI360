@@ -1,9 +1,11 @@
 import type {
   AttendanceGeoStatus,
   AttendanceLog,
+  CompanyProfile,
   CrewTeam,
   LatLngPoint,
   NavTab,
+  OperationsState,
   SiteLocation,
   UserProfile,
   UserRole,
@@ -11,11 +13,16 @@ import type {
   WorkOrder,
 } from '../types/logistics';
 import { estimateDriveMinutes, haversineDistanceKm } from './logisticsEngine';
+import { createDefaultCompanyTemplateConfig } from './montelecConfigEngine';
 
 export const PERMANENT_CREATOR_EMAILS = [
   'carmenvherrera01@gmail.com',
   'victornac38@gmail.com',
 ] as const;
+
+export const DEMO_COMPANY_ID = 'demo_publica' as const;
+export const AC_MONTELEC_COMPANY_ID = 'emp_ac_montelec' as const;
+export const DEFAULT_COMPANY_ID = AC_MONTELEC_COMPANY_ID;
 
 export const SITE_GEOFENCE_RADIUS_METERS = 250;
 
@@ -27,6 +34,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
 };
 
 export interface RolePermissions {
+  canManageCompanies: boolean;
   canManageSuperadmins: boolean;
   canManageUsers: boolean;
   canManageCrews: boolean;
@@ -56,10 +64,121 @@ export function normalizeInviteId(email: string): string {
   return `inv_${clean}`.slice(0, 120);
 }
 
+export function slugifyCompanyId(name: string, suffix?: string): string {
+  const base = name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 36);
+  const safeBase = base.length >= 2 ? base : 'empresa';
+  const tail = suffix ? `_${suffix.replace(/[^a-zA-Z0-9]/g, '').slice(0, 10)}` : '';
+  return `emp_${safeBase}${tail}`.slice(0, 64);
+}
+
+export function canCreateCompany(role: UserRole): boolean {
+  return role === 'superadmin';
+}
+
+export function isPublicDemoCompany(company: Pick<CompanyProfile, 'id' | 'visibility'>): boolean {
+  return company.visibility === 'publica' || company.id === DEMO_COMPANY_ID;
+}
+
+export function canAccessCompany(
+  user: UserProfile,
+  company: CompanyProfile
+): { allowed: boolean; reason?: 'suspended_company' | 'wrong_company' | 'suspended_user' } {
+  if (user.status === 'suspendido') {
+    return { allowed: false, reason: 'suspended_user' };
+  }
+  if (user.role === 'superadmin' || user.isPermanentCreator || isPermanentCreatorEmail(user.email)) {
+    return { allowed: true };
+  }
+  // Public DEMO workspace is open to any signed-in non-suspended user
+  if (isPublicDemoCompany(company)) {
+    if (company.status !== 'activa') {
+      return { allowed: false, reason: 'suspended_company' };
+    }
+    return { allowed: true };
+  }
+  // Private companies require an active membership specifically bound to that company
+  if (user.status !== 'activo') {
+    return { allowed: false, reason: 'wrong_company' };
+  }
+  const userCompany = user.companyId ?? '';
+  if (userCompany !== company.id) {
+    return { allowed: false, reason: 'wrong_company' };
+  }
+  if (company.status !== 'activa') {
+    return { allowed: false, reason: 'suspended_company' };
+  }
+  return { allowed: true };
+}
+
+/**
+ * Returns only the companies a signed-in user is permitted to see on the Welcome Filter.
+ * Private companies are completely hidden from users who do not belong to them.
+ */
+export function getAccessibleCompaniesForUser(
+  user: UserProfile,
+  allCompanies: CompanyProfile[]
+): CompanyProfile[] {
+  if (user.status === 'suspendido') return [];
+  if (user.role === 'superadmin' || user.isPermanentCreator || isPermanentCreatorEmail(user.email)) {
+    return [...allCompanies].sort((a, b) => {
+      if (a.id === AC_MONTELEC_COMPANY_ID) return -1;
+      if (b.id === AC_MONTELEC_COMPANY_ID) return 1;
+      if (isPublicDemoCompany(a)) return -1;
+      if (isPublicDemoCompany(b)) return 1;
+      return a.name.localeCompare(b.name);
+    });
+  }
+
+  return allCompanies
+    .filter((company) => {
+      if (isPublicDemoCompany(company)) {
+        return company.status === 'activa';
+      }
+      return user.status === 'activo' && user.companyId === company.id;
+    })
+    .sort((a, b) => {
+      // Active assigned private company comes first, public DEMO second
+      const aPrivate = !isPublicDemoCompany(a);
+      const bPrivate = !isPublicDemoCompany(b);
+      if (aPrivate && !bPrivate) return -1;
+      if (!aPrivate && bPrivate) return 1;
+      return a.name.localeCompare(b.name);
+    });
+}
+
+export function createEmptyOperationsState(companyId = 'default'): OperationsState {
+  return {
+    clients: [],
+    templateConfig: createDefaultCompanyTemplateConfig(companyId),
+    sites: [],
+    crews: [],
+    workOrders: [],
+    assets: [],
+    tools: [],
+    invoices: [],
+    expenses: [],
+    spareParts: [],
+    purchaseOrders: [],
+    users: [],
+    invitations: [],
+    attendanceLogs: [],
+    approvalRequests: [],
+    auditLogs: [],
+    fieldReports: [],
+  };
+}
+
 export function getRolePermissions(role: UserRole): RolePermissions {
   switch (role) {
     case 'superadmin':
       return {
+        canManageCompanies: true,
         canManageSuperadmins: true,
         canManageUsers: true,
         canManageCrews: true,
@@ -70,10 +189,11 @@ export function getRolePermissions(role: UserRole): RolePermissions {
         canViewAudit: true,
         canPreviewRoles: true,
         isOperarioFocused: false,
-        allowedTabs: ['operaciones', 'agenda', 'mapa', 'activos', 'herramientas', 'gestion', 'finanzas'],
+        allowedTabs: ['empresas', 'operaciones', 'agenda', 'mapa', 'activos', 'herramientas', 'gestion', 'finanzas'],
       };
     case 'admin':
       return {
+        canManageCompanies: false,
         canManageSuperadmins: false,
         canManageUsers: true,
         canManageCrews: true,
@@ -88,6 +208,7 @@ export function getRolePermissions(role: UserRole): RolePermissions {
       };
     case 'supervisor':
       return {
+        canManageCompanies: false,
         canManageSuperadmins: false,
         canManageUsers: false,
         canManageCrews: true,
@@ -102,6 +223,7 @@ export function getRolePermissions(role: UserRole): RolePermissions {
       };
     case 'operario':
       return {
+        canManageCompanies: false,
         canManageSuperadmins: false,
         canManageUsers: false,
         canManageCrews: false,

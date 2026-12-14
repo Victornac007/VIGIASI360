@@ -4,6 +4,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -13,29 +14,39 @@ import {
   where,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType, ORG_ID } from '../firebase';
+import { db, handleFirestoreError, OperationType } from '../firebase';
 import type {
   ApprovalRequest,
   AttendanceLog,
   AuditLog,
+  ClientAccount,
+  CompanyProfile,
+  CompanyTemplateConfig,
   CrewTeam,
   ExpenseRecord,
+  FieldExecutionRecord,
   InvoiceRecord,
   OperationsState,
+  PurchaseOrderRecord,
   SiteAsset,
   SiteLocation,
   SparePartItem,
+  StaffAuthMethod,
+  StaffCredentialRecord,
   UserInvitation,
   UserProfile,
   WorkOrder,
   WorkshopTool,
 } from '../types/logistics';
 import {
+  AC_MONTELEC_COMPANY_ID,
+  DEMO_COMPANY_ID,
   getRolePermissions,
   isPermanentCreatorEmail,
   normalizeInviteId,
 } from '../utils/governanceEngine';
-import { INITIAL_STATE } from '../data/seedData';
+import { createDefaultCompanyTemplateConfig } from '../utils/montelecConfigEngine';
+import { INITIAL_COMPANIES, INITIAL_COMPANY_STATES } from '../data/seedData';
 
 function tsToIso(val: unknown, fallback: string = new Date().toISOString()): string {
   if (val instanceof Timestamp) return val.toDate().toISOString();
@@ -47,9 +58,43 @@ function clampStr(val: string | undefined | null, max: number): string {
   return (val ?? '').trim().slice(0, max);
 }
 
+function companyCollection(companyId: string, subcollection: string) {
+  return collection(db, 'companies', companyId, subcollection);
+}
+
+function companyDocRef(companyId: string, subcollection: string, docId: string) {
+  return doc(db, 'companies', companyId, subcollection, docId);
+}
+
+function mapCompanyDoc(id: string, raw: Record<string, unknown>): CompanyProfile {
+  const resolvedId = String(raw.id ?? id);
+  const visibility: CompanyProfile['visibility'] =
+    raw.visibility === 'publica' || raw.visibility === 'privada'
+      ? raw.visibility
+      : resolvedId === DEMO_COMPANY_ID
+      ? 'publica'
+      : 'privada';
+  return {
+    id: resolvedId,
+    name: String(raw.name ?? 'Empresa'),
+    codePrefix: String(raw.codePrefix ?? 'OT'),
+    sector: String(raw.sector ?? ''),
+    currency: (raw.currency as CompanyProfile['currency']) ?? 'USD',
+    timezone: String(raw.timezone ?? 'America/Santiago'),
+    accentColor: (raw.accentColor as CompanyProfile['accentColor']) ?? 'slate',
+    status: (raw.status as CompanyProfile['status']) ?? 'activa',
+    visibility,
+    adminEmail: String(raw.adminEmail ?? ''),
+    adminName: String(raw.adminName ?? ''),
+    createdByUid: String(raw.createdByUid ?? ''),
+    createdAt: tsToIso(raw.createdAt),
+    updatedAt: tsToIso(raw.updatedAt),
+  };
+}
+
 /**
  * Ensures the signed-in Google user has a Firestore profile under /users/{uid}
- * and isolated PII under /users/{uid}/private/contact.
+ * bound strictly to their tenant company (orgId) and isolated PII under /users/{uid}/private/contact.
  */
 export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserProfile> {
   const uid = fbUser.uid;
@@ -69,7 +114,6 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
 
   if (existingSnap.exists()) {
     const data = existingSnap.data();
-    // Always guarantee founder cannot be locked out
     if (founder && (data.role !== 'superadmin' || data.status !== 'activo' || !data.isPermanentCreator)) {
       try {
         await updateDoc(userRef, {
@@ -83,7 +127,6 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
       }
     }
 
-    // Ensure private contact record exists
     try {
       const privSnap = await getDoc(privateRef);
       if (!privSnap.exists()) {
@@ -99,9 +142,21 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
       // Non-fatal if private contact cannot be checked immediately
     }
 
+    const isLegacyOrg = data.orgId === 'vigiaops_default' || data.orgId === 'vigiaops_main';
+    const resolvedOrgId =
+      typeof data.orgId === 'string' && data.orgId.length >= 2 && !isLegacyOrg
+        ? data.orgId
+        : founder
+        ? AC_MONTELEC_COMPANY_ID
+        : DEMO_COMPANY_ID;
+
     return {
       uid,
+      companyId: resolvedOrgId,
       displayName: String(data.displayName ?? displayName),
+      username: typeof data.username === 'string' ? data.username : undefined,
+      rut: typeof data.rut === 'string' ? data.rut : undefined,
+      jobTitle: typeof data.jobTitle === 'string' ? data.jobTitle : undefined,
       email,
       role: founder ? 'superadmin' : (data.role as UserProfile['role']),
       status: founder ? 'activo' : (data.status as UserProfile['status']),
@@ -110,12 +165,16 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
       specialties: Array.isArray(data.specialties) ? data.specialties : [],
       shiftStart: String(data.shiftStart ?? '08:00'),
       shiftEnd: String(data.shiftEnd ?? '18:00'),
+      authMethod: (data.authMethod as StaffAuthMethod) ?? 'google',
+      hasPasswordConfigured: Boolean(data.hasPasswordConfigured),
+      mustChangePassword: Boolean(data.mustChangePassword),
+      passwordUpdatedAt: typeof data.passwordUpdatedAt === 'string' ? data.passwordUpdatedAt : undefined,
       createdAt: tsToIso(data.createdAt),
       updatedAt: tsToIso(data.updatedAt),
     };
   }
 
-  // Check if there is a pending pre-assigned invitation for this email
+  // Check if there is a pending tenant-bound invitation for this email
   const inviteId = normalizeInviteId(email);
   let matchedInvite: Record<string, unknown> | null = null;
   if (!founder && email) {
@@ -125,9 +184,15 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
         matchedInvite = invSnap.data();
       }
     } catch {
-      // No invitation or not accessible; fall back to pending operario registration
+      // No invitation or not accessible; fall back to public DEMO / pending registration
     }
   }
+
+  const assignedOrgId = founder
+    ? AC_MONTELEC_COMPANY_ID
+    : matchedInvite && typeof matchedInvite.orgId === 'string' && matchedInvite.orgId.length >= 2
+    ? matchedInvite.orgId
+    : DEMO_COMPANY_ID;
 
   const assignedRole: UserProfile['role'] = founder
     ? 'superadmin'
@@ -137,15 +202,16 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
 
   const assignedStatus: UserProfile['status'] = founder || matchedInvite ? 'activo' : 'pendiente';
   const assignedCrewId = matchedInvite ? String(matchedInvite.crewId ?? '') : '';
-  const assignedSpecialties = matchedInvite && Array.isArray(matchedInvite.specialties)
-    ? matchedInvite.specialties.slice(0, 10)
-    : [];
+  const assignedSpecialties =
+    matchedInvite && Array.isArray(matchedInvite.specialties)
+      ? matchedInvite.specialties.slice(0, 10)
+      : [];
   const shiftStart = matchedInvite ? String(matchedInvite.shiftStart ?? '08:00') : '08:00';
   const shiftEnd = matchedInvite ? String(matchedInvite.shiftEnd ?? '18:00') : '18:00';
 
   const profilePayload: Record<string, unknown> = {
     uid,
-    orgId: ORG_ID,
+    orgId: assignedOrgId,
     displayName: matchedInvite ? clampStr(String(matchedInvite.displayName ?? displayName), 120) : displayName,
     role: assignedRole,
     status: assignedStatus,
@@ -193,6 +259,7 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
   const nowIso = new Date().toISOString();
   return {
     uid,
+    companyId: assignedOrgId,
     displayName: String(profilePayload.displayName),
     email,
     role: assignedRole,
@@ -207,60 +274,275 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
   };
 }
 
+// ─── Company Directory & Provisioning (Superadmin Only for Create/List) ────
+
+export async function ensureDefaultCompaniesExist(actor: UserProfile): Promise<void> {
+  if (actor.role !== 'superadmin') return;
+  for (const base of INITIAL_COMPANIES) {
+    const ref = doc(db, 'companies', base.id);
+    try {
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        await setDoc(ref, {
+          id: base.id,
+          name: clampStr(base.name, 140),
+          codePrefix: clampStr(base.codePrefix.toUpperCase(), 8),
+          sector: clampStr(base.sector, 160),
+          currency: base.currency,
+          timezone: clampStr(base.timezone, 64),
+          accentColor: base.accentColor,
+          status: base.status,
+          visibility: base.visibility,
+          adminEmail: clampStr(base.adminEmail || actor.email, 200).toLowerCase(),
+          adminName: clampStr(base.adminName || actor.displayName, 120),
+          createdByUid: actor.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `companies/${base.id}`);
+    }
+  }
+}
+
+export async function fetchCompanyById(companyId: string): Promise<CompanyProfile | null> {
+  try {
+    const snap = await getDoc(doc(db, 'companies', companyId));
+    if (!snap.exists()) return null;
+    return mapCompanyDoc(snap.id, snap.data() as Record<string, unknown>);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `companies/${companyId}`);
+  }
+}
+
+export function subscribeAllCompanies(
+  onCompanies: (companies: CompanyProfile[]) => void
+): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'companies'), limit(100)),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapCompanyDoc(d.id, d.data() as Record<string, unknown>))
+        .filter((c) => c.id !== 'vigiaops_main')
+        .sort((a, b) => {
+          if (a.id === AC_MONTELEC_COMPANY_ID) return -1;
+          if (b.id === AC_MONTELEC_COMPANY_ID) return 1;
+          if (a.id === DEMO_COMPANY_ID) return -1;
+          if (b.id === DEMO_COMPANY_ID) return 1;
+          return a.name.localeCompare(b.name);
+        });
+      onCompanies(list);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'companies');
+    }
+  );
+}
+
 /**
- * Seeds initial VigiaOps catalog into Firestore once when an Admin or Superadmin
- * logs into a fresh database.
+ * Subscribes only to the specific company documents a non-superadmin user is allowed to see:
+ * the public DEMO company (always readable by verified users) plus their own assigned private company (if active).
+ * Never runs a collection list query on /companies.
  */
-export async function seedInitialCatalogIfEmpty(actor: UserProfile): Promise<void> {
+export function subscribeAccessibleCompaniesForMember(
+  profile: UserProfile,
+  onCompanies: (companies: CompanyProfile[]) => void
+): Unsubscribe {
+  const targetIds = new Set<string>([DEMO_COMPANY_ID]);
+  if (
+    profile.status === 'activo' &&
+    profile.companyId &&
+    profile.companyId !== DEMO_COMPANY_ID &&
+    profile.companyId !== 'vigiaops_main'
+  ) {
+    targetIds.add(profile.companyId);
+  }
+
+  const byId = new Map<string, CompanyProfile>();
+  const demoFallback = INITIAL_COMPANIES.find((c) => c.id === DEMO_COMPANY_ID)!;
+  byId.set(DEMO_COMPANY_ID, demoFallback);
+
+  const emit = () => {
+    const list = Array.from(byId.values()).sort((a, b) => {
+      if (a.id === profile.companyId && a.id !== DEMO_COMPANY_ID) return -1;
+      if (b.id === profile.companyId && b.id !== DEMO_COMPANY_ID) return 1;
+      if (a.id === DEMO_COMPANY_ID) return 1;
+      if (b.id === DEMO_COMPANY_ID) return -1;
+      return a.name.localeCompare(b.name);
+    });
+    onCompanies(list);
+  };
+
+  emit();
+
+  const unsubs: Unsubscribe[] = [];
+  for (const companyId of targetIds) {
+    const unsub = onSnapshot(
+      doc(db, 'companies', companyId),
+      (snap) => {
+        if (snap.exists()) {
+          byId.set(companyId, mapCompanyDoc(snap.id, snap.data() as Record<string, unknown>));
+        } else if (companyId === DEMO_COMPANY_ID) {
+          byId.set(DEMO_COMPANY_ID, demoFallback);
+        } else {
+          byId.delete(companyId);
+        }
+        emit();
+      },
+      (error) => {
+        if (companyId === DEMO_COMPANY_ID) {
+          byId.set(DEMO_COMPANY_ID, demoFallback);
+          emit();
+          return;
+        }
+        handleFirestoreError(error, OperationType.GET, `companies/${companyId}`);
+      }
+    );
+    unsubs.push(unsub);
+  }
+
+  return () => {
+    for (const unsub of unsubs) {
+      unsub();
+    }
+  };
+}
+
+export async function createCompanyWorkspace(
+  company: CompanyProfile,
+  actor: UserProfile,
+  initialInvite: UserInvitation
+): Promise<void> {
+  const ref = doc(db, 'companies', company.id);
+  try {
+    await setDoc(ref, {
+      id: clampStr(company.id, 64),
+      name: clampStr(company.name, 140),
+      codePrefix: clampStr(company.codePrefix.toUpperCase().replace(/[^A-Z0-9]/g, '') || 'OT', 8),
+      sector: clampStr(company.sector, 160),
+      currency: company.currency,
+      timezone: clampStr(company.timezone, 64),
+      accentColor: company.accentColor,
+      status: company.status,
+      visibility: company.visibility ?? 'privada',
+      adminEmail: clampStr(company.adminEmail.toLowerCase(), 200),
+      adminName: clampStr(company.adminName, 120),
+      createdByUid: clampStr(actor.uid, 128),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `companies/${company.id}`);
+  }
+
+  await upsertInvitationDoc(company.id, initialInvite, true);
+
+  await appendAuditLogDoc(company.id, {
+    id: `aud-company-${Date.now()}`,
+    actorUid: actor.uid,
+    actorName: actor.displayName,
+    actorRole: actor.role,
+    module: 'empresas',
+    action: 'Empresa creada',
+    targetId: company.id,
+    summary: `Espacio aislado "${company.name}" creado por Superadmin. Invitación enviada a ${company.adminEmail}.`,
+    createdAt: new Date().toISOString(),
+  });
+}
+
+export async function updateCompanyDoc(
+  company: CompanyProfile,
+  isPlatformSuperadmin: boolean
+): Promise<void> {
+  const ref = doc(db, 'companies', company.id);
+  const payload: Record<string, unknown> = {
+    name: clampStr(company.name, 140),
+    codePrefix: clampStr(company.codePrefix.toUpperCase().replace(/[^A-Z0-9]/g, '') || 'OT', 8),
+    sector: clampStr(company.sector, 160),
+    currency: company.currency,
+    timezone: clampStr(company.timezone, 64),
+    accentColor: company.accentColor,
+    updatedAt: serverTimestamp(),
+  };
+  if (isPlatformSuperadmin) {
+    payload.status = company.status;
+    payload.visibility = company.visibility ?? 'privada';
+    payload.adminEmail = clampStr(company.adminEmail.toLowerCase(), 200);
+    payload.adminName = clampStr(company.adminName, 120);
+  }
+  try {
+    await updateDoc(ref, payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `companies/${company.id}`);
+  }
+}
+
+/**
+ * Seeds initial catalog into /companies/demo_publica or /companies/emp_ac_montelec once
+ * when an Admin or Superadmin enters a fresh core workspace. Additional custom companies start clean.
+ */
+export async function seedInitialCatalogIfEmpty(
+  companyId: string,
+  actor: UserProfile
+): Promise<void> {
+  const seed = INITIAL_COMPANY_STATES[companyId];
+  if (!seed) return;
   if (actor.role !== 'superadmin' && actor.role !== 'admin') return;
 
   try {
-    const sitesQuery = query(collection(db, 'sites'), where('orgId', '==', ORG_ID));
+    const sitesQuery = query(companyCollection(companyId, 'sites'), where('orgId', '==', companyId));
     const existingSites = await getDocs(sitesQuery);
     if (!existingSites.empty) return;
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'sites');
+    handleFirestoreError(error, OperationType.LIST, `companies/${companyId}/sites`);
   }
 
-  // Seed catalogs sequentially in small parallel groups to stay within blueprint validation
-  await Promise.all(INITIAL_STATE.sites.map((s) => upsertSiteDoc(s)));
-  await Promise.all(INITIAL_STATE.crews.map((c) => upsertCrewDoc(c)));
-  await Promise.all(INITIAL_STATE.workOrders.map((w) => upsertWorkOrderDoc(w)));
-  await Promise.all(INITIAL_STATE.assets.map((a) => upsertAssetDoc(a)));
-  await Promise.all(INITIAL_STATE.tools.map((t) => upsertToolDoc(t)));
-  await Promise.all(INITIAL_STATE.invoices.map((i) => upsertInvoiceDoc(i)));
-  await Promise.all(INITIAL_STATE.expenses.map((e) => upsertExpenseDoc(e, actor.uid)));
-  await Promise.all(INITIAL_STATE.spareParts.map((sp) => upsertSparePartDoc(sp)));
+  await Promise.all(seed.clients.map((c) => upsertClientDoc(companyId, c)));
+  await upsertTemplateConfigDoc(companyId, seed.templateConfig);
+  await Promise.all(seed.sites.map((s) => upsertSiteDoc(companyId, s)));
+  await Promise.all(seed.crews.map((c) => upsertCrewDoc(companyId, c)));
+  await Promise.all(seed.workOrders.map((w) => upsertWorkOrderDoc(companyId, w)));
+  await Promise.all(seed.assets.map((a) => upsertAssetDoc(companyId, a)));
+  await Promise.all(seed.tools.map((t) => upsertToolDoc(companyId, t)));
+  await Promise.all(seed.invoices.map((i) => upsertInvoiceDoc(companyId, i)));
+  await Promise.all(seed.expenses.map((e) => upsertExpenseDoc(companyId, e, actor.uid)));
+  await Promise.all(seed.spareParts.map((sp) => upsertSparePartDoc(companyId, sp)));
+  await Promise.all((seed.purchaseOrders ?? []).map((po) => upsertPurchaseOrderDoc(companyId, po)));
+  await Promise.all((seed.fieldReports ?? []).map((fr) => upsertFieldReportDoc(companyId, fr)));
   await Promise.all(
-    INITIAL_STATE.users
+    seed.users
       .filter((u) => u.uid !== actor.uid && !u.isPermanentCreator)
-      .map((u) => upsertUserProfileDoc(u, true))
+      .map((u) => upsertUserProfileDoc(companyId, u, true))
   );
   await Promise.all(
-    INITIAL_STATE.invitations.map((inv) => upsertInvitationDoc({ ...inv, invitedByUid: actor.uid }, true))
-  );
-  await Promise.all(INITIAL_STATE.attendanceLogs.map((att) => upsertAttendanceDoc(att, true)));
-  await Promise.all(
-    INITIAL_STATE.approvalRequests.map((req) =>
-      upsertApprovalDoc({ ...req, requestedByUid: actor.uid }, true)
+    seed.invitations.map((inv) =>
+      upsertInvitationDoc(companyId, { ...inv, invitedByUid: actor.uid }, true)
     )
   );
-  await appendAuditLogDoc({
+  await Promise.all(seed.attendanceLogs.map((att) => upsertAttendanceDoc(companyId, att, true)));
+  await Promise.all(
+    seed.approvalRequests.map((req) =>
+      upsertApprovalDoc(companyId, { ...req, requestedByUid: actor.uid }, true)
+    )
+  );
+  await appendAuditLogDoc(companyId, {
     id: `aud-boot-${Date.now()}`,
     actorUid: actor.uid,
     actorName: actor.displayName,
     actorRole: actor.role,
     module: 'operaciones',
-    action: 'Inicialización de entorno',
-    targetId: ORG_ID,
-    summary: 'Catálogo inicial de VigiaOps sincronizado en Firestore.',
+    action: 'Inicialización de empresa',
+    targetId: companyId,
+    summary: `Catálogo inicial de ${companyId === AC_MONTELEC_COMPANY_ID ? 'AC MONTELEC' : 'VigiaOps DEMO'} sincronizado en Firestore.`,
     createdAt: new Date().toISOString(),
   });
 }
 
-// ─── Role-Scoped Real-Time Subscriptions ──────────────────────────────────
+// ─── Tenant-Isolated & Role-Scoped Real-Time Subscriptions ─────────────────
 
-export function subscribeOrgState(
+export function subscribeCompanyState(
+  companyId: string,
   profile: UserProfile,
   onPatch: (patch: Partial<OperationsState>) => void
 ): Unsubscribe {
@@ -289,18 +571,90 @@ export function subscribeOrgState(
     unsubs.push(unsub);
   };
 
-  // Shared active-member collections
-  listen<SiteLocation>('sites', query(collection(db, 'sites'), where('orgId', '==', ORG_ID)), 'sites');
-  listen<CrewTeam>('crews', query(collection(db, 'crews'), where('orgId', '==', ORG_ID)), 'crews');
-  listen<SiteAsset>('assets', query(collection(db, 'assets'), where('orgId', '==', ORG_ID)), 'assets');
-  listen<WorkshopTool>('tools', query(collection(db, 'tools'), where('orgId', '==', ORG_ID)), 'tools');
+  // Physically isolated company subcollections
+  listen<ClientAccount>(
+    `companies/${companyId}/clients`,
+    query(companyCollection(companyId, 'clients'), where('orgId', '==', companyId)),
+    'clients',
+    (raw) => ({
+      ...(raw as unknown as ClientAccount),
+      createdAt: tsToIso(raw.createdAt),
+      updatedAt: tsToIso(raw.updatedAt),
+    })
+  );
+
+  // Company-level configurable checklist templates & OT fields
+  const unsubTemplateConfig = onSnapshot(
+    companyDocRef(companyId, 'config', 'templates'),
+    (snap) => {
+      if (snap.exists()) {
+        const raw = snap.data() as Record<string, unknown>;
+        onPatch({
+          templateConfig: {
+            nextOtFolio: Number(raw.nextOtFolio ?? 100),
+            allowPhysicalFolioPhoto: Boolean(raw.allowPhysicalFolioPhoto ?? true),
+            allowSecondClientSignature: Boolean(raw.allowSecondClientSignature ?? true),
+            allowSkipPlanillaClientSignature: Boolean(raw.allowSkipPlanillaClientSignature ?? true),
+            templates: Array.isArray(raw.templates)
+              ? (raw.templates as CompanyTemplateConfig['templates'])
+              : createDefaultCompanyTemplateConfig(companyId).templates,
+            customOtFields: Array.isArray(raw.customOtFields)
+              ? (raw.customOtFields as CompanyTemplateConfig['customOtFields'])
+              : [],
+            updatedAt: tsToIso(raw.updatedAt),
+          },
+        });
+      } else {
+        onPatch({ templateConfig: createDefaultCompanyTemplateConfig(companyId) });
+      }
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.GET, `companies/${companyId}/config/templates`);
+    }
+  );
+  unsubs.push(unsubTemplateConfig);
+
+  listen<SiteLocation>(
+    `companies/${companyId}/sites`,
+    query(companyCollection(companyId, 'sites'), where('orgId', '==', companyId)),
+    'sites'
+  );
+  listen<CrewTeam>(
+    `companies/${companyId}/crews`,
+    query(companyCollection(companyId, 'crews'), where('orgId', '==', companyId)),
+    'crews'
+  );
+  listen<SiteAsset>(
+    `companies/${companyId}/assets`,
+    query(companyCollection(companyId, 'assets'), where('orgId', '==', companyId)),
+    'assets'
+  );
+  listen<WorkshopTool>(
+    `companies/${companyId}/tools`,
+    query(companyCollection(companyId, 'tools'), where('orgId', '==', companyId)),
+    'tools'
+  );
+  listen<FieldExecutionRecord>(
+    `companies/${companyId}/fieldReports`,
+    query(companyCollection(companyId, 'fieldReports'), where('orgId', '==', companyId)),
+    'fieldReports',
+    (raw) => ({
+      ...(raw as unknown as FieldExecutionRecord),
+      createdAt: tsToIso(raw.createdAt),
+      updatedAt: tsToIso(raw.updatedAt),
+    })
+  );
   listen<UserProfile>(
     'users',
-    query(collection(db, 'users'), where('orgId', '==', ORG_ID)),
+    query(collection(db, 'users'), where('orgId', '==', companyId)),
     'users',
     (raw) => ({
       uid: String(raw.uid ?? raw.id),
+      companyId: String(raw.orgId ?? companyId),
       displayName: String(raw.displayName ?? ''),
+      username: typeof raw.username === 'string' ? raw.username : undefined,
+      rut: typeof raw.rut === 'string' ? raw.rut : undefined,
+      jobTitle: typeof raw.jobTitle === 'string' ? raw.jobTitle : undefined,
       role: raw.role as UserProfile['role'],
       status: raw.status as UserProfile['status'],
       isPermanentCreator: Boolean(raw.isPermanentCreator),
@@ -308,71 +662,74 @@ export function subscribeOrgState(
       specialties: Array.isArray(raw.specialties) ? raw.specialties : [],
       shiftStart: String(raw.shiftStart ?? '08:00'),
       shiftEnd: String(raw.shiftEnd ?? '18:00'),
+      authMethod: (raw.authMethod as StaffAuthMethod) ?? 'google',
+      hasPasswordConfigured: Boolean(raw.hasPasswordConfigured),
+      mustChangePassword: Boolean(raw.mustChangePassword),
+      passwordUpdatedAt: typeof raw.passwordUpdatedAt === 'string' ? raw.passwordUpdatedAt : undefined,
       createdAt: tsToIso(raw.createdAt),
       updatedAt: tsToIso(raw.updatedAt),
     })
   );
 
-  // Role-scoped Work Orders
+  // Role-scoped subcollections inside /companies/{companyId}
   if (perms.isOperarioFocused) {
     listen<WorkOrder>(
-      'workOrders',
+      `companies/${companyId}/workOrders`,
       query(
-        collection(db, 'workOrders'),
-        where('orgId', '==', ORG_ID),
+        companyCollection(companyId, 'workOrders'),
+        where('orgId', '==', companyId),
         where('assignedMemberUids', 'array-contains', profile.uid)
       ),
       'workOrders'
     );
     listen<AttendanceLog>(
-      'attendanceLogs',
+      `companies/${companyId}/attendanceLogs`,
       query(
-        collection(db, 'attendanceLogs'),
-        where('orgId', '==', ORG_ID),
+        companyCollection(companyId, 'attendanceLogs'),
+        where('orgId', '==', companyId),
         where('userId', '==', profile.uid)
       ),
       'attendanceLogs'
     );
     listen<ApprovalRequest>(
-      'approvalRequests',
+      `companies/${companyId}/approvalRequests`,
       query(
-        collection(db, 'approvalRequests'),
-        where('orgId', '==', ORG_ID),
+        companyCollection(companyId, 'approvalRequests'),
+        where('orgId', '==', companyId),
         where('requestedByUid', '==', profile.uid)
       ),
       'approvalRequests',
       (raw) => ({ ...(raw as unknown as ApprovalRequest), createdAt: tsToIso(raw.createdAt) })
     );
     listen<ExpenseRecord>(
-      'expenses',
+      `companies/${companyId}/expenses`,
       query(
-        collection(db, 'expenses'),
-        where('orgId', '==', ORG_ID),
+        companyCollection(companyId, 'expenses'),
+        where('orgId', '==', companyId),
         where('submittedByUid', '==', profile.uid)
       ),
       'expenses'
     );
   } else {
-    // Supervisor / Admin / Superadmin
     listen<WorkOrder>(
-      'workOrders',
-      query(collection(db, 'workOrders'), where('orgId', '==', ORG_ID)),
+      `companies/${companyId}/workOrders`,
+      query(companyCollection(companyId, 'workOrders'), where('orgId', '==', companyId)),
       'workOrders'
     );
     listen<AttendanceLog>(
-      'attendanceLogs',
-      query(collection(db, 'attendanceLogs'), where('orgId', '==', ORG_ID)),
+      `companies/${companyId}/attendanceLogs`,
+      query(companyCollection(companyId, 'attendanceLogs'), where('orgId', '==', companyId)),
       'attendanceLogs'
     );
     listen<ApprovalRequest>(
-      'approvalRequests',
-      query(collection(db, 'approvalRequests'), where('orgId', '==', ORG_ID)),
+      `companies/${companyId}/approvalRequests`,
+      query(companyCollection(companyId, 'approvalRequests'), where('orgId', '==', companyId)),
       'approvalRequests',
       (raw) => ({ ...(raw as unknown as ApprovalRequest), createdAt: tsToIso(raw.createdAt) })
     );
     listen<AuditLog>(
-      'auditLogs',
-      query(collection(db, 'auditLogs'), where('orgId', '==', ORG_ID)),
+      `companies/${companyId}/auditLogs`,
+      query(companyCollection(companyId, 'auditLogs'), where('orgId', '==', companyId)),
       'auditLogs',
       (raw) => ({
         ...(raw as unknown as AuditLog),
@@ -380,28 +737,41 @@ export function subscribeOrgState(
       })
     );
     listen<ExpenseRecord>(
-      'expenses',
-      query(collection(db, 'expenses'), where('orgId', '==', ORG_ID)),
+      `companies/${companyId}/expenses`,
+      query(companyCollection(companyId, 'expenses'), where('orgId', '==', companyId)),
       'expenses'
     );
     listen<SparePartItem>(
-      'spareParts',
-      query(collection(db, 'spareParts'), where('orgId', '==', ORG_ID)),
+      `companies/${companyId}/spareParts`,
+      query(companyCollection(companyId, 'spareParts'), where('orgId', '==', companyId)),
       'spareParts'
+    );
+    listen<PurchaseOrderRecord>(
+      `companies/${companyId}/purchaseOrders`,
+      query(companyCollection(companyId, 'purchaseOrders'), where('orgId', '==', companyId)),
+      'purchaseOrders',
+      (raw) => ({
+        ...(raw as unknown as PurchaseOrderRecord),
+        companyId: String(raw.orgId ?? companyId),
+      })
     );
 
     if (perms.canManageUsers) {
       listen<UserInvitation>(
         'invitations',
-        query(collection(db, 'invitations'), where('orgId', '==', ORG_ID)),
+        query(collection(db, 'invitations'), where('orgId', '==', companyId)),
         'invitations',
-        (raw) => ({ ...(raw as unknown as UserInvitation), createdAt: tsToIso(raw.createdAt) })
+        (raw) => ({
+          ...(raw as unknown as UserInvitation),
+          companyId: String(raw.orgId ?? companyId),
+          createdAt: tsToIso(raw.createdAt),
+        })
       );
     }
     if (perms.canViewFinance) {
       listen<InvoiceRecord>(
-        'invoices',
-        query(collection(db, 'invoices'), where('orgId', '==', ORG_ID)),
+        `companies/${companyId}/invoices`,
+        query(companyCollection(companyId, 'invoices'), where('orgId', '==', companyId)),
         'invoices'
       );
     }
@@ -414,12 +784,60 @@ export function subscribeOrgState(
   };
 }
 
-// ─── Sanitized Blueprint-Compliant Write Helpers ──────────────────────────
+// ─── Sanitized Blueprint-Compliant Tenant Write Helpers ───────────────────
 
-export async function upsertSiteDoc(site: SiteLocation): Promise<void> {
+export async function upsertClientDoc(companyId: string, client: ClientAccount): Promise<void> {
+  const payload: Record<string, unknown> = {
+    id: clampStr(client.id, 128),
+    orgId: companyId,
+    name: clampStr(client.name, 140),
+    code: clampStr(client.code.toUpperCase(), 20),
+    accentColor: client.accentColor,
+    primaryContactName: clampStr(client.primaryContactName, 120),
+    primaryContactEmail: clampStr(client.primaryContactEmail, 200),
+    primaryContactPhone: clampStr(client.primaryContactPhone, 40),
+    requiresAccessRoster: Boolean(client.requiresAccessRoster),
+    accessLeadDays: Math.max(0, Math.min(30, Math.round(client.accessLeadDays))),
+    status: client.status,
+    createdAt: clampStr(client.createdAt, 60),
+    updatedAt: serverTimestamp(),
+  };
+  if (client.logoUrl) payload.logoUrl = clampStr(client.logoUrl, 120000);
+  if (client.zonalManagerName) payload.zonalManagerName = clampStr(client.zonalManagerName, 120);
+  if (client.notes) payload.notes = clampStr(client.notes, 600);
+  try {
+    await setDoc(companyDocRef(companyId, 'clients', client.id), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `companies/${companyId}/clients/${client.id}`);
+  }
+}
+
+export async function upsertTemplateConfigDoc(
+  companyId: string,
+  config: CompanyTemplateConfig
+): Promise<void> {
+  const payload = {
+    id: 'templates',
+    orgId: companyId,
+    nextOtFolio: Math.max(1, Math.floor(Number(config.nextOtFolio) || 1)),
+    allowPhysicalFolioPhoto: Boolean(config.allowPhysicalFolioPhoto),
+    allowSecondClientSignature: Boolean(config.allowSecondClientSignature),
+    allowSkipPlanillaClientSignature: Boolean(config.allowSkipPlanillaClientSignature),
+    templates: config.templates.slice(0, 12),
+    customOtFields: config.customOtFields.slice(0, 40),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(companyDocRef(companyId, 'config', 'templates'), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `companies/${companyId}/config/templates`);
+  }
+}
+
+export async function upsertSiteDoc(companyId: string, site: SiteLocation): Promise<void> {
   const payload: Record<string, unknown> = {
     id: clampStr(site.id, 128),
-    orgId: ORG_ID,
+    orgId: companyId,
     code: clampStr(site.code, 40),
     name: clampStr(site.name, 140),
     venueType: site.venueType,
@@ -431,18 +849,24 @@ export async function upsertSiteDoc(site: SiteLocation): Promise<void> {
     position: { lat: Number(site.position.lat), lng: Number(site.position.lng) },
     updatedAt: serverTimestamp(),
   };
+  if (site.clientId) payload.clientId = clampStr(site.clientId, 128);
+  if (site.storeCode) payload.storeCode = clampStr(site.storeCode, 32);
+  if (site.zonalManager) payload.zonalManager = clampStr(site.zonalManager, 120);
+  if (site.accessLeadDays !== undefined) {
+    payload.accessLeadDays = Math.max(0, Math.min(30, Math.round(site.accessLeadDays)));
+  }
   if (site.placeId) payload.placeId = clampStr(site.placeId, 200);
   try {
-    await setDoc(doc(db, 'sites', site.id), payload);
+    await setDoc(companyDocRef(companyId, 'sites', site.id), payload);
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `sites/${site.id}`);
+    handleFirestoreError(error, OperationType.WRITE, `companies/${companyId}/sites/${site.id}`);
   }
 }
 
-export async function upsertCrewDoc(crew: CrewTeam): Promise<void> {
+export async function upsertCrewDoc(companyId: string, crew: CrewTeam): Promise<void> {
   const payload = {
     id: clampStr(crew.id, 128),
-    orgId: ORG_ID,
+    orgId: companyId,
     name: clampStr(crew.name, 120),
     leadUid: clampStr(crew.leadUid ?? '', 128),
     leadName: clampStr(crew.leadName, 120),
@@ -459,16 +883,16 @@ export async function upsertCrewDoc(crew: CrewTeam): Promise<void> {
     updatedAt: serverTimestamp(),
   };
   try {
-    await setDoc(doc(db, 'crews', crew.id), payload);
+    await setDoc(companyDocRef(companyId, 'crews', crew.id), payload);
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `crews/${crew.id}`);
+    handleFirestoreError(error, OperationType.WRITE, `companies/${companyId}/crews/${crew.id}`);
   }
 }
 
-export async function upsertWorkOrderDoc(order: WorkOrder): Promise<void> {
+export async function upsertWorkOrderDoc(companyId: string, order: WorkOrder): Promise<void> {
   const payload: Record<string, unknown> = {
     id: clampStr(order.id, 128),
-    orgId: ORG_ID,
+    orgId: companyId,
     code: clampStr(order.code, 40),
     title: clampStr(order.title, 180),
     description: clampStr(order.description, 1000),
@@ -490,20 +914,71 @@ export async function upsertWorkOrderDoc(order: WorkOrder): Promise<void> {
     updatedAt: serverTimestamp(),
   };
   if (order.assetId) payload.assetId = clampStr(order.assetId, 128);
+  if (order.sourceReportId) payload.sourceReportId = clampStr(order.sourceReportId, 128);
+  if (order.sourceOtFolio) payload.sourceOtFolio = clampStr(order.sourceOtFolio, 24);
+  if (order.otFolio) payload.otFolio = clampStr(order.otFolio, 24);
+  if (order.serviceType) payload.serviceType = order.serviceType;
+  if (order.purchaseOrderNumber) payload.purchaseOrderNumber = clampStr(order.purchaseOrderNumber, 60);
+  if (order.quoteNumber) payload.quoteNumber = clampStr(order.quoteNumber, 60);
+  if (order.accessRosterSentAt) payload.accessRosterSentAt = clampStr(order.accessRosterSentAt, 60);
+  if (order.accessRosterSentBy) payload.accessRosterSentBy = clampStr(order.accessRosterSentBy, 120);
   if (order.estimatedArrivalMin !== undefined) payload.estimatedArrivalMin = Number(order.estimatedArrivalMin);
   if (order.completedAt) payload.completedAt = clampStr(order.completedAt, 60);
+  if (order.technicalClosure) {
+    const tc = order.technicalClosure;
+    const cleanTc: Record<string, unknown> = {};
+    if (tc.isEmergencyWithoutPriorOc !== undefined) {
+      cleanTc.isEmergencyWithoutPriorOc = Boolean(tc.isEmergencyWithoutPriorOc);
+    }
+    if (tc.emergencyOcRequestedAt) cleanTc.emergencyOcRequestedAt = clampStr(tc.emergencyOcRequestedAt, 60);
+    if (tc.ocReceivedAt) cleanTc.ocReceivedAt = clampStr(tc.ocReceivedAt, 60);
+    if (tc.quoteAmount !== undefined && Number.isFinite(Number(tc.quoteAmount))) {
+      cleanTc.quoteAmount = Math.max(0, Number(tc.quoteAmount));
+    }
+    if (tc.closureSentAt) cleanTc.closureSentAt = clampStr(tc.closureSentAt, 60);
+    if (tc.closureSentTo) cleanTc.closureSentTo = clampStr(tc.closureSentTo, 200);
+    if (tc.closureSentBy) cleanTc.closureSentBy = clampStr(tc.closureSentBy, 120);
+    if (tc.lastGmailMessageId) cleanTc.lastGmailMessageId = clampStr(tc.lastGmailMessageId, 160);
+    if (tc.notes) cleanTc.notes = clampStr(tc.notes, 600);
+    if (Array.isArray(tc.attachments)) {
+      cleanTc.attachments = tc.attachments.slice(0, 6).map((a) => ({
+        id: clampStr(a.id, 80),
+        kind: a.kind,
+        fileName: clampStr(a.fileName, 160),
+        mimeType: clampStr(a.mimeType, 100),
+        sizeBytes: Math.max(0, Math.round(a.sizeBytes)),
+        uploadedAt: clampStr(a.uploadedAt, 60),
+        ...(a.dataUrl ? { dataUrl: a.dataUrl.slice(0, 480000) } : {}),
+      }));
+    }
+    if (Array.isArray(tc.emailHistory)) {
+      cleanTc.emailHistory = tc.emailHistory.slice(0, 20).map((e) => ({
+        id: clampStr(e.id, 80),
+        kind: e.kind,
+        to: clampStr(e.to, 200),
+        ...(e.cc ? { cc: clampStr(e.cc, 200) } : {}),
+        subject: clampStr(e.subject, 240),
+        sentAt: clampStr(e.sentAt, 60),
+        sentByName: clampStr(e.sentByName, 120),
+        ...(e.gmailMessageId ? { gmailMessageId: clampStr(e.gmailMessageId, 160) } : {}),
+        deliveryMode: e.deliveryMode,
+        attachments: (e.attachments ?? []).slice(0, 10).map((n) => clampStr(n, 160)),
+      }));
+    }
+    payload.technicalClosure = cleanTc;
+  }
 
   try {
-    await setDoc(doc(db, 'workOrders', order.id), payload);
+    await setDoc(companyDocRef(companyId, 'workOrders', order.id), payload);
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `workOrders/${order.id}`);
+    handleFirestoreError(error, OperationType.WRITE, `companies/${companyId}/workOrders/${order.id}`);
   }
 }
 
-export async function upsertAssetDoc(asset: SiteAsset): Promise<void> {
-  const payload = {
+export async function upsertAssetDoc(companyId: string, asset: SiteAsset): Promise<void> {
+  const payload: Record<string, unknown> = {
     id: clampStr(asset.id, 128),
-    orgId: ORG_ID,
+    orgId: companyId,
     qrCode: clampStr(asset.qrCode, 64),
     barcode: clampStr(asset.barcode, 64),
     siteId: clampStr(asset.siteId, 128),
@@ -520,17 +995,20 @@ export async function upsertAssetDoc(asset: SiteAsset): Promise<void> {
     history: asset.history.slice(0, 50),
     updatedAt: serverTimestamp(),
   };
+  if (asset.shutterSpecs) {
+    payload.shutterSpecs = asset.shutterSpecs;
+  }
   try {
-    await setDoc(doc(db, 'assets', asset.id), payload);
+    await setDoc(companyDocRef(companyId, 'assets', asset.id), payload);
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `assets/${asset.id}`);
+    handleFirestoreError(error, OperationType.WRITE, `companies/${companyId}/assets/${asset.id}`);
   }
 }
 
-export async function upsertToolDoc(tool: WorkshopTool): Promise<void> {
+export async function upsertToolDoc(companyId: string, tool: WorkshopTool): Promise<void> {
   const payload: Record<string, unknown> = {
     id: clampStr(tool.id, 128),
-    orgId: ORG_ID,
+    orgId: companyId,
     qrCode: clampStr(tool.qrCode, 64),
     name: clampStr(tool.name, 160),
     category: clampStr(tool.category, 60),
@@ -548,16 +1026,16 @@ export async function upsertToolDoc(tool: WorkshopTool): Promise<void> {
   if (tool.expectedReturnAt) payload.expectedReturnAt = clampStr(tool.expectedReturnAt, 60);
 
   try {
-    await setDoc(doc(db, 'tools', tool.id), payload);
+    await setDoc(companyDocRef(companyId, 'tools', tool.id), payload);
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `tools/${tool.id}`);
+    handleFirestoreError(error, OperationType.WRITE, `companies/${companyId}/tools/${tool.id}`);
   }
 }
 
-export async function upsertInvoiceDoc(inv: InvoiceRecord): Promise<void> {
-  const payload = {
+export async function upsertInvoiceDoc(companyId: string, inv: InvoiceRecord): Promise<void> {
+  const payload: Record<string, unknown> = {
     id: clampStr(inv.id, 128),
-    orgId: ORG_ID,
+    orgId: companyId,
     number: clampStr(inv.number, 60),
     workOrderId: clampStr(inv.workOrderId, 128),
     siteId: clampStr(inv.siteId, 128),
@@ -569,17 +1047,24 @@ export async function upsertInvoiceDoc(inv: InvoiceRecord): Promise<void> {
     taxRate: Math.max(0, Math.min(1, Number(inv.taxRate))),
     updatedAt: serverTimestamp(),
   };
+  if (inv.purchaseOrderNumber) payload.purchaseOrderNumber = clampStr(inv.purchaseOrderNumber, 60);
+  if (inv.quoteNumber) payload.quoteNumber = clampStr(inv.quoteNumber, 60);
+  if (inv.otFolio) payload.otFolio = clampStr(inv.otFolio, 24);
   try {
-    await setDoc(doc(db, 'invoices', inv.id), payload);
+    await setDoc(companyDocRef(companyId, 'invoices', inv.id), payload);
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `invoices/${inv.id}`);
+    handleFirestoreError(error, OperationType.WRITE, `companies/${companyId}/invoices/${inv.id}`);
   }
 }
 
-export async function upsertExpenseDoc(exp: ExpenseRecord, fallbackSubmitterUid: string): Promise<void> {
+export async function upsertExpenseDoc(
+  companyId: string,
+  exp: ExpenseRecord,
+  fallbackSubmitterUid: string
+): Promise<void> {
   const payload: Record<string, unknown> = {
     id: clampStr(exp.id, 128),
-    orgId: ORG_ID,
+    orgId: companyId,
     date: clampStr(exp.date, 10),
     category: clampStr(exp.category, 80),
     description: clampStr(exp.description, 300),
@@ -591,17 +1076,18 @@ export async function upsertExpenseDoc(exp: ExpenseRecord, fallbackSubmitterUid:
   };
   if (exp.crewId) payload.crewId = clampStr(exp.crewId, 128);
   if (exp.siteId) payload.siteId = clampStr(exp.siteId, 128);
+  if (exp.workOrderId) payload.workOrderId = clampStr(exp.workOrderId, 128);
   try {
-    await setDoc(doc(db, 'expenses', exp.id), payload);
+    await setDoc(companyDocRef(companyId, 'expenses', exp.id), payload);
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `expenses/${exp.id}`);
+    handleFirestoreError(error, OperationType.WRITE, `companies/${companyId}/expenses/${exp.id}`);
   }
 }
 
-export async function upsertSparePartDoc(part: SparePartItem): Promise<void> {
-  const payload = {
+export async function upsertSparePartDoc(companyId: string, part: SparePartItem): Promise<void> {
+  const payload: Record<string, unknown> = {
     id: clampStr(part.id, 128),
-    orgId: ORG_ID,
+    orgId: companyId,
     sku: clampStr(part.sku, 60),
     name: clampStr(part.name, 160),
     category: clampStr(part.category, 60),
@@ -612,20 +1098,85 @@ export async function upsertSparePartDoc(part: SparePartItem): Promise<void> {
     warehouseBin: clampStr(part.warehouseBin, 40),
     updatedAt: serverTimestamp(),
   };
+  if (part.lastConsumption) {
+    payload.lastConsumption = {
+      otFolio: clampStr(part.lastConsumption.otFolio, 24),
+      ...(part.lastConsumption.workOrderCode
+        ? { workOrderCode: clampStr(part.lastConsumption.workOrderCode, 40) }
+        : {}),
+      quantity: Math.max(0, Math.round(part.lastConsumption.quantity)),
+      date: clampStr(part.lastConsumption.date, 20),
+      technician: clampStr(part.lastConsumption.technician, 120),
+    };
+  }
   try {
-    await setDoc(doc(db, 'spareParts', part.id), payload);
+    await setDoc(companyDocRef(companyId, 'spareParts', part.id), payload);
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `spareParts/${part.id}`);
+    handleFirestoreError(error, OperationType.WRITE, `companies/${companyId}/spareParts/${part.id}`);
   }
 }
 
-export async function upsertUserProfileDoc(profile: UserProfile, isCreate = false): Promise<void> {
+export async function upsertPurchaseOrderDoc(
+  companyId: string,
+  po: PurchaseOrderRecord
+): Promise<void> {
+  const payload: Record<string, unknown> = {
+    id: clampStr(po.id, 128),
+    orgId: companyId,
+    poNumber: clampStr(po.poNumber, 40),
+    supplierName: clampStr(po.supplierName, 160),
+    status: po.status,
+    items: (po.items ?? []).slice(0, 50).map((it) => ({
+      sparePartId: clampStr(it.sparePartId, 128),
+      sku: clampStr(it.sku, 60),
+      name: clampStr(it.name, 160),
+      qty: Math.max(1, Math.round(Number(it.qty) || 1)),
+      unitCost: Math.max(0, Number(it.unitCost) || 0),
+    })),
+    totalAmount: Math.max(0, Number(po.totalAmount) || 0),
+    createdAt: clampStr(po.createdAt, 60),
+    updatedAt: serverTimestamp(),
+  };
+  if (po.notes) payload.notes = clampStr(po.notes, 500);
+  if (po.receivedAt) payload.receivedAt = clampStr(po.receivedAt, 60);
+  if (po.receivedBy) payload.receivedBy = clampStr(po.receivedBy, 120);
+  try {
+    await setDoc(companyDocRef(companyId, 'purchaseOrders', po.id), payload);
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `companies/${companyId}/purchaseOrders/${po.id}`
+    );
+  }
+}
+
+export async function upsertUserProfileDoc(
+  companyId: string,
+  profile: UserProfile,
+  isCreate = false
+): Promise<void> {
   const ref = doc(db, 'users', profile.uid);
+  const optionalMeta: Record<string, unknown> = {};
+  if (profile.username !== undefined) optionalMeta.username = clampStr(profile.username.toLowerCase(), 40);
+  if (profile.rut !== undefined) optionalMeta.rut = clampStr(profile.rut, 24);
+  if (profile.jobTitle !== undefined) optionalMeta.jobTitle = clampStr(profile.jobTitle, 100);
+  if (profile.authMethod !== undefined) optionalMeta.authMethod = profile.authMethod;
+  if (profile.hasPasswordConfigured !== undefined) {
+    optionalMeta.hasPasswordConfigured = Boolean(profile.hasPasswordConfigured);
+  }
+  if (profile.mustChangePassword !== undefined) {
+    optionalMeta.mustChangePassword = Boolean(profile.mustChangePassword);
+  }
+  if (profile.passwordUpdatedAt !== undefined) {
+    optionalMeta.passwordUpdatedAt = clampStr(profile.passwordUpdatedAt, 60);
+  }
+
   try {
     if (isCreate) {
       await setDoc(ref, {
         uid: clampStr(profile.uid, 128),
-        orgId: ORG_ID,
+        orgId: companyId,
         displayName: clampStr(profile.displayName, 120),
         role: profile.role,
         status: profile.status,
@@ -634,6 +1185,7 @@ export async function upsertUserProfileDoc(profile: UserProfile, isCreate = fals
         specialties: profile.specialties.slice(0, 10),
         shiftStart: clampStr(profile.shiftStart, 5),
         shiftEnd: clampStr(profile.shiftEnd, 5),
+        ...optionalMeta,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -646,6 +1198,7 @@ export async function upsertUserProfileDoc(profile: UserProfile, isCreate = fals
         specialties: profile.specialties.slice(0, 10),
         shiftStart: clampStr(profile.shiftStart, 5),
         shiftEnd: clampStr(profile.shiftEnd, 5),
+        ...optionalMeta,
         updatedAt: serverTimestamp(),
       });
     }
@@ -654,12 +1207,63 @@ export async function upsertUserProfileDoc(profile: UserProfile, isCreate = fals
   }
 }
 
-export async function upsertInvitationDoc(inv: UserInvitation, isCreate = false): Promise<void> {
+export async function upsertStaffPrivateContactDoc(
+  uid: string,
+  email: string,
+  phone = ''
+): Promise<void> {
+  const cleanEmail = clampStr(email.toLowerCase(), 200);
+  if (!cleanEmail) return;
+  const ref = doc(db, 'users', uid, 'private', 'contact');
+  try {
+    await setDoc(ref, {
+      uid: clampStr(uid, 128),
+      email: cleanEmail,
+      phone: clampStr(phone, 40),
+      emergencyContact: '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${uid}/private/contact`);
+  }
+}
+
+export async function upsertStaffCredentialDoc(
+  companyId: string,
+  record: StaffCredentialRecord
+): Promise<void> {
+  const ref = companyDocRef(companyId, 'staffCredentials', record.uid);
+  try {
+    await setDoc(ref, {
+      uid: clampStr(record.uid, 128),
+      orgId: companyId,
+      username: clampStr(record.username.toLowerCase(), 40),
+      email: clampStr(record.email.toLowerCase(), 200),
+      passwordHash: clampStr(record.passwordHash, 220),
+      mustChangePassword: Boolean(record.mustChangePassword),
+      updatedByUid: clampStr(record.updatedByUid, 128),
+      updatedByName: clampStr(record.updatedByName, 120),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `companies/${companyId}/staffCredentials/${record.uid}`
+    );
+  }
+}
+
+export async function upsertInvitationDoc(
+  companyId: string,
+  inv: UserInvitation,
+  isCreate = false
+): Promise<void> {
   const ref = doc(db, 'invitations', inv.id);
   try {
     if (isCreate) {
       await setDoc(ref, {
-        orgId: ORG_ID,
+        orgId: companyId,
         email: clampStr(inv.email.toLowerCase(), 200),
         displayName: clampStr(inv.displayName, 120),
         role: inv.role,
@@ -689,11 +1293,15 @@ export async function upsertInvitationDoc(inv: UserInvitation, isCreate = false)
   }
 }
 
-export async function upsertAttendanceDoc(log: AttendanceLog, isCreate = false): Promise<void> {
-  const ref = doc(db, 'attendanceLogs', log.id);
+export async function upsertAttendanceDoc(
+  companyId: string,
+  log: AttendanceLog,
+  isCreate = false
+): Promise<void> {
+  const ref = companyDocRef(companyId, 'attendanceLogs', log.id);
   const basePayload: Record<string, unknown> = {
     id: clampStr(log.id, 128),
-    orgId: ORG_ID,
+    orgId: companyId,
     userId: clampStr(log.userId, 128),
     userName: clampStr(log.userName, 120),
     crewId: clampStr(log.crewId, 128),
@@ -731,18 +1339,22 @@ export async function upsertAttendanceDoc(log: AttendanceLog, isCreate = false):
     handleFirestoreError(
       error,
       isCreate ? OperationType.CREATE : OperationType.UPDATE,
-      `attendanceLogs/${log.id}`
+      `companies/${companyId}/attendanceLogs/${log.id}`
     );
   }
 }
 
-export async function upsertApprovalDoc(req: ApprovalRequest, isCreate = false): Promise<void> {
-  const ref = doc(db, 'approvalRequests', req.id);
+export async function upsertApprovalDoc(
+  companyId: string,
+  req: ApprovalRequest,
+  isCreate = false
+): Promise<void> {
+  const ref = companyDocRef(companyId, 'approvalRequests', req.id);
   try {
     if (isCreate) {
       await setDoc(ref, {
         id: clampStr(req.id, 128),
-        orgId: ORG_ID,
+        orgId: companyId,
         kind: req.kind,
         title: clampStr(req.title, 180),
         summary: clampStr(req.summary, 600),
@@ -770,17 +1382,17 @@ export async function upsertApprovalDoc(req: ApprovalRequest, isCreate = false):
     handleFirestoreError(
       error,
       isCreate ? OperationType.CREATE : OperationType.UPDATE,
-      `approvalRequests/${req.id}`
+      `companies/${companyId}/approvalRequests/${req.id}`
     );
   }
 }
 
-export async function appendAuditLogDoc(entry: AuditLog): Promise<void> {
-  const ref = doc(db, 'auditLogs', entry.id);
+export async function appendAuditLogDoc(companyId: string, entry: AuditLog): Promise<void> {
+  const ref = companyDocRef(companyId, 'auditLogs', entry.id);
   try {
     await setDoc(ref, {
       id: clampStr(entry.id, 128),
-      orgId: ORG_ID,
+      orgId: companyId,
       actorUid: clampStr(entry.actorUid, 128),
       actorName: clampStr(entry.actorName, 120),
       actorRole: entry.actorRole,
@@ -791,6 +1403,72 @@ export async function appendAuditLogDoc(entry: AuditLog): Promise<void> {
       createdAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `auditLogs/${entry.id}`);
+    handleFirestoreError(error, OperationType.CREATE, `companies/${companyId}/auditLogs/${entry.id}`);
+  }
+}
+
+export async function upsertFieldReportDoc(
+  companyId: string,
+  report: FieldExecutionRecord
+): Promise<void> {
+  const payload: Record<string, unknown> = {
+    id: clampStr(report.id, 128),
+    orgId: companyId,
+    workOrderId: clampStr(report.workOrderId, 128),
+    siteId: clampStr(report.siteId, 128),
+    serviceType: report.serviceType,
+    otFolio: clampStr(report.otFolio, 24),
+    executionDate: clampStr(report.executionDate, 10),
+    startTime: clampStr(report.startTime, 10),
+    endTime: clampStr(report.endTime, 10),
+    requestedBy: clampStr(report.requestedBy, 140),
+    customFieldValues: report.customFieldValues ?? {},
+    technicianAttendance: (report.technicianAttendance ?? []).slice(0, 20),
+    sheets: (report.sheets ?? []).slice(0, 12),
+    lineItems: (report.lineItems ?? []).slice(0, 40),
+    stagePhotos: (report.stagePhotos ?? []).slice(0, 20),
+    generalObservations: clampStr(report.generalObservations, 2000),
+    recommendations: clampStr(report.recommendations, 2000),
+    closedWithoutClientSignature: Boolean(report.closedWithoutClientSignature),
+    status: report.status,
+    createdAt: clampStr(report.createdAt, 60),
+    updatedAt: serverTimestamp(),
+  };
+  if (report.clientId) payload.clientId = clampStr(report.clientId, 128);
+  if (report.physicalFolioPhotoUrl) {
+    payload.physicalFolioPhotoUrl = clampStr(report.physicalFolioPhotoUrl, 120000);
+  }
+  if (report.purchaseOrderNumber) payload.purchaseOrderNumber = clampStr(report.purchaseOrderNumber, 60);
+  if (report.quoteNumber) payload.quoteNumber = clampStr(report.quoteNumber, 60);
+  if (report.rdmNumber) payload.rdmNumber = clampStr(report.rdmNumber, 60);
+  if (Array.isArray(report.selectedCollagePhotoIds)) {
+    payload.selectedCollagePhotoIds = report.selectedCollagePhotoIds
+      .slice(0, 40)
+      .map((id) => clampStr(id, 120));
+  }
+  if (report.officeReview) {
+    payload.officeReview = report.officeReview;
+  }
+  if (report.linkedCorrectiveOrderId) {
+    payload.linkedCorrectiveOrderId = clampStr(report.linkedCorrectiveOrderId, 128);
+  }
+  if (report.appliedPartsUsage && Object.keys(report.appliedPartsUsage).length > 0) {
+    payload.appliedPartsUsage = report.appliedPartsUsage;
+  }
+  if (report.supervisorSignature) payload.supervisorSignature = report.supervisorSignature;
+  if (report.clientSignaturePrimary) payload.clientSignaturePrimary = report.clientSignaturePrimary;
+  if (report.clientSignatureSecondary) payload.clientSignatureSecondary = report.clientSignatureSecondary;
+  if (report.noClientSignatureReason) {
+    payload.noClientSignatureReason = clampStr(report.noClientSignatureReason, 500);
+  }
+
+  try {
+    await setDoc(companyDocRef(companyId, 'fieldReports', report.id), payload);
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `companies/${companyId}/fieldReports/${report.id}`
+    );
   }
 }

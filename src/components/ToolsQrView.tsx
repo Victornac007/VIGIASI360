@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
+  Camera,
   CheckCircle2,
   History,
   Plus,
@@ -18,8 +19,10 @@ import {
   formatCurrency,
   type ToolTransitionParams,
 } from '../utils/logisticsEngine';
+import { matchToolByQrCode } from '../utils/qrAssetEngine';
 import { REFERENCE_DATE_ISO } from '../data/seedData';
 import { QrCodeMatrix } from './QrCodeMatrix';
+import { QrCameraScanner } from './QrCameraScanner';
 
 interface ToolsQrViewProps {
   tools: WorkshopTool[];
@@ -41,6 +44,7 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<'Todas' | 'En Riesgo' | 'En Obra' | 'En Taller'>('Todas');
   const [searchTerm, setSearchTerm] = useState('');
   const [showQrModal, setShowQrModal] = useState(false);
+  const [showCameraScanner, setShowCameraScanner] = useState(false);
   const [qrInput, setQrInput] = useState('');
   const [selectedCrewId, setSelectedCrewId] = useState(crews[0]?.id ?? '');
   const [selectedWoId, setSelectedWoId] = useState(
@@ -552,13 +556,23 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
                 <span className="text-xs font-semibold text-slate-700">
                   Código QR del implemento
                 </span>
-                <input
-                  type="text"
-                  value={qrInput}
-                  onChange={(e) => setQrInput(e.target.value)}
-                  placeholder="Escanea o escribe Ej. HER-QR-004"
-                  className="mt-1 w-full min-h-[44px] px-3.5 py-2 text-sm font-mono border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
+                <div className="mt-1 flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={qrInput}
+                    onChange={(e) => setQrInput(e.target.value)}
+                    placeholder="Escanea o escribe Ej. HER-QR-004"
+                    className="flex-1 min-h-[44px] px-3.5 py-2 text-sm font-mono border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowCameraScanner(true)}
+                    className="min-h-[44px] px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <Camera className="w-4 h-4" aria-hidden="true" />
+                    Cámara QR
+                  </button>
+                </div>
               </label>
 
               {/* Quick QR selector pills for workshop bench / touch speed */}
@@ -792,6 +806,25 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
             </form>
           </div>
         </div>
+      )}
+
+      {showCameraScanner && (
+        <QrCameraScanner
+          title="Escanear QR de herramienta o instrumento"
+          subtitle="Identifica el implemento para registrar su salida o retorno al taller."
+          placeholder="Ej. HER-QR-001"
+          onDetected={(raw) => {
+            const matched = matchToolByQrCode(tools, raw);
+            setQrInput(matched ? matched.qrCode : raw.trim());
+            setShowCameraScanner(false);
+          }}
+          onClose={() => setShowCameraScanner(false)}
+          quickOptions={tools.slice(0, 8).map((t) => ({
+            code: t.qrCode,
+            label: t.name,
+            sublabel: t.status,
+          }))}
+        />
       )}
     </div>
   );

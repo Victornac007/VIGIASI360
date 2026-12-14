@@ -4,6 +4,7 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  FileText,
   MapPin,
   Plus,
   RefreshCw,
@@ -13,8 +14,11 @@ import {
 import type {
   AssetCategory,
   AttendanceLog,
+  ClientAccount,
   CrewTeam,
+  ServiceType,
   SiteLocation,
+  UserProfile,
   WorkOrder,
   WorkOrderPriority,
 } from '../types/logistics';
@@ -26,8 +30,13 @@ import {
   getOrderTimeWindow,
   parseTimeToMinutes,
 } from '../utils/governanceEngine';
+import { SERVICE_TYPE_LABELS } from '../utils/montelecConfigEngine';
+import { AccessRosterModal } from './AccessRosterModal';
 
 interface ScheduleViewProps {
+  companyName: string;
+  clients: ClientAccount[];
+  users: UserProfile[];
   workOrders: WorkOrder[];
   crews: CrewTeam[];
   sites: SiteLocation[];
@@ -43,6 +52,7 @@ interface ScheduleViewProps {
     }
   ) => void;
   onCreateScheduledOrder: (order: WorkOrder) => void;
+  onMarkAccessRosterSent: (orderId: string) => void;
   onOpenRouteOnMap: (crewId: string | null, siteId: string) => void;
 }
 
@@ -56,6 +66,9 @@ const CATEGORIES: AssetCategory[] = [
 ];
 
 export const ScheduleView: React.FC<ScheduleViewProps> = ({
+  companyName,
+  clients,
+  users,
   workOrders,
   crews,
   sites,
@@ -63,11 +76,13 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   canManageSchedule,
   onRescheduleOrder,
   onCreateScheduledOrder,
+  onMarkAccessRosterSent,
   onOpenRouteOnMap,
 }) => {
   const [selectedDate, setSelectedDate] = useState<string>(REFERENCE_DATE_ISO);
   const [selectedCrewFilter, setSelectedCrewFilter] = useState<string>('all');
   const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
+  const [rosterOrderId, setRosterOrderId] = useState<string | null>(null);
   const [editDate, setEditDate] = useState<string>(REFERENCE_DATE_ISO);
   const [editTime, setEditTime] = useState<string>('09:00');
   const [editDuration, setEditDuration] = useState<number>(90);
@@ -78,12 +93,15 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   // New scheduled job form state
   const [newTitle, setNewTitle] = useState('');
   const [newSiteId, setNewSiteId] = useState(sites[0]?.id ?? '');
-  const [newCategory, setNewCategory] = useState<AssetCategory>('Puerta de Emergencia');
+  const [newCategory, setNewCategory] = useState<AssetCategory>('Cortina Metálica');
+  const [newServiceType, setNewServiceType] = useState<ServiceType>('preventiva_cortinas');
+  const [newPurchaseOrder, setNewPurchaseOrder] = useState('');
   const [newPriority, setNewPriority] = useState<WorkOrderPriority>('Normal');
   const [newCrewId, setNewCrewId] = useState<string>(crews[0]?.id ?? '');
   const [newTime, setNewTime] = useState('10:00');
   const [newDuration, setNewDuration] = useState(90);
 
+  const clientMap = useMemo(() => new Map(clients.map((c) => [c.id, c])), [clients]);
   const siteMap = useMemo(() => new Map(sites.map((s) => [s.id, s])), [sites]);
   const crewMap = useMemo(() => new Map(crews.map((c) => [c.id, c])), [crews]);
 
@@ -220,6 +238,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     const newOrder: WorkOrder = {
       id: `wo-${Date.now()}`,
       code: `OT-2026-${nextCodeNum}`,
+      serviceType: newServiceType,
+      purchaseOrderNumber: newPurchaseOrder.trim() || undefined,
       title: newTitle.trim(),
       description: `Trabajo programado desde Agenda Multi-Obra para ${site?.name ?? 'sede cliente'}.`,
       siteId: newSiteId,
@@ -239,7 +259,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         status: 'Pendiente Firma',
         siteSupervisor: site?.contactName ?? 'Responsable de sede',
         scheduledWindow: `${newTime} – ${endTime}`,
-        workTypeTags: [newCategory, 'Agenda Programada'],
+        workTypeTags: [newCategory, SERVICE_TYPE_LABELS[newServiceType]],
         notes: site?.accessNotes ?? '',
         checklist: [
           { id: 'c1', label: 'Nómina de técnicos y seguros vigentes', checked: true },
@@ -251,11 +271,13 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     };
     onCreateScheduledOrder(newOrder);
     setNewTitle('');
+    setNewPurchaseOrder('');
     setShowNewModal(false);
     setFeedback(`Trabajo ${newOrder.code} programado para las ${newTime} (${selectedDate}).`);
   };
 
   const editingOrder = editingOrderId ? workOrders.find((o) => o.id === editingOrderId) : null;
+  const rosterOrder = rosterOrderId ? workOrders.find((o) => o.id === rosterOrderId) : null;
 
   return (
     <div className="space-y-6">
@@ -459,7 +481,15 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   </div>
 
                   {canManageSchedule && (
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setRosterOrderId(order.id)}
+                        className="min-h-[40px] px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
+                        Nómina de acceso
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleQuickReassignCrew(order.id)}
@@ -583,6 +613,18 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                                     </span>
                                   </>
                                 )}
+                                <span aria-hidden="true">·</span>
+                                <span
+                                  className={
+                                    order.accessRosterSentAt
+                                      ? 'text-emerald-700 font-medium'
+                                      : 'text-amber-700 font-medium'
+                                  }
+                                >
+                                  {order.accessRosterSentAt
+                                    ? 'Nómina enviada'
+                                    : 'Pendiente nómina'}
+                                </span>
                               </div>
                               {orderConflicts.length > 0 && (
                                 <p className="text-xs font-medium text-red-700">
@@ -593,7 +635,15 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                           </div>
 
                           {/* Row Actions */}
-                          <div className="flex items-center gap-2 shrink-0 sm:flex-nowrap">
+                          <div className="flex flex-wrap items-center gap-2 shrink-0 sm:flex-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => setRosterOrderId(order.id)}
+                              className="min-h-[40px] px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                            >
+                              <FileText className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
+                              Nómina de acceso
+                            </button>
                             <button
                               type="button"
                               onClick={() => onOpenRouteOnMap(crew.id, order.siteId)}
@@ -844,6 +894,32 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               </label>
 
               <label className="block space-y-1 text-xs font-medium text-slate-700">
+                <span>Tipo de servicio / planilla</span>
+                <select
+                  value={newServiceType}
+                  onChange={(e) => setNewServiceType(e.target.value as ServiceType)}
+                  className="w-full min-h-[42px] px-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-900"
+                >
+                  {(Object.keys(SERVICE_TYPE_LABELS) as ServiceType[]).map((st) => (
+                    <option key={st} value={st}>
+                      {SERVICE_TYPE_LABELS[st]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block space-y-1 text-xs font-medium text-slate-700">
+                <span>Orden de Compra (OC) opcional</span>
+                <input
+                  type="text"
+                  value={newPurchaseOrder}
+                  onChange={(e) => setNewPurchaseOrder(e.target.value)}
+                  placeholder="Ej. OC-45018932"
+                  className="w-full min-h-[42px] px-3 py-2 border border-slate-200 rounded-xl font-mono text-xs text-slate-900"
+                />
+              </label>
+
+              <label className="block space-y-1 text-xs font-medium text-slate-700">
                 <span>Prioridad</span>
                 <select
                   value={newPriority}
@@ -874,6 +950,27 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             </div>
           </form>
         </div>
+      )}
+
+      {/* Pre-Visit Access Roster Modal (Nómina con RUT y Patente) */}
+      {rosterOrder && (
+        <AccessRosterModal
+          companyName={companyName}
+          order={rosterOrder}
+          site={siteMap.get(rosterOrder.siteId)}
+          client={
+            siteMap.get(rosterOrder.siteId)?.clientId
+              ? clientMap.get(siteMap.get(rosterOrder.siteId)!.clientId!)
+              : undefined
+          }
+          crew={rosterOrder.assignedCrewId ? crewMap.get(rosterOrder.assignedCrewId) : undefined}
+          users={users}
+          onClose={() => setRosterOrderId(null)}
+          onMarkAccessRosterSent={(orderId) => {
+            onMarkAccessRosterSent(orderId);
+            setFeedback(`Nómina de acceso marcada como enviada para ${rosterOrder.code}.`);
+          }}
+        />
       )}
     </div>
   );

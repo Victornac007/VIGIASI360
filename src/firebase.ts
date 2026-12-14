@@ -1,5 +1,15 @@
-import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getApps, initializeApp } from 'firebase/app';
+import {
+  createUserWithEmailAndPassword,
+  getAuth,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
@@ -10,7 +20,160 @@ export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
+export const GMAIL_SEND_SCOPES = ['https://www.googleapis.com/auth/gmail.send'] as const;
+
+const gmailProvider = new GoogleAuthProvider();
+for (const scope of GMAIL_SEND_SCOPES) {
+  gmailProvider.addScope(scope);
+}
+gmailProvider.setCustomParameters({ prompt: 'select_account' });
+
+// Strictly in-memory OAuth access token cache (never stored in localStorage/sessionStorage)
+let cachedGmailAccessToken: string | null = null;
+let cachedGmailAccountEmail: string | null = null;
+let isAuthorizingGmail = false;
+
+onAuthStateChanged(auth, (user) => {
+  if (!user && !isAuthorizingGmail) {
+    cachedGmailAccessToken = null;
+    cachedGmailAccountEmail = null;
+  }
+});
+
+export function getCachedGmailAccessToken(): string | null {
+  return cachedGmailAccessToken;
+}
+
+export function getCachedGmailAccountEmail(): string | null {
+  return cachedGmailAccountEmail;
+}
+
+export function clearCachedGmailAccessToken(): void {
+  cachedGmailAccessToken = null;
+  cachedGmailAccountEmail = null;
+}
+
+export async function requestGmailSendToken(): Promise<{ accessToken: string; email: string }> {
+  isAuthorizingGmail = true;
+  try {
+    const result = await signInWithPopup(auth, gmailProvider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (!credential?.accessToken) {
+      throw new Error('No se obtuvo permiso temporal de envío de Gmail. Intenta nuevamente.');
+    }
+    cachedGmailAccessToken = credential.accessToken;
+    cachedGmailAccountEmail = result.user.email ?? '';
+    return {
+      accessToken: cachedGmailAccessToken,
+      email: cachedGmailAccountEmail,
+    };
+  } finally {
+    isAuthorizingGmail = false;
+  }
+}
+
 export const ORG_ID = 'vigiaops_main' as const;
+
+export interface StaffAuthProvisionResult {
+  status: 'created' | 'already_exists' | 'provider_disabled' | 'error';
+  firebaseUid?: string;
+  message: string;
+}
+
+/**
+ * Provisions a Firebase Email/Password account using an isolated secondary app instance
+ * so the currently signed-in Admin session is never interrupted or signed out.
+ */
+export async function provisionStaffEmailPasswordAuth(
+  email: string,
+  password: string
+): Promise<StaffAuthProvisionResult> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !password) {
+    return { status: 'error', message: 'Correo y contraseña requeridos.' };
+  }
+  const existingSecondary = getApps().find((a) => a.name === 'vigiaops-staff-provisioner');
+  const secondaryApp = existingSecondary ?? initializeApp(firebaseConfig, 'vigiaops-staff-provisioner');
+  const secondaryAuth = getAuth(secondaryApp);
+
+  try {
+    const cred = await createUserWithEmailAndPassword(secondaryAuth, cleanEmail, password);
+    try {
+      await sendEmailVerification(cred.user);
+    } catch {
+      // Verification email is optional if provider settings restrict it
+    }
+    const firebaseUid = cred.user.uid;
+    await signOut(secondaryAuth);
+    return {
+      status: 'created',
+      firebaseUid,
+      message: 'Cuenta creada en Firebase Auth y correo de verificación enviado.',
+    };
+  } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code: unknown }).code)
+        : '';
+    if (code === 'auth/email-already-in-use') {
+      return {
+        status: 'already_exists',
+        message: 'El correo ya existe en Firebase Auth; puedes enviarle un enlace de restablecimiento.',
+      };
+    }
+    if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
+      return {
+        status: 'provider_disabled',
+        message:
+          'Proveedor Correo/Contraseña aún no habilitado en Firebase Console. La clave quedó cifrada en la planilla.',
+      };
+    }
+    return {
+      status: 'error',
+      message:
+        error instanceof Error
+          ? error.message
+          : 'No se pudo sincronizar la cuenta con Firebase Auth.',
+    };
+  }
+}
+
+export async function triggerStaffPasswordResetEmail(email: string): Promise<{ ok: boolean; message: string }> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail) {
+    return { ok: false, message: 'El miembro no tiene un correo corporativo asignado.' };
+  }
+  try {
+    await sendPasswordResetEmail(auth, cleanEmail);
+    return {
+      ok: true,
+      message: `Enlace oficial de restablecimiento enviado a ${cleanEmail}.`,
+    };
+  } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code: unknown }).code)
+        : '';
+    if (code === 'auth/operation-not-allowed') {
+      return {
+        ok: false,
+        message:
+          'Activa el proveedor "Correo electrónico/contraseña" en Firebase Console (Authentication → Sign-in method) para enviar correos de recuperación.',
+      };
+    }
+    return {
+      ok: false,
+      message:
+        error instanceof Error
+          ? `No se pudo enviar el enlace: ${error.message}`
+          : 'No se pudo enviar el correo de restablecimiento.',
+    };
+  }
+}
+
+export async function signInWithCorporateEmailPassword(email: string, password: string): Promise<void> {
+  await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
+}
 
 export enum OperationType {
   CREATE = 'create',

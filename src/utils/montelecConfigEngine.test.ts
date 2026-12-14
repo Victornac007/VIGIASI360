@@ -1,0 +1,241 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  addChecklistItem,
+  addCustomOtField,
+  buildAccessRosterDocument,
+  CORE_CURTAIN_CHECKLIST_LABELS,
+  createDefaultCompanyTemplateConfig,
+  formatCurtainSpecsSummary,
+  formatOtFolio,
+  normalizeRut,
+  removeChecklistItem,
+  removeCustomOtField,
+  toggleChecklistItemActive,
+} from './montelecConfigEngine';
+import type { ClientAccount, CrewTeam, SiteLocation, UserProfile, WorkOrder } from '../types/logistics';
+
+test('default AC MONTELEC template seeds all 22 mandatory preventive curtain items and folio 09419', () => {
+  const cfg = createDefaultCompanyTemplateConfig('emp_ac_montelec');
+  assert.equal(cfg.nextOtFolio, 9419);
+  assert.equal(formatOtFolio(cfg.nextOtFolio), '09419');
+  assert.equal(cfg.templates.length, 4);
+
+  const preventive = cfg.templates.find((t) => t.serviceType === 'preventiva_cortinas');
+  assert.ok(preventive);
+  assert.equal(preventive.items.length, 22);
+  assert.equal(CORE_CURTAIN_CHECKLIST_LABELS.length, 22);
+  assert.equal(preventive.requirePhotoPerItem, true);
+  assert.ok(preventive.items.every((item) => item.isCore && item.active && item.requirePhoto));
+});
+
+test('core preventive curtain items cannot be deleted or deactivated, while custom items can', () => {
+  const cfg = createDefaultCompanyTemplateConfig('emp_ac_montelec');
+  const firstCoreId = cfg.templates[0].items[0].id;
+
+  const delCore = removeChecklistItem(cfg, 'preventiva_cortinas', firstCoreId);
+  assert.equal(delCore.ok, false);
+
+  const toggleCore = toggleChecklistItemActive(cfg, 'preventiva_cortinas', firstCoreId);
+  assert.equal(toggleCore.ok, false);
+
+  const added = addChecklistItem(cfg, 'preventiva_cortinas', 'Revisión sensor fotocelda peatonal', true);
+  assert.equal(added.ok, true);
+  const prevTemplate = added.config.templates.find((t) => t.serviceType === 'preventiva_cortinas')!;
+  assert.equal(prevTemplate.items.length, 23);
+
+  const customItem = prevTemplate.items[22];
+  assert.equal(customItem.isCore, false);
+
+  // Duplicate rejected
+  const dup = addChecklistItem(added.config, 'preventiva_cortinas', 'revisión sensor fotocelda peatonal', true);
+  assert.equal(dup.ok, false);
+
+  // Toggle and delete custom item succeed
+  const toggled = toggleChecklistItemActive(added.config, 'preventiva_cortinas', customItem.id);
+  assert.equal(toggled.ok, true);
+  assert.equal(
+    toggled.config.templates[0].items.find((i) => i.id === customItem.id)?.active,
+    false
+  );
+
+  const removed = removeChecklistItem(toggled.config, 'preventiva_cortinas', customItem.id);
+  assert.equal(removed.ok, true);
+  assert.equal(removed.config.templates[0].items.length, 22);
+});
+
+test('custom OT fields can be added and removed without duplicates', () => {
+  const cfg = createDefaultCompanyTemplateConfig('emp_ac_montelec');
+  const initialCount = cfg.customOtFields.length;
+
+  const added = addCustomOtField(cfg, {
+    label: 'N° Permiso Mall',
+    type: 'text',
+    required: true,
+    siteId: 'acm-site-1',
+  });
+  assert.equal(added.ok, true);
+  assert.equal(added.config.customOtFields.length, initialCount + 1);
+
+  const dup = addCustomOtField(added.config, {
+    label: 'N° Permiso Mall',
+    type: 'text',
+    required: false,
+    siteId: 'acm-site-1',
+  });
+  assert.equal(dup.ok, false);
+
+  const addedId = added.config.customOtFields[added.config.customOtFields.length - 1].id;
+  const cleaned = removeCustomOtField(added.config, addedId);
+  assert.equal(cleaned.customOtFields.length, initialCount);
+});
+
+test('curtain specs summary and RUT normalization format industrial specs cleanly', () => {
+  const summary = formatCurtainSpecsSummary({
+    operationMode: 'Automatizada',
+    widthMm: 10000,
+    heightMm: 4300,
+    motorType: 'Motor Lateral',
+    motorCapacityKg: 600,
+    springCount: 6,
+    guideProfile: 'U 75x45',
+  });
+  assert.equal(
+    summary,
+    'Automatizada · 10000 x 4300 mm · Motor Lateral 600 kg · 6 resortes · Guía U 75x45'
+  );
+  assert.equal(normalizeRut('184219034'), '18.421.903-4');
+  assert.equal(normalizeRut('17.902.114-k'), '17.902.114-K');
+});
+
+test('access roster builder generates RUT list, lead-time warning, WhatsApp text, and CSV', () => {
+  const client: ClientAccount = {
+    id: 'acm-cli-cencosud',
+    name: 'Cencosud',
+    code: 'CENC',
+    accentColor: 'amber',
+    primaryContactName: 'Luis Vargas',
+    primaryContactEmail: 'mantencion@cencosud.cl',
+    primaryContactPhone: '+56 2 2480 6430',
+    requiresAccessRoster: true,
+    accessLeadDays: 4,
+    status: 'activo',
+    createdAt: '2026-02-01T00:00:00Z',
+    updatedAt: '2026-02-01T00:00:00Z',
+  };
+  const site: SiteLocation = {
+    id: 'acm-site-1',
+    clientId: 'acm-cli-cencosud',
+    code: 'EASY-E643',
+    storeCode: 'E643',
+    name: 'Easy (E643) Sucursal Ochagavía',
+    venueType: 'Tienda Retail',
+    sector: 'Pedro Aguirre Cerda',
+    address: 'Av. José Joaquín Prieto Vial 6400',
+    contactName: 'Luis Vargas',
+    contactPhone: '+56 2 2480 6430',
+    accessLeadDays: 4,
+    accessNotes: 'Ingreso por Patio Constructor',
+    position: { lat: -33.5042, lng: -70.6698 },
+  };
+  const crew: CrewTeam = {
+    id: 'acm-crew-1',
+    name: 'Cuadrilla Cortinas 01',
+    leadUid: 'u1',
+    leadName: 'Rodrigo Contreras',
+    memberUids: ['u1', 'u2'],
+    members: ['Rodrigo Contreras', 'Felipe Araya'],
+    vehiclePlate: 'RT-KP-42',
+    specialties: ['Cortina Metálica'],
+    status: 'En Obra',
+    shiftStart: '07:30',
+    shiftEnd: '17:30',
+    currentPosition: { lat: -33.5, lng: -70.66 },
+    currentZoneLabel: 'Ochagavía',
+    phone: '+56 9 8412 1001',
+  };
+  const users: UserProfile[] = [
+    {
+      uid: 'u1',
+      displayName: 'Rodrigo Contreras',
+      rut: '18.421.903-4',
+      jobTitle: 'Técnico Líder Cortinas',
+      phone: '+56 9 8412 1001',
+      role: 'operario',
+      status: 'activo',
+      isPermanentCreator: false,
+      crewId: 'acm-crew-1',
+      specialties: ['Cortina Metálica'],
+      shiftStart: '07:30',
+      shiftEnd: '17:30',
+      createdAt: '2026-02-01T00:00:00Z',
+      updatedAt: '2026-02-01T00:00:00Z',
+    },
+    {
+      uid: 'u2',
+      displayName: 'Felipe Araya',
+      rut: '19.305.412-K',
+      jobTitle: 'Técnico Mantención',
+      phone: '+56 9 8412 1011',
+      role: 'operario',
+      status: 'activo',
+      isPermanentCreator: false,
+      crewId: 'acm-crew-1',
+      specialties: ['Cortina Metálica'],
+      shiftStart: '07:30',
+      shiftEnd: '17:30',
+      createdAt: '2026-02-01T00:00:00Z',
+      updatedAt: '2026-02-01T00:00:00Z',
+    },
+  ];
+  const order: WorkOrder = {
+    id: 'acm-wo-9367',
+    code: 'ACM-2026-09367',
+    otFolio: '09367',
+    purchaseOrderNumber: 'OC. 587691',
+    serviceType: 'preventiva_cortinas',
+    title: 'Mantención preventiva 4 cortinas',
+    description: 'Preventivo integral',
+    siteId: 'acm-site-1',
+    category: 'Cortina Metálica',
+    priority: 'Alta',
+    status: 'Pendiente',
+    assignedCrewId: 'acm-crew-1',
+    assignedMemberUids: ['u1', 'u2'],
+    assignmentMode: 'Manual',
+    scheduledDate: '2026-12-05',
+    scheduledTime: '09:00',
+    estimatedDurationMin: 180,
+    createdAt: '2026-12-03T07:45:00Z',
+    photos: [],
+    permit: {
+      permitNumber: 'PT-1',
+      status: 'Aprobado',
+      siteSupervisor: 'Luis Vargas',
+      scheduledWindow: '09:00 – 12:00',
+      workTypeTags: [],
+      checklist: [],
+      notes: '',
+    },
+    laborCost: 480000,
+    partsCost: 0,
+  };
+
+  const doc = buildAccessRosterDocument({
+    companyName: 'AC MONTELEC',
+    order,
+    site,
+    client,
+    crew,
+    users,
+    referenceDateIso: '2026-12-03',
+  });
+
+  assert.equal(doc.technicians.length, 2);
+  assert.equal(doc.missingRutCount, 0);
+  assert.equal(doc.daysUntilVisit, 2);
+  assert.equal(doc.needsUrgentSend, true);
+  assert.ok(doc.whatsappMessage.includes('18.421.903-4'));
+  assert.ok(doc.whatsappMessage.includes('RT-KP-42'));
+  assert.ok(doc.csvContent.includes('19.305.412-K'));
+});
