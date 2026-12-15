@@ -1082,6 +1082,47 @@ export default function App() {
     );
   };
 
+  const handleBatchAssignDayCrews = (
+    assignments: Array<{ orderId: string; crewId: string }>
+  ) => {
+    if (assignments.length === 0) return;
+    const crewByOrderId = new Map(assignments.map((item) => [item.orderId, item.crewId]));
+    const updatedOrders: WorkOrder[] = [];
+
+    setState((prev) => ({
+      ...prev,
+      workOrders: prev.workOrders.map((wo) => {
+        const crewId = crewByOrderId.get(wo.id);
+        if (!crewId) return wo;
+        const crew = prev.crews.find((c) => c.id === crewId);
+        const updated: WorkOrder = {
+          ...wo,
+          assignedCrewId: crewId,
+          assignedMemberUids: crew?.memberUids ?? [],
+          assignmentMode: 'Automática',
+        };
+        updatedOrders.push(updated);
+        return updated;
+      }),
+    }));
+
+    if (useCloudData) {
+      for (const updatedOrder of updatedOrders) {
+        void upsertWorkOrderDoc(activeCompanyId, updatedOrder);
+      }
+    }
+
+    if (updatedOrders.length > 0) {
+      const sampleDate = updatedOrders[0].scheduledDate;
+      recordAudit(
+        'agenda',
+        'Asignación masiva diaria',
+        updatedOrders.map((o) => o.code).join(', '),
+        `${updatedOrders.length} orden(es) del ${sampleDate} asignadas automáticamente sin conflictos horarios.`
+      );
+    }
+  };
+
   const handleRescheduleOrder = (
     orderId: string,
     updates: {
@@ -3293,14 +3334,19 @@ export default function App() {
           {activeTab === 'agenda' && perms.allowedTabs.includes('agenda') && (
             <ScheduleView
               companyName={brandName}
+              codePrefix={activeCompany?.codePrefix}
+              currency={activeCompany?.currency}
+              nextOtFolio={state.templateConfig.nextOtFolio}
               clients={state.clients}
               users={state.users}
               workOrders={state.workOrders}
+              fieldReports={state.fieldReports}
               crews={state.crews}
               sites={state.sites}
               attendanceLogs={state.attendanceLogs}
               canManageSchedule={perms.canManageSchedule}
               onRescheduleOrder={handleRescheduleOrder}
+              onBatchAssignDayCrews={handleBatchAssignDayCrews}
               onCreateScheduledOrder={handleCreateWorkOrder}
               onMarkAccessRosterSent={handleMarkAccessRosterSent}
               onOpenRouteOnMap={handleOpenRouteOnMap}

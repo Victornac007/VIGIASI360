@@ -3,19 +3,24 @@ import {
   AlertTriangle,
   Calendar,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   FileText,
   MapPin,
   Plus,
   RefreshCw,
   UserCheck,
+  Users,
   X,
 } from 'lucide-react';
 import type {
   AssetCategory,
   AttendanceLog,
   ClientAccount,
+  CompanyCurrency,
   CrewTeam,
+  FieldExecutionRecord,
   ServiceType,
   SiteLocation,
   UserProfile,
@@ -24,20 +29,28 @@ import type {
 } from '../types/logistics';
 import { REFERENCE_DATE_ISO } from '../data/seedData';
 import {
+  assignAvailableCrewsForDate,
+  buildWeeklyScheduleOverview,
   detectScheduleConflicts,
   findAvailableCrewsForSlot,
   findNextAvailableSlot,
   getOrderTimeWindow,
   parseTimeToMinutes,
+  shiftIsoDateDays,
 } from '../utils/governanceEngine';
+import { allocateNextOtFolio } from '../utils/fieldExecutionEngine';
 import { SERVICE_TYPE_LABELS } from '../utils/montelecConfigEngine';
 import { AccessRosterModal } from './AccessRosterModal';
 
 interface ScheduleViewProps {
   companyName: string;
+  codePrefix?: string;
+  currency?: CompanyCurrency;
+  nextOtFolio?: number;
   clients: ClientAccount[];
   users: UserProfile[];
   workOrders: WorkOrder[];
+  fieldReports?: FieldExecutionRecord[];
   crews: CrewTeam[];
   sites: SiteLocation[];
   attendanceLogs: AttendanceLog[];
@@ -50,6 +63,9 @@ interface ScheduleViewProps {
       estimatedDurationMin: number;
       assignedCrewId: string | null;
     }
+  ) => void;
+  onBatchAssignDayCrews?: (
+    assignments: Array<{ orderId: string; crewId: string }>
   ) => void;
   onCreateScheduledOrder: (order: WorkOrder) => void;
   onMarkAccessRosterSent: (orderId: string) => void;
@@ -67,19 +83,25 @@ const CATEGORIES: AssetCategory[] = [
 
 export const ScheduleView: React.FC<ScheduleViewProps> = ({
   companyName,
+  codePrefix = 'OT',
+  currency = 'CLP',
+  nextOtFolio = 9425,
   clients,
   users,
   workOrders,
+  fieldReports = [],
   crews,
   sites,
   attendanceLogs,
   canManageSchedule,
   onRescheduleOrder,
+  onBatchAssignDayCrews,
   onCreateScheduledOrder,
   onMarkAccessRosterSent,
   onOpenRouteOnMap,
 }) => {
   const [selectedDate, setSelectedDate] = useState<string>(REFERENCE_DATE_ISO);
+  const [viewMode, setViewMode] = useState<'dia' | 'semana'>('dia');
   const [selectedCrewFilter, setSelectedCrewFilter] = useState<string>('all');
   const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
   const [rosterOrderId, setRosterOrderId] = useState<string | null>(null);
@@ -147,6 +169,23 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     () => (selectedCrewFilter === 'all' ? crews : crews.filter((c) => c.id === selectedCrewFilter)),
     [crews, selectedCrewFilter]
   );
+
+  const weeklyOverview = useMemo(
+    () => buildWeeklyScheduleOverview(workOrders, crews, sites, selectedDate),
+    [workOrders, crews, sites, selectedDate]
+  );
+
+  const weeklyTotals = useMemo(() => {
+    let totalOrders = 0;
+    let totalConflicts = 0;
+    let totalUnassigned = 0;
+    for (const d of weeklyOverview) {
+      totalOrders += d.totalOrders;
+      totalConflicts += d.conflictCount;
+      totalUnassigned += d.unassignedOrders;
+    }
+    return { totalOrders, totalConflicts, totalUnassigned };
+  }, [weeklyOverview]);
 
   // Live preview of conflicts while editing an order
   const editPreviewConflicts = useMemo(() => {
@@ -224,12 +263,47 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     setFeedback(`${order.code} reasignada sin conflictos a ${chosen.name}.`);
   };
 
+  const handleBatchAssignDay = () => {
+    const plan = assignAvailableCrewsForDate(workOrders, crews, sites, selectedDate);
+    if (plan.assignments.length === 0) {
+      setFeedback(
+        'No hay franjas libres compatibles para las órdenes pendientes de este día. Ajusta hora manualmente.'
+      );
+      return;
+    }
+    if (onBatchAssignDayCrews) {
+      onBatchAssignDayCrews(
+        plan.assignments.map((a) => ({ orderId: a.order.id, crewId: a.crew.id }))
+      );
+    } else {
+      for (const item of plan.assignments) {
+        onRescheduleOrder(item.order.id, {
+          scheduledDate: item.order.scheduledDate,
+          scheduledTime: item.order.scheduledTime,
+          estimatedDurationMin: item.order.estimatedDurationMin,
+          assignedCrewId: item.crew.id,
+        });
+      }
+    }
+    setFeedback(
+      plan.unresolvedOrderIds.length > 0
+        ? `${plan.assignments.length} orden(es) asignadas sin solapamiento; ${plan.unresolvedOrderIds.length} requiere(n) ajuste manual de hora.`
+        : `${plan.assignments.length} orden(es) del ${selectedDate} asignadas automáticamente a cuadrillas libres.`
+    );
+  };
+
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim() || !newSiteId) return;
     const site = siteMap.get(newSiteId);
     const crew = newCrewId ? crewMap.get(newCrewId) : undefined;
-    const nextCodeNum = 106 + workOrders.length;
+    const existingFolios = [
+      ...workOrders.map((w) => w.otFolio ?? ''),
+      ...fieldReports.map((r) => r.otFolio),
+    ].filter(Boolean);
+    const { folio } = allocateNextOtFolio(nextOtFolio, existingFolios);
+    const prefix = (codePrefix || 'OT').trim().toUpperCase();
+    const year = selectedDate.slice(0, 4) || '2026';
     const endTime = getOrderTimeWindow({
       scheduledTime: newTime,
       estimatedDurationMin: newDuration,
@@ -237,7 +311,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
 
     const newOrder: WorkOrder = {
       id: `wo-${Date.now()}`,
-      code: `OT-2026-${nextCodeNum}`,
+      code: `${prefix}-${year}-${folio}`,
+      otFolio: folio,
       serviceType: newServiceType,
       purchaseOrderNumber: newPurchaseOrder.trim() || undefined,
       title: newTitle.trim(),
@@ -255,7 +330,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       createdAt: new Date().toISOString(),
       photos: [],
       permit: {
-        permitNumber: `PT-2026-${895 + workOrders.length}`,
+        permitNumber: `PT-${year}-${895 + workOrders.length}`,
         status: 'Pendiente Firma',
         siteSupervisor: site?.contactName ?? 'Responsable de sede',
         scheduledWindow: `${newTime} – ${endTime}`,
@@ -266,14 +341,23 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           { id: 'c2', label: 'Aprobación de acceso en ventana programada', checked: false },
         ],
       },
-      laborCost: 220,
+      laborCost:
+        currency === 'CLP'
+          ? newPriority === 'Urgente'
+            ? 280000
+            : 185000
+          : newPriority === 'Urgente'
+          ? 320
+          : 210,
       partsCost: 0,
     };
     onCreateScheduledOrder(newOrder);
     setNewTitle('');
     setNewPurchaseOrder('');
     setShowNewModal(false);
-    setFeedback(`Trabajo ${newOrder.code} programado para las ${newTime} (${selectedDate}).`);
+    setFeedback(
+      `Trabajo ${newOrder.code} (Folio OT N° ${folio}) programado para las ${newTime} (${selectedDate}).`
+    );
   };
 
   const editingOrder = editingOrderId ? workOrders.find((o) => o.id === editingOrderId) : null;
@@ -323,47 +407,153 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         </div>
       </section>
 
-      {/* Toolbar: Date picker, Crew filter, Schedule New */}
-      <section className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-600">
-            <Calendar className="w-4 h-4 text-slate-500" aria-hidden="true" />
-            <span>Fecha</span>
-            <input
-              type="date"
-              value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
-              className="min-h-[40px] px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-900"
-            />
-          </label>
+      {/* Toolbar: Date picker, Crew filter, View mode, Schedule New */}
+      <section className="bg-white border border-slate-200 rounded-2xl p-4 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-600">
+              <Calendar className="w-4 h-4 text-slate-500" aria-hidden="true" />
+              <span>Fecha</span>
+              <input
+                type="date"
+                value={selectedDate}
+                onChange={(e) => setSelectedDate(e.target.value)}
+                className="min-h-[40px] px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-900"
+              />
+            </label>
 
-          <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-600">
-            <span>Cuadrilla</span>
-            <select
-              value={selectedCrewFilter}
-              onChange={(e) => setSelectedCrewFilter(e.target.value)}
-              className="min-h-[40px] px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900"
+            <label className="flex sm:inline-flex w-full sm:w-auto max-w-full min-w-0 items-center gap-2 text-xs font-medium text-slate-600">
+              <span className="shrink-0">Cuadrilla</span>
+              <select
+                value={selectedCrewFilter}
+                onChange={(e) => setSelectedCrewFilter(e.target.value)}
+                className="flex-1 min-w-0 max-w-full sm:flex-initial min-h-[40px] px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900"
+              >
+                <option value="all">Todas las cuadrillas</option>
+                {crews.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.shiftStart}–{c.shiftEnd})
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <div
+              role="group"
+              aria-label="Modo de visualización de agenda"
+              className="inline-flex items-center p-1 bg-slate-100 rounded-xl"
             >
-              <option value="all">Todas las cuadrillas</option>
-              {crews.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} ({c.shiftStart}–{c.shiftEnd})
-                </option>
-              ))}
-            </select>
-          </label>
+              <button
+                type="button"
+                onClick={() => setViewMode('dia')}
+                className={`min-h-[34px] px-3 py-1 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                  viewMode === 'dia'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Día seleccionado
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('semana')}
+                className={`min-h-[34px] px-3 py-1 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                  viewMode === 'semana'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Semana ({weeklyTotals.totalOrders})
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="inline-flex items-center border border-slate-200 rounded-xl overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setSelectedDate(shiftIsoDateDays(selectedDate, -7))}
+                aria-label="Semana anterior"
+                className="min-h-[40px] px-2.5 bg-white hover:bg-slate-50 text-slate-700 border-r border-slate-200 cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+              </button>
+              <span className="px-3 text-xs font-mono tabular-nums text-slate-700 bg-slate-50/70">
+                {weeklyOverview[0]?.dateIso.slice(5)} · {weeklyOverview[6]?.dateIso.slice(5)}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedDate(shiftIsoDateDays(selectedDate, 7))}
+                aria-label="Semana siguiente"
+                className="min-h-[40px] px-2.5 bg-white hover:bg-slate-50 text-slate-700 border-l border-slate-200 cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            {canManageSchedule && (
+              <button
+                type="button"
+                onClick={() => setShowNewModal(true)}
+                className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                Programar trabajo
+              </button>
+            )}
+          </div>
         </div>
 
-        {canManageSchedule && (
-          <button
-            type="button"
-            onClick={() => setShowNewModal(true)}
-            className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-4 h-4" aria-hidden="true" />
-            Programar trabajo
-          </button>
-        )}
+        {/* 7-Day Week Navigator Strip */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 pt-3 border-t border-slate-100">
+          {weeklyOverview.map((day) => {
+            const active = day.dateIso === selectedDate;
+            return (
+              <button
+                key={day.dateIso}
+                type="button"
+                onClick={() => setSelectedDate(day.dateIso)}
+                className={`text-left px-3 py-2.5 rounded-xl border transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-slate-50/70 text-slate-800 border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1 text-xs">
+                  <span className="font-semibold">
+                    {day.shortDayLabel} {day.dayNumber}
+                  </span>
+                  <span
+                    className={`font-mono tabular-nums text-[11px] ${
+                      active ? 'text-slate-300' : 'text-slate-500'
+                    }`}
+                  >
+                    {day.totalOrders} OT{day.totalOrders === 1 ? '' : 's'}
+                  </span>
+                </div>
+                <p
+                  className={`text-[11px] mt-1 font-mono tabular-nums truncate ${
+                    active
+                      ? 'text-slate-300'
+                      : day.conflictCount > 0
+                      ? 'text-red-700 font-semibold'
+                      : day.unassignedOrders > 0
+                      ? 'text-amber-700 font-medium'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  {day.conflictCount > 0
+                    ? `${day.conflictCount} conflicto${day.conflictCount > 1 ? 's' : ''}`
+                    : day.unassignedOrders > 0
+                    ? `${day.unassignedOrders} sin cuadrilla`
+                    : day.totalOrders > 0
+                    ? `${Math.round((day.totalMinutesBooked / 60) * 10) / 10} h prog.`
+                    : 'Disponible'}
+                </p>
+              </button>
+            );
+          })}
+        </div>
       </section>
 
       {feedback && (
@@ -380,77 +570,252 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         </div>
       )}
 
-      {/* Conflict Alert Panel */}
-      {conflicts.length > 0 && (
+      {viewMode === 'semana' ? (
         <section
-          aria-label="Conflictos horarios detectados"
-          className="bg-red-50 border border-red-200 rounded-2xl p-4 sm:p-5 space-y-3"
+          aria-label="Resumen semanal de agenda multi-obra"
+          className="bg-white border border-slate-200 rounded-2xl overflow-hidden"
         >
-          <div className="flex items-center gap-2 text-red-800">
-            <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <h2 className="text-sm font-bold">
-              {conflicts.length}{' '}
-              {conflicts.length === 1
-                ? 'conflicto horario detectado'
-                : 'conflictos horarios detectados'}
-            </h2>
+          <div className="px-4 sm:px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                Carga semanal multi-obra ({weeklyOverview[0]?.dateIso} al{' '}
+                {weeklyOverview[6]?.dateIso})
+              </h2>
+              <p className="text-xs text-slate-500">
+                {weeklyTotals.totalOrders} órdenes programadas · {weeklyTotals.totalUnassigned} sin
+                cuadrilla · {weeklyTotals.totalConflicts} conflictos horarios en la semana
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setViewMode('dia')}
+              className="min-h-[38px] px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold rounded-xl whitespace-nowrap cursor-pointer self-start sm:self-auto"
+            >
+              Ver línea horaria del día
+            </button>
           </div>
 
-          <div className="divide-y divide-red-200/70">
-            {conflicts.map((conflict) => (
-              <div
-                key={conflict.id}
-                className="py-3 first:pt-0 last:pb-0 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
-              >
-                <div className="space-y-0.5">
-                  <p className="text-xs font-semibold text-red-900">
-                    {conflict.type === 'solapamiento_cuadrilla'
-                      ? 'Solapamiento de cuadrilla'
-                      : conflict.type === 'solapamiento_operario'
-                      ? 'Operario en dos cuadrillas simultáneas'
-                      : conflict.type === 'traslado_insuficiente'
-                      ? 'Tiempo de traslado insuficiente'
-                      : 'Fuera de horario de turno'}
-                  </p>
-                  <p className="text-xs text-red-800">{conflict.message}</p>
-                </div>
+          <div className="divide-y divide-slate-200">
+            {weeklyOverview.map((day) => {
+              const dayOrdersFiltered =
+                selectedCrewFilter === 'all'
+                  ? day.orders
+                  : day.orders.filter((o) => o.assignedCrewId === selectedCrewFilter);
 
-                {canManageSchedule && (
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+              return (
+                <div key={day.dateIso} className="p-4 sm:p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-x-2 text-xs">
+                      <span className="text-sm font-bold text-slate-900">
+                        {day.shortDayLabel} {day.dateIso}
+                      </span>
+                      <span aria-hidden="true" className="text-slate-400">
+                        ·
+                      </span>
+                      <span className="font-mono tabular-nums text-slate-600">
+                        {dayOrdersFiltered.length}{' '}
+                        {dayOrdersFiltered.length === 1 ? 'obra' : 'obras'}
+                      </span>
+                      {day.conflictCount > 0 && (
+                        <>
+                          <span aria-hidden="true" className="text-slate-400">
+                            ·
+                          </span>
+                          <span className="font-semibold text-red-700">
+                            {day.conflictCount} conflicto(s)
+                          </span>
+                        </>
+                      )}
+                      {day.pendingRosterOrders > 0 && (
+                        <>
+                          <span aria-hidden="true" className="text-slate-400">
+                            ·
+                          </span>
+                          <span className="font-medium text-amber-700">
+                            {day.pendingRosterOrders} nómina(s) pendiente(s)
+                          </span>
+                        </>
+                      )}
+                    </div>
+
                     <button
                       type="button"
-                      onClick={() => handleQuickResolveSlot(conflict.orderId, conflict.crewId)}
-                      className="min-h-[38px] px-3 py-1.5 bg-white border border-red-300 hover:bg-red-100 text-red-900 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
+                      onClick={() => {
+                        setSelectedDate(day.dateIso);
+                        setViewMode('dia');
+                      }}
+                      className="min-h-[36px] px-3 py-1 border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs font-medium rounded-xl whitespace-nowrap cursor-pointer"
                     >
-                      <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                      Siguiente hueco libre
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleQuickReassignCrew(conflict.orderId)}
-                      className="min-h-[38px] px-3 py-1.5 bg-red-700 hover:bg-red-800 text-white text-xs font-medium rounded-lg whitespace-nowrap"
-                    >
-                      Reasignar cuadrilla libre
+                      Abrir día
                     </button>
                   </div>
-                )}
-              </div>
-            ))}
+
+                  {dayOrdersFiltered.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      Sin obras programadas para este día.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-slate-100 border-t border-slate-100">
+                      {dayOrdersFiltered.map((order) => {
+                        const win = getOrderTimeWindow(order);
+                        const site = siteMap.get(order.siteId);
+                        const crew = order.assignedCrewId ? crewMap.get(order.assignedCrewId) : null;
+                        return (
+                          <div
+                            key={order.id}
+                            className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
+                                <span className="font-mono font-bold text-slate-900 tabular-nums">
+                                  {win.startLabel}–{win.endLabel}
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono text-slate-700">{order.code}</span>
+                                <span aria-hidden="true">·</span>
+                                <span
+                                  className={
+                                    crew
+                                      ? 'font-medium text-slate-800'
+                                      : 'font-semibold text-amber-700'
+                                  }
+                                >
+                                  {crew ? crew.name : 'Sin cuadrilla asignada'}
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span
+                                  className={
+                                    order.accessRosterSentAt
+                                      ? 'text-emerald-700 font-medium'
+                                      : 'text-amber-700'
+                                  }
+                                >
+                                  {order.accessRosterSentAt ? 'Nómina enviada' : 'Pendiente nómina'}
+                                </span>
+                              </div>
+                              <p className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
+                                {order.title}
+                              </p>
+                              <p className="text-xs text-slate-500 truncate">
+                                {site?.name ?? 'Sucursal'} · {order.category} · {order.status}
+                              </p>
+                            </div>
+
+                            {canManageSchedule && (
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => setRosterOrderId(order.id)}
+                                  className="min-h-[36px] px-2.5 py-1 border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer"
+                                >
+                                  Nómina
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditor(order)}
+                                  className="min-h-[36px] px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer"
+                                >
+                                  Reprogramar
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </section>
-      )}
+      ) : (
+        <>
+          {/* Conflict Alert Panel */}
+          {conflicts.length > 0 && (
+            <section
+              aria-label="Conflictos horarios detectados"
+              className="bg-red-50 border border-red-200 rounded-2xl p-4 sm:p-5 space-y-3"
+            >
+              <div className="flex items-center gap-2 text-red-800">
+                <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <h2 className="text-sm font-bold">
+                  {conflicts.length}{' '}
+                  {conflicts.length === 1
+                    ? 'conflicto horario detectado'
+                    : 'conflictos horarios detectados'}
+                </h2>
+              </div>
 
-      {/* Unassigned Jobs Queue */}
-      {unassignedOrders.length > 0 && (
-        <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-bold text-slate-900">
-              Trabajos sin cuadrilla asignada ({unassignedOrders.length})
-            </h2>
-            <span className="text-xs text-slate-500">Asigna horario y equipo para integrar al cronograma</span>
-          </div>
+              <div className="divide-y divide-red-200/70">
+                {conflicts.map((conflict) => (
+                  <div
+                    key={conflict.id}
+                    className="py-3 first:pt-0 last:pb-0 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                  >
+                    <div className="space-y-0.5">
+                      <p className="text-xs font-semibold text-red-900">
+                        {conflict.type === 'solapamiento_cuadrilla'
+                          ? 'Solapamiento de cuadrilla'
+                          : conflict.type === 'solapamiento_operario'
+                          ? 'Operario en dos cuadrillas simultáneas'
+                          : conflict.type === 'traslado_insuficiente'
+                          ? 'Tiempo de traslado insuficiente'
+                          : 'Fuera de horario de turno'}
+                      </p>
+                      <p className="text-xs text-red-800">{conflict.message}</p>
+                    </div>
 
-          <div className="divide-y divide-slate-100">
+                    {canManageSchedule && (
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleQuickResolveSlot(conflict.orderId, conflict.crewId)}
+                          className="min-h-[38px] px-3 py-1.5 bg-white border border-red-300 hover:bg-red-100 text-red-900 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                          Siguiente hueco libre
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleQuickReassignCrew(conflict.orderId)}
+                          className="min-h-[38px] px-3 py-1.5 bg-red-700 hover:bg-red-800 text-white text-xs font-medium rounded-lg whitespace-nowrap"
+                        >
+                          Reasignar cuadrilla libre
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Unassigned Jobs Queue */}
+          {unassignedOrders.length > 0 && (
+            <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Trabajos sin cuadrilla asignada ({unassignedOrders.length})
+                  </h2>
+                  <span className="text-xs text-slate-500">
+                    Asigna horario y equipo para integrar al cronograma
+                  </span>
+                </div>
+                {canManageSchedule && (
+                  <button
+                    type="button"
+                    onClick={handleBatchAssignDay}
+                    className="min-h-[40px] px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
+                  >
+                    <Users className="w-3.5 h-3.5" aria-hidden="true" />
+                    Asignar disponibles ({unassignedOrders.length})
+                  </button>
+                )}
+              </div>
+
+              <div className="divide-y divide-slate-100">
             {unassignedOrders.map((order) => {
               const site = siteMap.get(order.siteId);
               const win = getOrderTimeWindow(order);
@@ -672,6 +1037,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           })}
         </div>
       </section>
+        </>
+      )}
 
       {/* Reschedule Modal */}
       {editingOrder && (

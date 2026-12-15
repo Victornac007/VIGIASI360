@@ -502,6 +502,136 @@ export function findAvailableCrewsForSlot(
   });
 }
 
+const WEEKDAY_SHORT_ES = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'] as const;
+
+export function shiftIsoDateDays(isoDate: string, deltaDays: number): string {
+  const [y, m, d] = isoDate.split('-').map((n) => Number(n));
+  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) {
+    return isoDate;
+  }
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+export function getWeekDatesFromAnchor(anchorIsoDate: string): string[] {
+  const [y, m, d] = anchorIsoDate.split('-').map((n) => Number(n));
+  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) {
+    return [anchorIsoDate];
+  }
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const dow = dt.getUTCDay(); // 0=Sun, 1=Mon, ..., 6=Sat
+  const offsetToMonday = dow === 0 ? -6 : 1 - dow;
+  return Array.from({ length: 7 }, (_, idx) => shiftIsoDateDays(anchorIsoDate, offsetToMonday + idx));
+}
+
+export interface WeeklyDaySummary {
+  dateIso: string;
+  shortDayLabel: string;
+  dayNumber: string;
+  totalOrders: number;
+  completedOrders: number;
+  unassignedOrders: number;
+  pendingRosterOrders: number;
+  conflictCount: number;
+  totalMinutesBooked: number;
+  orders: WorkOrder[];
+}
+
+export function buildWeeklyScheduleOverview(
+  workOrders: WorkOrder[],
+  crews: CrewTeam[],
+  sites: SiteLocation[],
+  anchorIsoDate: string
+): WeeklyDaySummary[] {
+  const dates = getWeekDatesFromAnchor(anchorIsoDate);
+
+  return dates.map((dateIso) => {
+    const [y, m, d] = dateIso.split('-').map((n) => Number(n));
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    const shortDayLabel = WEEKDAY_SHORT_ES[dt.getUTCDay()] ?? '';
+    const dayNumber = String(d).padStart(2, '0');
+
+    const orders = workOrders
+      .filter((wo) => wo.scheduledDate === dateIso)
+      .sort((a, b) => parseTimeToMinutes(a.scheduledTime) - parseTimeToMinutes(b.scheduledTime));
+
+    const completedOrders = orders.filter((wo) => wo.status === 'Completada').length;
+    const unassignedOrders = orders.filter(
+      (wo) => !wo.assignedCrewId && wo.status !== 'Completada'
+    ).length;
+    const pendingRosterOrders = orders.filter(
+      (wo) => wo.status !== 'Completada' && !wo.accessRosterSentAt
+    ).length;
+    const totalMinutesBooked = orders.reduce(
+      (sum, wo) => sum + Math.max(15, wo.estimatedDurationMin || 60),
+      0
+    );
+    const conflictCount = detectScheduleConflicts(workOrders, crews, sites, dateIso).length;
+
+    return {
+      dateIso,
+      shortDayLabel,
+      dayNumber,
+      totalOrders: orders.length,
+      completedOrders,
+      unassignedOrders,
+      pendingRosterOrders,
+      conflictCount,
+      totalMinutesBooked,
+      orders,
+    };
+  });
+}
+
+export interface DailyCrewAssignmentPlan {
+  assignments: Array<{ order: WorkOrder; crew: CrewTeam }>;
+  unresolvedOrderIds: string[];
+}
+
+export function assignAvailableCrewsForDate(
+  workOrders: WorkOrder[],
+  crews: CrewTeam[],
+  sites: SiteLocation[],
+  targetDate: string
+): DailyCrewAssignmentPlan {
+  let workingOrders = [...workOrders];
+  const assignments: Array<{ order: WorkOrder; crew: CrewTeam }> = [];
+  const unresolvedOrderIds: string[] = [];
+
+  const pendingForDate = workingOrders
+    .filter((o) => o.scheduledDate === targetDate && !o.assignedCrewId && o.status !== 'Completada')
+    .sort((a, b) => {
+      const pWeight = (p: WorkOrder['priority']) => (p === 'Urgente' ? 0 : p === 'Alta' ? 1 : 2);
+      const diff = pWeight(a.priority) - pWeight(b.priority);
+      return diff !== 0
+        ? diff
+        : parseTimeToMinutes(a.scheduledTime) - parseTimeToMinutes(b.scheduledTime);
+    });
+
+  for (const order of pendingForDate) {
+    const candidates = findAvailableCrewsForSlot(order, workingOrders, crews, sites);
+    if (candidates.length === 0) {
+      unresolvedOrderIds.push(order.id);
+      continue;
+    }
+    const chosen =
+      candidates.find((c) => c.specialties.includes(order.category)) ?? candidates[0];
+    const updatedOrder: WorkOrder = {
+      ...order,
+      assignedCrewId: chosen.id,
+      assignedMemberUids: chosen.memberUids ?? [],
+      assignmentMode: 'Automática',
+    };
+    workingOrders = workingOrders.map((wo) => (wo.id === order.id ? updatedOrder : wo));
+    assignments.push({ order: updatedOrder, crew: chosen });
+  }
+
+  return { assignments, unresolvedOrderIds };
+}
+
 // ─── GPS Attendance & Worked Hours ─────────────────────────────────────────
 
 export function evaluateGpsCheckIn(

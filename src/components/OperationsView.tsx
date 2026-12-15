@@ -294,7 +294,14 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
           { id: 'c3', label: 'Autorización del responsable del establecimiento', checked: false },
         ],
       },
-      laborCost: newPriority === 'Urgente' ? 320 : 210,
+      laborCost:
+        company?.currency === 'CLP'
+          ? newPriority === 'Urgente'
+            ? 280000
+            : 185000
+          : newPriority === 'Urgente'
+          ? 320
+          : 210,
       partsCost: 0,
     };
 

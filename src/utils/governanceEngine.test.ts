@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   AC_MONTELEC_COMPANY_ID,
+  assignAvailableCrewsForDate,
+  buildWeeklyScheduleOverview,
   canAccessCompany,
   canCreateCompany,
   canModifyUserRole,
@@ -16,9 +18,11 @@ import {
   findNextAvailableSlot,
   getAccessibleCompaniesForUser,
   getRolePermissions,
+  getWeekDatesFromAnchor,
   isPermanentCreatorEmail,
   isPublicDemoCompany,
   normalizeInviteId,
+  shiftIsoDateDays,
   slugifyCompanyId,
   summarizeAttendanceForDate,
 } from './governanceEngine';
@@ -317,4 +321,82 @@ test('multi-tenant isolation: public DEMO vs private AC MONTELEC access and comp
   assert.ok(acCrewIds.length > 0);
   assert.ok(acCrewIds.every((id) => !demoCrewIds.has(id)));
 });
+
+test('weekly schedule overview computes Monday-Sunday range and aggregates per-day metrics', () => {
+  // 2026-12-03 is Thursday -> week is 2026-11-30 (Lun) through 2026-12-06 (Dom)
+  const week = getWeekDatesFromAnchor('2026-12-03');
+  assert.deepEqual(week, [
+    '2026-11-30',
+    '2026-12-01',
+    '2026-12-02',
+    '2026-12-03',
+    '2026-12-04',
+    '2026-12-05',
+    '2026-12-06',
+  ]);
+  // Sunday anchor (2026-12-06) must stay inside the same Mon-Sun week
+  assert.deepEqual(getWeekDatesFromAnchor('2026-12-06'), week);
+  assert.equal(shiftIsoDateDays('2026-11-30', 7), '2026-12-07');
+
+  const acState = INITIAL_COMPANY_STATES[AC_MONTELEC_COMPANY_ID];
+  const overview = buildWeeklyScheduleOverview(
+    acState.workOrders,
+    acState.crews,
+    acState.sites,
+    '2026-12-03'
+  );
+  assert.equal(overview.length, 7);
+  assert.equal(overview[0].shortDayLabel, 'Lun');
+  assert.equal(overview[6].shortDayLabel, 'Dom');
+
+  const thursday = overview.find((d) => d.dateIso === '2026-12-03')!;
+  assert.ok(thursday.totalOrders >= 3);
+  assert.ok(thursday.totalMinutesBooked > 0);
+});
+
+test('assignAvailableCrewsForDate iteratively assigns open slots without double-booking same crew', () => {
+  const crews = INITIAL_COMPANY_STATES[AC_MONTELEC_COMPANY_ID].crews;
+  const sites = INITIAL_COMPANY_STATES[AC_MONTELEC_COMPANY_ID].sites;
+  const templateOrder = INITIAL_COMPANY_STATES[AC_MONTELEC_COMPANY_ID].workOrders[0];
+
+  const o1: WorkOrder = {
+    ...templateOrder,
+    id: 'wo-batch-1',
+    code: 'ACM-2026-9901',
+    status: 'Pendiente',
+    priority: 'Urgente',
+    assignedCrewId: null,
+    scheduledDate: '2026-12-05',
+    scheduledTime: '09:00',
+    estimatedDurationMin: 90,
+  };
+  const o2: WorkOrder = {
+    ...templateOrder,
+    id: 'wo-batch-2',
+    code: 'ACM-2026-9902',
+    status: 'Pendiente',
+    priority: 'Normal',
+    assignedCrewId: null,
+    scheduledDate: '2026-12-05',
+    scheduledTime: '09:00', // same slot as o1!
+    estimatedDurationMin: 90,
+  };
+  const o3: WorkOrder = {
+    ...templateOrder,
+    id: 'wo-batch-3',
+    code: 'ACM-2026-9903',
+    status: 'Pendiente',
+    priority: 'Normal',
+    assignedCrewId: null,
+    scheduledDate: '2026-12-05',
+    scheduledTime: '09:00', // third simultaneous job with only 2 crews available!
+    estimatedDurationMin: 90,
+  };
+
+  const plan = assignAvailableCrewsForDate([o1, o2, o3], crews, sites, '2026-12-05');
+  assert.equal(plan.assignments.length, 2);
+  assert.deepEqual(plan.unresolvedOrderIds, ['wo-batch-3']);
+  assert.notEqual(plan.assignments[0].crew.id, plan.assignments[1].crew.id);
+});
+
 
