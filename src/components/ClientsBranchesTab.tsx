@@ -1,6 +1,9 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   Building2,
+  ExternalLink,
+  FileText,
+  Link2,
   MapPin,
   Pencil,
   Plus,
@@ -12,20 +15,33 @@ import {
 import type {
   ClientAccount,
   CompanyAccent,
+  FieldExecutionRecord,
   SiteAsset,
   SiteLocation,
   VenueType,
+  WorkOrder,
 } from '../types/logistics';
-import { WORKSHOP_ORIGIN } from '../data/seedData';
+import { REFERENCE_DATE_ISO, WORKSHOP_ORIGIN } from '../data/seedData';
+import {
+  buildClientMonthlyConsolidation,
+  formatMonthKeyEs,
+} from '../utils/clientConsolidationEngine';
+import { createClientMonthlyReportPdfDocument } from '../utils/fieldReportPdfEngine';
+import { downloadPdfDocument } from '../utils/reportingExportEngine';
 import { ClientLogoBadge } from './ClientLogoBadge';
+import { PrintableDocumentModal } from './PrintableDocumentModal';
 
 interface ClientsBranchesTabProps {
+  companyId?: string;
   companyName: string;
   clients: ClientAccount[];
   sites: SiteLocation[];
   assets: SiteAsset[];
+  workOrders?: WorkOrder[];
+  fieldReports?: FieldExecutionRecord[];
   onSaveClient: (client: ClientAccount, isNew: boolean) => void;
   onSaveSite: (site: SiteLocation, isNew: boolean) => void;
+  onOpenClientPortal?: (clientId: string) => void;
   onNotice: (message: string) => void;
 }
 
@@ -92,16 +108,55 @@ async function compressLogoFileToDataUrl(file: File): Promise<string> {
 }
 
 export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
+  companyId,
   companyName,
   clients,
   sites,
   assets,
+  workOrders = [],
+  fieldReports = [],
   onSaveClient,
   onSaveSite,
+  onOpenClientPortal,
   onNotice,
 }) => {
   const [selectedClientId, setSelectedClientId] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [consolidationClientId, setConsolidationClientId] = useState<string | null>(null);
+  const [consolidationMonth, setConsolidationMonth] = useState<string>('todos');
+  const [consolidationSiteId, setConsolidationSiteId] = useState<string>('todas');
+
+  const consolidationClient = useMemo(
+    () => (consolidationClientId ? clients.find((c) => c.id === consolidationClientId) ?? null : null),
+    [clients, consolidationClientId]
+  );
+
+  const consolidationClientSites = useMemo(
+    () => (consolidationClient ? sites.filter((s) => s.clientId === consolidationClient.id) : []),
+    [consolidationClient, sites]
+  );
+
+  const activeConsolidation = useMemo(() => {
+    if (!consolidationClient) return null;
+    return buildClientMonthlyConsolidation({
+      client: consolidationClient,
+      sites,
+      assets,
+      workOrders,
+      fieldReports,
+      monthKey: consolidationMonth,
+      siteIdFilter: consolidationSiteId,
+      referenceDateIso: REFERENCE_DATE_ISO,
+    });
+  }, [
+    consolidationClient,
+    sites,
+    assets,
+    workOrders,
+    fieldReports,
+    consolidationMonth,
+    consolidationSiteId,
+  ]);
 
   // Client Modal state
   const [clientModalOpen, setClientModalOpen] = useState(false);
@@ -561,6 +616,67 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
                       {client.logoUrl ? 'Logo cargado' : 'Monograma'}
                     </span>
                   </div>
+
+                  {/* Consolidado PDF & Client Portal quick actions */}
+                  <div
+                    className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-current/10"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConsolidationClientId(client.id);
+                        setConsolidationMonth('todos');
+                        setConsolidationSiteId('todas');
+                      }}
+                      className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
+                        isSelected
+                          ? 'bg-white/15 hover:bg-white/25 text-white'
+                          : 'bg-slate-100 hover:bg-slate-200 text-slate-800'
+                      }`}
+                    >
+                      <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                      Consolidado PDF
+                    </button>
+                    {onOpenClientPortal && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenClientPortal(client.id)}
+                        className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
+                          isSelected
+                            ? 'bg-white text-slate-900 hover:bg-slate-100'
+                            : 'bg-blue-50 hover:bg-blue-100 text-blue-800'
+                        }`}
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                        Portal Cliente
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const baseUrl = `${window.location.origin}${window.location.pathname}`;
+                        const portalUrl = `${baseUrl}?portal=cliente&empresa=${encodeURIComponent(
+                          companyId || ''
+                        )}&cliente=${encodeURIComponent(client.id)}`;
+                        if (navigator.clipboard?.writeText) {
+                          void navigator.clipboard.writeText(portalUrl);
+                        }
+                        onNotice(
+                          `Enlace de solo lectura copiado para ${client.name}: ${portalUrl}`
+                        );
+                      }}
+                      title="Copiar enlace público de solo lectura"
+                      className={`min-h-[34px] px-2 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
+                        isSelected
+                          ? 'bg-white/10 hover:bg-white/20 text-white'
+                          : 'border border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                      }`}
+                    >
+                      <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      Enlace
+                    </button>
+                  </div>
                 </div>
               </div>
             );
@@ -582,14 +698,28 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
             </p>
           </div>
           {selectedClient && (
-            <button
-              type="button"
-              onClick={() => openNewSiteModal(selectedClient.id)}
-              className="min-h-[38px] px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-              Agregar sucursal a {selectedClient.code}
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setConsolidationClientId(selectedClient.id);
+                  setConsolidationMonth('todos');
+                  setConsolidationSiteId('todas');
+                }}
+                className="min-h-[38px] px-3 py-1.5 border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                Consolidado mensual
+              </button>
+              <button
+                type="button"
+                onClick={() => openNewSiteModal(selectedClient.id)}
+                className="min-h-[38px] px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                Agregar sucursal a {selectedClient.code}
+              </button>
+            </div>
           )}
         </div>
 
@@ -1123,6 +1253,276 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
             </div>
           </form>
         </div>
+      )}
+
+      {/* Executive Monthly Consolidation Modal (Print + Binary PDF) */}
+      {activeConsolidation && consolidationClient && (
+        <PrintableDocumentModal
+          companyName={companyName}
+          title={`Consolidado Mensual · ${consolidationClient.name}`}
+          subtitle={`${activeConsolidation.periodLabel} · ${activeConsolidation.siteFilterLabel}`}
+          onClose={() => setConsolidationClientId(null)}
+          onDownloadPdf={() => {
+            const doc = createClientMonthlyReportPdfDocument({
+              companyName,
+              consolidation: activeConsolidation,
+            });
+            const safeClient = consolidationClient.code.replace(/[^a-zA-Z0-9_-]/g, '_');
+            const periodSlug = consolidationMonth === 'todos' ? 'General' : consolidationMonth;
+            downloadPdfDocument(`Consolidado_${safeClient}_${periodSlug}.pdf`, doc);
+          }}
+        >
+          <div className="space-y-5 text-slate-900">
+            {/* Interactive filters (hidden on print) */}
+            <div className="no-print bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 flex-1">
+                <label className="block space-y-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  <span>Sucursal / Local</span>
+                  <select
+                    value={consolidationSiteId}
+                    onChange={(e) => setConsolidationSiteId(e.target.value)}
+                    className="w-full min-h-[38px] px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 normal-case tracking-normal"
+                  >
+                    <option value="todas">
+                      Todas las sucursales ({consolidationClientSites.length})
+                    </option>
+                    {consolidationClientSites.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                        {s.storeCode ? ` (${s.storeCode})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block space-y-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  <span>Mes / Periodo</span>
+                  <select
+                    value={consolidationMonth}
+                    onChange={(e) => setConsolidationMonth(e.target.value)}
+                    className="w-full min-h-[38px] px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 normal-case tracking-normal"
+                  >
+                    <option value="todos">Consolidado general</option>
+                    {activeConsolidation.availableMonths.map((mk) => (
+                      <option key={mk} value={mk}>
+                        {formatMonthKeyEs(mk)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              {onOpenClientPortal && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetId = consolidationClient.id;
+                    setConsolidationClientId(null);
+                    onOpenClientPortal(targetId);
+                  }}
+                  className="min-h-[38px] px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                  Abrir Portal Cliente
+                </button>
+              )}
+            </div>
+
+            {/* Printable Header */}
+            <div className="flex items-start justify-between border-b-2 border-slate-900 pb-3 gap-4">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  {companyName}
+                </p>
+                <h2 className="text-lg font-bold text-slate-900">
+                  Consolidado Mensual de Mantención por Cliente
+                </h2>
+                <p className="text-xs text-slate-600">
+                  {consolidationClient.name} · {activeConsolidation.siteFilterLabel} ·{' '}
+                  {activeConsolidation.periodLabel}
+                </p>
+              </div>
+              <ClientLogoBadge
+                name={consolidationClient.name}
+                code={consolidationClient.code}
+                logoUrl={consolidationClient.logoUrl}
+                accentColor={consolidationClient.accentColor}
+                size="md"
+              />
+            </div>
+
+            {/* KPIs */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              <div className="border border-slate-200 rounded-lg p-2.5">
+                <p className="text-[10px] uppercase text-slate-500 font-semibold">Sucursales</p>
+                <p className="text-base font-bold font-mono tabular-nums">
+                  {activeConsolidation.kpis.totalSites}
+                </p>
+              </div>
+              <div className="border border-slate-200 rounded-lg p-2.5">
+                <p className="text-[10px] uppercase text-slate-500 font-semibold">
+                  Cortinas atendidas
+                </p>
+                <p className="text-base font-bold font-mono tabular-nums">
+                  {activeConsolidation.kpis.servicedAssetsCount} /{' '}
+                  {activeConsolidation.kpis.totalAssets}
+                </p>
+              </div>
+              <div className="border border-slate-200 rounded-lg p-2.5">
+                <p className="text-[10px] uppercase text-slate-500 font-semibold">
+                  Hallazgos pendientes
+                </p>
+                <p className="text-base font-bold font-mono tabular-nums text-amber-700">
+                  {activeConsolidation.kpis.pendingFindingsCount}
+                </p>
+              </div>
+              <div className="border border-slate-200 rounded-lg p-2.5">
+                <p className="text-[10px] uppercase text-slate-500 font-semibold">
+                  OTs correctivas
+                </p>
+                <p className="text-base font-bold font-mono tabular-nums">
+                  {activeConsolidation.kpis.correctiveOrdersCount}
+                </p>
+              </div>
+            </div>
+
+            {/* 1. Serviced Assets Table */}
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">
+                1. Cortinas y Equipos Monitoreados ({activeConsolidation.servicedAssets.length})
+              </h3>
+              {activeConsolidation.servicedAssets.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  Sin equipos catastrados para el cliente/sucursal seleccionado.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-[11px]">
+                    <thead>
+                      <tr className="bg-slate-900 text-white">
+                        <th className="py-1.5 px-2">QR</th>
+                        <th className="py-1.5 px-2">Sucursal</th>
+                        <th className="py-1.5 px-2">Equipo / Cortina</th>
+                        <th className="py-1.5 px-2">Últ. Mant.</th>
+                        <th className="py-1.5 px-2">Próx. Ciclo</th>
+                        <th className="py-1.5 px-2">Estado</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {activeConsolidation.servicedAssets.map((a) => (
+                        <tr key={a.assetId}>
+                          <td className="py-1.5 px-2 font-mono font-semibold">{a.qrCode}</td>
+                          <td className="py-1.5 px-2">{a.siteName}</td>
+                          <td className="py-1.5 px-2 font-semibold">{a.assetName}</td>
+                          <td className="py-1.5 px-2 font-mono">{a.lastInspectionDate}</td>
+                          <td className="py-1.5 px-2 font-mono">{a.nextInspectionDate}</td>
+                          <td
+                            className={`py-1.5 px-2 font-semibold ${
+                              a.maintenanceStatus === 'Vencido'
+                                ? 'text-red-700'
+                                : a.maintenanceStatus === 'Próximo'
+                                ? 'text-amber-700'
+                                : 'text-emerald-700'
+                            }`}
+                          >
+                            {a.maintenanceStatus}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* 2. Pending Findings */}
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">
+                2. Hallazgos Pendientes ({activeConsolidation.pendingFindings.length})
+              </h3>
+              {activeConsolidation.pendingFindings.length === 0 ? (
+                <p className="text-xs text-emerald-700">
+                  Sin hallazgos críticos ni reparaciones pendientes en este periodo.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-[11px]">
+                    <thead>
+                      <tr className="bg-slate-800 text-white">
+                        <th className="py-1.5 px-2">Sev.</th>
+                        <th className="py-1.5 px-2">Sucursal / Equipo</th>
+                        <th className="py-1.5 px-2">OT</th>
+                        <th className="py-1.5 px-2">Diagnóstico</th>
+                        <th className="py-1.5 px-2">OT Correctiva</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {activeConsolidation.pendingFindings.map((f) => (
+                        <tr key={f.id}>
+                          <td
+                            className={`py-1.5 px-2 font-bold ${
+                              f.status === 'X' ? 'text-red-700' : 'text-amber-700'
+                            }`}
+                          >
+                            {f.status === 'X' ? 'CRÍTICO' : 'REPARAR'}
+                          </td>
+                          <td className="py-1.5 px-2">
+                            {f.siteName} · {f.curtainLabel}
+                          </td>
+                          <td className="py-1.5 px-2 font-mono">N° {f.otFolio}</td>
+                          <td className="py-1.5 px-2">
+                            {f.itemLabel}: {f.note}
+                          </td>
+                          <td className="py-1.5 px-2 font-mono">
+                            {f.linkedCorrectiveOrderCode || 'Por programar'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* 3. Corrective Work Orders */}
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">
+                3. Órdenes Correctivas Generadas ({activeConsolidation.correctiveOrders.length})
+              </h3>
+              {activeConsolidation.correctiveOrders.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  No se registran órdenes correctivas o de emergencia en el periodo seleccionado.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-[11px]">
+                    <thead>
+                      <tr className="bg-slate-800 text-white">
+                        <th className="py-1.5 px-2">Código</th>
+                        <th className="py-1.5 px-2">Fecha</th>
+                        <th className="py-1.5 px-2">Sucursal</th>
+                        <th className="py-1.5 px-2">Descripción</th>
+                        <th className="py-1.5 px-2">Prioridad</th>
+                        <th className="py-1.5 px-2">Estado</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {activeConsolidation.correctiveOrders.map((o) => (
+                        <tr key={o.workOrderId}>
+                          <td className="py-1.5 px-2 font-mono font-semibold">{o.code}</td>
+                          <td className="py-1.5 px-2 font-mono">{o.scheduledDate}</td>
+                          <td className="py-1.5 px-2">{o.siteName}</td>
+                          <td className="py-1.5 px-2">{o.title}</td>
+                          <td className="py-1.5 px-2 font-semibold">{o.priority}</td>
+                          <td className="py-1.5 px-2">{o.status}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        </PrintableDocumentModal>
       )}
     </div>
   );

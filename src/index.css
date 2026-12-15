@@ -47,6 +47,10 @@
     display: none !important;
   }
 
+  body:has(> .print-modal-backdrop) > *:not(.print-modal-backdrop) {
+    display: none !important;
+  }
+
   .print-modal-backdrop {
     position: static !important;
     inset: auto !important;

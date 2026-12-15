@@ -32,6 +32,7 @@ import type {
   SiteAsset,
   SiteLocation,
   SparePartItem,
+  SparePartMovement,
   StaffAuthMethod,
   StaffCredentialRecord,
   UserInvitation,
@@ -513,6 +514,9 @@ export async function seedInitialCatalogIfEmpty(
   await Promise.all(seed.invoices.map((i) => upsertInvoiceDoc(companyId, i)));
   await Promise.all(seed.expenses.map((e) => upsertExpenseDoc(companyId, e, actor.uid)));
   await Promise.all(seed.spareParts.map((sp) => upsertSparePartDoc(companyId, sp)));
+  await Promise.all(
+    (seed.sparePartMovements ?? []).map((mov) => appendSparePartMovementDoc(companyId, mov))
+  );
   await Promise.all((seed.purchaseOrders ?? []).map((po) => upsertPurchaseOrderDoc(companyId, po)));
   await Promise.all((seed.fieldReports ?? []).map((fr) => upsertFieldReportDoc(companyId, fr)));
   await Promise.all(
@@ -753,6 +757,15 @@ export function subscribeCompanyState(
       `companies/${companyId}/spareParts`,
       query(companyCollection(companyId, 'spareParts'), where('orgId', '==', companyId)),
       'spareParts'
+    );
+    listen<SparePartMovement>(
+      `companies/${companyId}/sparePartMovements`,
+      query(companyCollection(companyId, 'sparePartMovements'), where('orgId', '==', companyId)),
+      'sparePartMovements',
+      (raw) => ({
+        ...(raw as unknown as SparePartMovement),
+        timestamp: tsToIso(raw.timestamp ?? raw.createdAt),
+      })
     );
     listen<PurchaseOrderRecord>(
       `companies/${companyId}/purchaseOrders`,
@@ -1423,6 +1436,45 @@ export async function appendAuditLogDoc(companyId: string, entry: AuditLog): Pro
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `companies/${companyId}/auditLogs/${entry.id}`);
+  }
+}
+
+export async function appendSparePartMovementDoc(
+  companyId: string,
+  movement: SparePartMovement
+): Promise<void> {
+  const ref = companyDocRef(companyId, 'sparePartMovements', movement.id);
+  const payload: Record<string, unknown> = {
+    id: clampStr(movement.id, 128),
+    orgId: companyId,
+    sparePartId: clampStr(movement.sparePartId, 128),
+    sku: clampStr(movement.sku, 60),
+    partName: clampStr(movement.partName, 160),
+    type: movement.type,
+    quantityDelta: Number(movement.quantityDelta) || 0,
+    resultingStock: Math.max(0, Number(movement.resultingStock) || 0),
+    unitCost: Math.max(0, Number(movement.unitCost) || 0),
+    date: clampStr(movement.date, 10),
+    timestamp: clampStr(movement.timestamp, 60),
+    technicianName: clampStr(movement.technicianName, 120),
+    createdAt: serverTimestamp(),
+  };
+  if (movement.workOrderId) payload.workOrderId = clampStr(movement.workOrderId, 128);
+  if (movement.workOrderCode) payload.workOrderCode = clampStr(movement.workOrderCode, 60);
+  if (movement.otFolio) payload.otFolio = clampStr(movement.otFolio, 24);
+  if (movement.purchaseOrderNumber) {
+    payload.purchaseOrderNumber = clampStr(movement.purchaseOrderNumber, 60);
+  }
+  if (movement.notes) payload.notes = clampStr(movement.notes, 400);
+
+  try {
+    await setDoc(ref, payload);
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.CREATE,
+      `companies/${companyId}/sparePartMovements/${movement.id}`
+    );
   }
 }
 

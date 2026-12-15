@@ -392,6 +392,32 @@
       },
       "required": ["id", "orgId", "sku", "name", "quantity", "minStock", "updatedAt"]
     },
+    "SparePartMovement": {
+      "title": "SparePartMovement",
+      "description": "Append-only company-scoped Kardex stock movement entry for spare parts inflows, OT consumptions, returns, and manual adjustments.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sparePartId": { "type": "string", "maxLength": 128 },
+        "sku": { "type": "string", "maxLength": 60 },
+        "partName": { "type": "string", "maxLength": 160 },
+        "type": { "type": "string", "enum": ["salida_ot", "devolucion_ot", "entrada_oc", "ajuste_manual"] },
+        "quantityDelta": { "type": "number" },
+        "resultingStock": { "type": "number" },
+        "unitCost": { "type": "number" },
+        "date": { "type": "string", "maxLength": 10 },
+        "timestamp": { "type": "string", "maxLength": 60 },
+        "workOrderId": { "type": "string", "maxLength": 128 },
+        "workOrderCode": { "type": "string", "maxLength": 60 },
+        "otFolio": { "type": "string", "maxLength": 24 },
+        "purchaseOrderNumber": { "type": "string", "maxLength": 60 },
+        "technicianName": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orgId", "sparePartId", "sku", "partName", "type", "quantityDelta", "resultingStock", "unitCost", "date", "timestamp", "technicianName", "createdAt"]
+    },
     "PurchaseOrderRecord": {
       "title": "PurchaseOrderRecord",
       "description": "Company-scoped spare part replenishment purchase order to external suppliers.",
@@ -499,6 +525,10 @@
     "/companies/{companyId}/spareParts/{partId}": {
       "schema": { "$ref": "#/entities/SparePartItem" },
       "description": "Company-isolated warehouse spare parts inventory."
+    },
+    "/companies/{companyId}/sparePartMovements/{movementId}": {
+      "schema": { "$ref": "#/entities/SparePartMovement" },
+      "description": "Append-only Kardex stock movement ledger for spare parts per company."
     },
     "/companies/{companyId}/purchaseOrders/{poId}": {
       "schema": { "$ref": "#/entities/PurchaseOrderRecord" },

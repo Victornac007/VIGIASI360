@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Download,
   FileCheck2,
   FileText,
   Mail,
@@ -46,6 +47,11 @@ import {
   utf8ToBase64,
   type MimeAttachmentInput,
 } from '../utils/technicalClosureEngine';
+import {
+  createFieldReportPdfDocument,
+  pdfDocumentToBase64,
+} from '../utils/fieldReportPdfEngine';
+import { downloadPdfDocument } from '../utils/reportingExportEngine';
 
 interface TechnicalClosureModalProps {
   company: CompanyProfile | null;
@@ -185,6 +191,13 @@ export const TechnicalClosureModal: React.FC<TechnicalClosureModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
+  const [downloadingOfficialPdf, setDownloadingOfficialPdf] = useState(false);
+
+  const officialPdfFileName = useMemo(() => {
+    const rawFolio = (pkg.otFolio || order.code || 'OT').replace(/[^a-zA-Z0-9_-]/g, '_');
+    return `Informe_Cierre_OT_${rawFolio}.pdf`;
+  }, [pkg.otFolio, order.code]);
+
   const officialHtmlAtt = useMemo(
     () =>
       buildOfficialClosureHtmlAttachment({
@@ -197,9 +210,13 @@ export const TechnicalClosureModal: React.FC<TechnicalClosureModalProps> = ({
     [company, draftOrder, site, client, fieldReport]
   );
 
+  const canAttachOfficialPdf = Boolean(pkg.hasServiceOrder && fieldReport && company);
+
   const plannedAttachmentNames = useMemo(() => {
     const names: string[] = [];
-    if (pkg.hasServiceOrder) {
+    if (canAttachOfficialPdf) {
+      names.push(officialPdfFileName);
+    } else if (pkg.hasServiceOrder) {
       names.push(officialHtmlAtt.fileName);
     }
     for (const att of attachments) {
@@ -207,7 +224,29 @@ export const TechnicalClosureModal: React.FC<TechnicalClosureModalProps> = ({
       names.push(att.fileName);
     }
     return names;
-  }, [pkg.hasServiceOrder, officialHtmlAtt.fileName, attachments, sendMode]);
+  }, [canAttachOfficialPdf, officialPdfFileName, pkg.hasServiceOrder, officialHtmlAtt.fileName, attachments, sendMode]);
+
+  const handleDownloadOfficialPdf = async () => {
+    if (!company || !fieldReport) return;
+    setDownloadingOfficialPdf(true);
+    setErrorMsg(null);
+    try {
+      const pdfDoc = await createFieldReportPdfDocument({
+        docType: 'completo',
+        company,
+        order: draftOrder,
+        site,
+        client,
+        report: fieldReport,
+      });
+      downloadPdfDocument(officialPdfFileName, pdfDoc);
+      setSuccessMsg(`Dossier oficial descargado (${officialPdfFileName}).`);
+    } catch {
+      setErrorMsg('No se pudo generar la vista previa del PDF adjunto.');
+    } finally {
+      setDownloadingOfficialPdf(false);
+    }
+  };
 
   const handleUploadAttachment = async (
     kind: 'oc' | 'cotizacion',
@@ -350,7 +389,21 @@ export const TechnicalClosureModal: React.FC<TechnicalClosureModalProps> = ({
     setErrorMsg(null);
     try {
       const mimeAttachments: MimeAttachmentInput[] = [];
-      if (pkg.hasServiceOrder) {
+      if (canAttachOfficialPdf && company && fieldReport) {
+        const pdfDoc = await createFieldReportPdfDocument({
+          docType: 'completo',
+          company,
+          order: draftOrder,
+          site,
+          client,
+          report: fieldReport,
+        });
+        mimeAttachments.push({
+          fileName: officialPdfFileName,
+          mimeType: 'application/pdf',
+          base64Content: pdfDocumentToBase64(pdfDoc),
+        });
+      } else if (pkg.hasServiceOrder) {
         mimeAttachments.push({
           fileName: officialHtmlAtt.fileName,
           mimeType: officialHtmlAtt.mimeType,
@@ -726,12 +779,27 @@ export const TechnicalClosureModal: React.FC<TechnicalClosureModalProps> = ({
                 <p className="text-xs text-slate-700 leading-snug">
                   {pkg.hasServiceOrder ? (
                     <>
-                      Folio <span className="font-mono font-bold">N° {pkg.otFolio || order.code}</span> listo. Se adjuntará automáticamente <span className="font-mono">{officialHtmlAtt.fileName}</span>.
+                      Folio <span className="font-mono font-bold">N° {pkg.otFolio || order.code}</span> listo. Se adjuntará automáticamente el PDF oficial{' '}
+                      <span className="font-mono font-semibold text-slate-900">
+                        {canAttachOfficialPdf ? officialPdfFileName : officialHtmlAtt.fileName}
+                      </span>
+                      .
                     </>
                   ) : (
                     'Completa y cierra la planilla / OT en terreno para adjuntar la Orden de Servicio oficial.'
                   )}
                 </p>
+                {canAttachOfficialPdf && (
+                  <button
+                    type="button"
+                    disabled={downloadingOfficialPdf}
+                    onClick={() => void handleDownloadOfficialPdf()}
+                    className="min-h-[36px] px-3 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-800 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                    {downloadingOfficialPdf ? 'Generando...' : 'Descargar PDF adjunto'}
+                  </button>
+                )}
                 {!pkg.hasServiceOrder && onOpenFieldExecution && (
                   <button
                     type="button"

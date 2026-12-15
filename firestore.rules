@@ -452,6 +452,30 @@ service cloud.firestore {
         allow delete: if hasTenantRole(companyId, ['admin']) && isValidId(partId);
       }
 
+      // Append-only spare parts Kardex movement ledger
+      match /sparePartMovements/{movementId} {
+        allow read: if hasTenantRole(companyId, ['admin', 'supervisor']);
+        allow create: if hasTenantRole(companyId, ['admin', 'supervisor', 'operario']) && isValidId(movementId)
+          && request.resource.data.keys().hasAll([
+            'id', 'orgId', 'sparePartId', 'sku', 'partName', 'type',
+            'quantityDelta', 'resultingStock', 'unitCost', 'date', 'timestamp', 'technicianName', 'createdAt'
+          ])
+          && request.resource.data.keys().hasOnly([
+            'id', 'orgId', 'sparePartId', 'sku', 'partName', 'type',
+            'quantityDelta', 'resultingStock', 'unitCost', 'date', 'timestamp',
+            'workOrderId', 'workOrderCode', 'otFolio', 'purchaseOrderNumber', 'technicianName', 'notes', 'createdAt'
+          ])
+          && request.resource.data.id == movementId
+          && request.resource.data.orgId == companyId
+          && isValidId(request.resource.data.sparePartId)
+          && request.resource.data.type in ['salida_ot', 'devolucion_ot', 'entrada_oc', 'ajuste_manual']
+          && request.resource.data.quantityDelta is number
+          && request.resource.data.resultingStock is number && request.resource.data.resultingStock >= 0
+          && request.resource.data.unitCost is number && request.resource.data.unitCost >= 0
+          && request.resource.data.createdAt == request.time;
+        allow update, delete: if false;
+      }
+
       // Spare part replenishment purchase orders
       match /purchaseOrders/{poId} {
         function isValidPurchaseOrder(data) {

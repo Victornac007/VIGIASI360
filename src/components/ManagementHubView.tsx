@@ -82,6 +82,7 @@ type HubTab =
   | 'analitica';
 
 interface ManagementHubViewProps {
+  companyId?: string;
   companyName: string;
   currency?: CompanyCurrency;
   currentUser: UserProfile;
@@ -118,6 +119,7 @@ interface ManagementHubViewProps {
   onSendPasswordResetEmail: (uid: string) => Promise<{ ok: boolean; message: string }>;
   onResolveApproval: (requestId: string, decision: 'aprobado' | 'rechazado', notes: string) => void;
   onCloseAttendanceLog: (logId: string, checkOutTime: string) => void;
+  onOpenClientPortal?: (clientId: string) => void;
 }
 
 const ALL_SPECIALTIES: AssetCategory[] = [
@@ -130,6 +132,7 @@ const ALL_SPECIALTIES: AssetCategory[] = [
 ];
 
 export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
+  companyId,
   companyName,
   currency = 'USD',
   currentUser,
@@ -160,6 +163,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
   onSendPasswordResetEmail,
   onResolveApproval,
   onCloseAttendanceLog,
+  onOpenClientPortal,
 }) => {
   const perms = useMemo(() => getRolePermissions(effectiveRole), [effectiveRole]);
   const realPerms = useMemo(() => getRolePermissions(currentUser.role), [currentUser.role]);
@@ -516,12 +520,16 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
       {/* ─── SUB-TAB 0: CLIENTES MANDANTES Y SUCURSALES ──────────────────── */}
       {activeTab === 'clientes' && perms.canManageCrews && (
         <ClientsBranchesTab
+          companyId={companyId}
           companyName={companyName}
           clients={clients}
           sites={sites}
           assets={assets}
+          workOrders={workOrders}
+          fieldReports={fieldReports}
           onSaveClient={onSaveClient}
           onSaveSite={onSaveSite}
+          onOpenClientPortal={onOpenClientPortal}
           onNotice={setNotice}
         />
       )}

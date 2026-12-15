@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Check,
   CheckCircle2,
   ClipboardList,
+  Download,
   Edit3,
   FileSpreadsheet,
   FileText,
@@ -45,6 +47,8 @@ import {
 import { ClientLogoBadge } from './ClientLogoBadge';
 import { SafeImage } from './SafeImage';
 import { SignaturePadCanvas } from './SignaturePadCanvas';
+import { createFieldReportPdfDocument } from '../utils/fieldReportPdfEngine';
+import { downloadPdfDocument } from '../utils/reportingExportEngine';
 
 export type PrintDocumentTab = 'planilla' | 'informe' | 'ot';
 
@@ -280,6 +284,7 @@ export const FieldReportPrintModal: React.FC<FieldReportPrintModalProps> = ({
   const [showCollageCurator, setShowCollageCurator] = useState(false);
   const [showOfficeReview, setShowOfficeReview] = useState(false);
   const [curationNotice, setCurationNotice] = useState<string | null>(null);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   // Office supervisor review & signature form state
   const defaultReviewerName =
@@ -339,6 +344,39 @@ export const FieldReportPrintModal: React.FC<FieldReportPrintModalProps> = ({
 
   const handlePrint = () => {
     window.print();
+  };
+
+  const handleDownloadPdf = async () => {
+    setDownloadingPdf(true);
+    try {
+      const reportForPdf: FieldExecutionRecord = {
+        ...report,
+        selectedCollagePhotoIds: draftCollageIds,
+      };
+      const pdfDoc = await createFieldReportPdfDocument({
+        docType: activeDoc,
+        company,
+        order,
+        site,
+        client,
+        crew,
+        templateConfig,
+        report: reportForPdf,
+      });
+      const prefix =
+        activeDoc === 'planilla'
+          ? 'planilla-22pts'
+          : activeDoc === 'informe'
+          ? 'informe-tecnico'
+          : 'orden-trabajo';
+      const safeFolio = (report.otFolio || order.code).replace(/[^a-zA-Z0-9_-]/g, '-');
+      downloadPdfDocument(`${prefix}-ot-${safeFolio}.pdf`, pdfDoc);
+      setCurationNotice(`Documento .PDF descargado (${prefix}-ot-${safeFolio}.pdf).`);
+    } catch {
+      setCurationNotice('No se pudo generar el archivo PDF. Intenta nuevamente.');
+    } finally {
+      setDownloadingPdf(false);
+    }
   };
 
   const handlePersistCollageSelection = (idsToSave: string[], msg?: string) => {
@@ -407,7 +445,7 @@ export const FieldReportPrintModal: React.FC<FieldReportPrintModalProps> = ({
 
   const officeStatus = report.officeReview?.status ?? 'Pendiente Revisión';
 
-  return (
+  const modalContent = (
     <div
       role="dialog"
       aria-modal="true"
@@ -500,10 +538,20 @@ export const FieldReportPrintModal: React.FC<FieldReportPrintModalProps> = ({
               <button
                 type="button"
                 onClick={handlePrint}
-                className="min-h-[38px] sm:min-h-[40px] px-3 sm:px-4 py-1.5 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                className="min-h-[38px] sm:min-h-[40px] px-3 sm:px-3.5 py-1.5 border border-slate-200 hover:bg-slate-50 bg-white text-slate-800 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
                 <Printer className="w-4 h-4" aria-hidden="true" />
-                Imprimir / PDF
+                Imprimir
+              </button>
+
+              <button
+                type="button"
+                disabled={downloadingPdf}
+                onClick={() => void handleDownloadPdf()}
+                className="min-h-[38px] sm:min-h-[40px] px-3 sm:px-4 py-1.5 bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <Download className="w-4 h-4" aria-hidden="true" />
+                {downloadingPdf ? 'Generando PDF...' : 'Descargar .PDF'}
               </button>
 
               <button
@@ -1463,4 +1511,6 @@ export const FieldReportPrintModal: React.FC<FieldReportPrintModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };

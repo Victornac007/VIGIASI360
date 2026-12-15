@@ -13,6 +13,7 @@ import {
   Navigation,
   Phone,
   Plus,
+  Printer,
   Search,
   Sparkles,
   Upload,
@@ -27,23 +28,31 @@ import type {
   CrewTeam,
   FieldExecutionRecord,
   InvoiceRecord,
+  NavTab,
   PhotoEvidence,
   ServiceType,
   SiteAsset,
   SiteLocation,
+  UserProfile,
   WorkOrder,
   WorkOrderPriority,
   WorkOrderStatus,
+  WorkshopTool,
 } from '../types/logistics';
-import { generatePermitReportText } from '../utils/logisticsEngine';
 import { allocateNextOtFolio } from '../utils/fieldExecutionEngine';
 import { SERVICE_TYPE_LABELS } from '../utils/montelecConfigEngine';
 import {
   deriveTechnicalClosureStage,
   getTechnicalClosureStageMeta,
 } from '../utils/technicalClosureEngine';
+import {
+  createWorkPermitPdfDocument,
+  downloadPdfDocument,
+} from '../utils/reportingExportEngine';
+import { detectOperationalHomeAlerts } from '../utils/clientConsolidationEngine';
 import { PHOTO_ASSETS, REFERENCE_DATE_ISO } from '../data/seedData';
 import { SafeImage } from './SafeImage';
+import { PrintableDocumentModal } from './PrintableDocumentModal';
 
 interface OperationsViewProps {
   company: CompanyProfile | null;
@@ -55,6 +64,9 @@ interface OperationsViewProps {
   crews: CrewTeam[];
   sites: SiteLocation[];
   assets: SiteAsset[];
+  tools?: WorkshopTool[];
+  users?: UserProfile[];
+  onNavigateTab?: (tab: NavTab) => void;
   onAutoAssign: () => number;
   onAssignCrew: (workOrderId: string, crewId: string | null) => void;
   onUpdateOrderStatus: (workOrderId: string, status: WorkOrderStatus) => void;
@@ -97,6 +109,9 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   crews,
   sites,
   assets,
+  tools = [],
+  users = [],
+  onNavigateTab,
   onAutoAssign,
   onAssignCrew,
   onUpdateOrderStatus,
@@ -136,9 +151,10 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string>('');
   const [photoError, setPhotoError] = useState<string | null>(null);
 
-  // Permit edit state
+  // Permit edit & print state
   const [permitNotesDraft, setPermitNotesDraft] = useState('');
   const [permitSupervisorDraft, setPermitSupervisorDraft] = useState('');
+  const [printPermitOrder, setPrintPermitOrder] = useState<WorkOrder | null>(null);
 
   const siteMap = useMemo(() => {
     const map: Record<string, SiteLocation> = {};
@@ -181,6 +197,22 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
       workOrders.filter((wo) => wo.status !== 'Completada' && wo.permit.status !== 'Aprobado')
         .length,
     [workOrders]
+  );
+
+  const homeAlerts = useMemo(
+    () =>
+      detectOperationalHomeAlerts({
+        assets,
+        sites,
+        tools,
+        workOrders,
+        users,
+        crews,
+        referenceDateIso: REFERENCE_DATE_ISO,
+        referenceNowIso: `${REFERENCE_DATE_ISO}T16:30:00Z`,
+        preventiveWindowDays: 15,
+      }),
+    [assets, sites, tools, workOrders, users, crews]
   );
 
   const filteredOrders = useMemo(() => {
@@ -351,19 +383,18 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     setPhotoError(null);
   };
 
-  const handleDownloadPermit = (order: WorkOrder) => {
+  const handleDownloadPermitPdf = (order: WorkOrder) => {
     const site = siteMap[order.siteId];
     const crew = order.assignedCrewId ? crewMap[order.assignedCrewId] : undefined;
-    const content = generatePermitReportText(order, site, crew);
-    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${order.permit.permitNumber}_${order.code}.txt`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    const doc = createWorkPermitPdfDocument({
+      companyName: company?.name ?? 'VigiaOps',
+      order,
+      site,
+      crew,
+    });
+    const safePermit = order.permit.permitNumber.replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase();
+    downloadPdfDocument(`permiso-${safePermit}-${order.code.toLowerCase()}.pdf`, doc);
+    setFeedbackBanner(`Permiso de trabajo ${order.permit.permitNumber} descargado en formato PDF.`);
   };
 
   return (
@@ -471,6 +502,164 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                 </div>
               );
             })}
+          </div>
+        </section>
+      )}
+
+      {/* Automatic Operational Alerts: Preventive Cycles, Overdue Tools & Fixed Kit Replacements */}
+      {homeAlerts.totalAlerts > 0 && (
+        <section
+          aria-label="Alertas automáticas de mantención preventiva y custodia"
+          className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+            <div className="min-w-0">
+              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
+                Alertas automáticas de prevención y custodia ({homeAlerts.totalAlerts})
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Ciclos de mantención preventiva próximos/vencidos, herramientas temporales fuera de plazo y kits fijos por reponer.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+            {/* 1. Preventive Maintenance Cycles */}
+            <div className="border border-slate-200 rounded-xl p-3.5 bg-slate-50/60 flex flex-col justify-between gap-3">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-slate-900">Mantención preventiva</span>
+                  <span
+                    className={`font-mono font-bold tabular-nums ${
+                      homeAlerts.preventiveAlerts.length > 0 ? 'text-amber-700' : 'text-emerald-700'
+                    }`}
+                  >
+                    {homeAlerts.preventiveAlerts.length}
+                  </span>
+                </div>
+                {homeAlerts.preventiveAlerts.length === 0 ? (
+                  <p className="text-xs text-slate-500">Todos los equipos al día en los próximos 15 días.</p>
+                ) : (
+                  <ul className="space-y-1.5 text-xs">
+                    {homeAlerts.preventiveAlerts.slice(0, 3).map((item) => (
+                      <li key={item.assetId} className="flex items-baseline justify-between gap-2">
+                        <span className="text-slate-800 truncate">
+                          <span className="font-mono text-[11px] text-slate-500">{item.qrCode}</span> · {item.siteName}
+                        </span>
+                        <span
+                          className={`font-mono text-[11px] font-semibold tabular-nums whitespace-nowrap shrink-0 ${
+                            item.severity === 'vencido' ? 'text-red-700' : 'text-amber-700'
+                          }`}
+                        >
+                          {item.daysUntilDue < 0
+                            ? `Vencida ${Math.abs(item.daysUntilDue)}d`
+                            : item.daysUntilDue === 0
+                            ? 'Hoy'
+                            : `En ${item.daysUntilDue}d`}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              {onNavigateTab && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('activos')}
+                  className="min-h-[36px] px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-800 text-xs font-semibold rounded-lg inline-flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <span>Revisar activos y cortinas</span>
+                  <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            {/* 2. Overdue Temporary Tools */}
+            <div className="border border-slate-200 rounded-xl p-3.5 bg-slate-50/60 flex flex-col justify-between gap-3">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-slate-900">Herramientas vencidas</span>
+                  <span
+                    className={`font-mono font-bold tabular-nums ${
+                      homeAlerts.overdueToolAlerts.length > 0 ? 'text-red-700' : 'text-emerald-700'
+                    }`}
+                  >
+                    {homeAlerts.overdueToolAlerts.length}
+                  </span>
+                </div>
+                {homeAlerts.overdueToolAlerts.length === 0 ? (
+                  <p className="text-xs text-slate-500">Sin herramientas temporales fuera de plazo.</p>
+                ) : (
+                  <ul className="space-y-1.5 text-xs">
+                    {homeAlerts.overdueToolAlerts.slice(0, 3).map((item) => (
+                      <li key={item.toolId} className="flex items-baseline justify-between gap-2">
+                        <span className="text-slate-800 truncate">
+                          <span className="font-mono text-[11px] text-slate-500">{item.qrCode}</span> · {item.crewName}
+                        </span>
+                        <span className="font-mono text-[11px] font-semibold text-red-700 tabular-nums whitespace-nowrap shrink-0">
+                          +{item.hoursOverdue}h
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              {onNavigateTab && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('herramientas')}
+                  className="min-h-[36px] px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-800 text-xs font-semibold rounded-lg inline-flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <span>Gestionar retorno QR</span>
+                  <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            {/* 3. Technician Fixed-Kit Replacements */}
+            <div className="border border-slate-200 rounded-xl p-3.5 bg-slate-50/60 flex flex-col justify-between gap-3">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-slate-900">Kit fijo · Reposición</span>
+                  <span
+                    className={`font-mono font-bold tabular-nums ${
+                      homeAlerts.fixedKitReplacementAlerts.length > 0
+                        ? 'text-red-700'
+                        : 'text-emerald-700'
+                    }`}
+                  >
+                    {homeAlerts.fixedKitReplacementAlerts.length}
+                  </span>
+                </div>
+                {homeAlerts.fixedKitReplacementAlerts.length === 0 ? (
+                  <p className="text-xs text-slate-500">Dotación permanente de técnicos operativa.</p>
+                ) : (
+                  <ul className="space-y-1.5 text-xs">
+                    {homeAlerts.fixedKitReplacementAlerts.slice(0, 3).map((item) => (
+                      <li key={`${item.userId}-${item.itemId}`} className="flex items-baseline justify-between gap-2">
+                        <span className="text-slate-800 truncate">
+                          {item.userName} · {item.itemName}
+                        </span>
+                        <span className="text-[11px] font-semibold text-red-700 whitespace-nowrap shrink-0">
+                          Reponer
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              {onNavigateTab && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('gestion')}
+                  className="min-h-[36px] px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-800 text-xs font-semibold rounded-lg inline-flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <span>Revisar planilla y kits</span>
+                  <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
           </div>
         </section>
       )}
@@ -1353,11 +1542,19 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleDownloadPermit(selectedOrder)}
-                      className="min-h-[44px] px-4 py-2 border border-slate-200 hover:bg-slate-50 text-slate-800 text-sm font-medium rounded-xl inline-flex items-center gap-2"
+                      onClick={() => setPrintPermitOrder(selectedOrder)}
+                      className="min-h-[44px] px-4 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-sm font-medium rounded-xl inline-flex items-center gap-2 cursor-pointer"
+                    >
+                      <Printer className="w-4 h-4" aria-hidden="true" />
+                      Imprimir / PDF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadPermitPdf(selectedOrder)}
+                      className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-xl inline-flex items-center gap-2 cursor-pointer"
                     >
                       <Download className="w-4 h-4" aria-hidden="true" />
-                      Descargar informe
+                      Descargar .PDF
                     </button>
                   </div>
                 </div>
@@ -1541,6 +1738,106 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
             </form>
           </div>
         </div>
+      )}
+
+      {/* Printable Work Permit Modal (Print without downloading or download PDF) */}
+      {printPermitOrder && (
+        <PrintableDocumentModal
+          title={`Permiso de Trabajo en Obra · ${printPermitOrder.permit.permitNumber}`}
+          subtitle={`OT ${printPermitOrder.code}${printPermitOrder.otFolio ? ` (Folio N° ${printPermitOrder.otFolio})` : ''} · Estado: ${printPermitOrder.permit.status}`}
+          companyName={company?.name ?? 'VigiaOps'}
+          documentCode={printPermitOrder.permit.permitNumber}
+          maxWidthClass="max-w-3xl"
+          onDownloadPdf={() => handleDownloadPermitPdf(printPermitOrder)}
+          onClose={() => setPrintPermitOrder(null)}
+        >
+          {(() => {
+            const site = siteMap[printPermitOrder.siteId];
+            const crew = printPermitOrder.assignedCrewId
+              ? crewMap[printPermitOrder.assignedCrewId]
+              : undefined;
+            return (
+              <>
+                <div className="print-avoid-break grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs border border-slate-200 rounded-lg p-3.5 bg-slate-50/70">
+                  <div className="space-y-1">
+                    <p className="text-slate-500">Orden de Trabajo y Sucursal</p>
+                    <p className="font-bold text-slate-900 text-sm">{printPermitOrder.title}</p>
+                    <p className="text-slate-700">
+                      {site ? `${site.name} (${site.venueType})` : printPermitOrder.siteId}
+                    </p>
+                    <p className="text-slate-500">{site?.address ?? 'Sin dirección'}</p>
+                  </div>
+                  <div className="sm:text-right space-y-1 font-mono tabular-nums">
+                    <p className="font-bold text-slate-900">
+                      {printPermitOrder.permit.permitNumber} · {printPermitOrder.permit.status}
+                    </p>
+                    <p>Ventana: {printPermitOrder.permit.scheduledWindow}</p>
+                    <p className="font-sans">
+                      Supervisor local: {printPermitOrder.permit.siteSupervisor || 'Por confirmar'}
+                    </p>
+                    <p className="font-sans">
+                      Cuadrilla:{' '}
+                      {crew
+                        ? `${crew.name} (${crew.leadName} · ${crew.vehiclePlate})`
+                        : 'Por asignar'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="print-avoid-break text-xs">
+                  <span className="font-semibold text-slate-600">Riesgos / trabajos especiales: </span>
+                  <span className="text-slate-900">
+                    {printPermitOrder.permit.workTypeTags.join(' · ') || 'Mantención general'}
+                  </span>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b-2 border-slate-800 text-[11px] uppercase tracking-wider text-slate-600">
+                        <th className="py-2 pr-2 w-10">N°</th>
+                        <th className="py-2 px-2">Requisito de Seguridad Obligatorio</th>
+                        <th className="py-2 pl-2 text-center w-32">Cumplimiento</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {printPermitOrder.permit.checklist.map((item, idx) => (
+                        <tr key={item.id} className="print-avoid-break">
+                          <td className="py-2 pr-2 font-mono">{idx + 1}</td>
+                          <td className="py-2 px-2">{item.label}</td>
+                          <td className="py-2 pl-2 text-center font-mono font-semibold">
+                            {item.checked ? '[X] Verificado' : '[ ] Pendiente'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="print-avoid-break border border-slate-200 rounded-lg p-3.5 text-xs space-y-1 bg-slate-50/50">
+                  <p className="font-semibold text-slate-800">Observaciones y resolución:</p>
+                  <p className="text-slate-700">
+                    {printPermitOrder.permit.notes || 'Sin observaciones adicionales.'}
+                  </p>
+                  <p className="font-mono text-[11px] text-slate-600 pt-1">
+                    {printPermitOrder.permit.approvedAt
+                      ? `Aprobado el: ${printPermitOrder.permit.approvedAt}`
+                      : 'Pendiente de aprobación formal en sitio'}
+                  </p>
+                </div>
+
+                <div className="print-avoid-break grid grid-cols-2 gap-8 pt-8 text-center text-[11px] text-slate-600">
+                  <div className="border-t border-slate-400 pt-1.5">
+                    Supervisor del Local: {printPermitOrder.permit.siteSupervisor || '__________________'}
+                  </div>
+                  <div className="border-t border-slate-400 pt-1.5">
+                    Líder Cuadrilla: {crew?.leadName ?? '__________________'}
+                  </div>
+                </div>
+              </>
+            );
+          })()}
+        </PrintableDocumentModal>
       )}
     </div>
   );

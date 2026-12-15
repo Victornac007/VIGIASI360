@@ -55,6 +55,7 @@ import { formatCurtainSpecsSummary } from '../utils/montelecConfigEngine';
 import {
   findActiveWorkOrderForAsset,
   matchAssetByQrCode,
+  matchToolByQrCode,
 } from '../utils/qrAssetEngine';
 import { PWAInstallButton } from './PWAInstallButton';
 import { QrCameraScanner } from './QrCameraScanner';
@@ -161,6 +162,8 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
   >({});
   const [issueItem, setIssueItem] = useState<FixedInventoryItem | null>(null);
   const [issueNote, setIssueNote] = useState('');
+  const [qrReturnTargetTool, setQrReturnTargetTool] = useState<WorkshopTool | null>(null);
+  const [qrReturnError, setQrReturnError] = useState<string | null>(null);
 
   const siteMap = useMemo(() => new Map(sites.map((s) => [s.id, s])), [sites]);
   const reportByOrderId = useMemo(
@@ -303,11 +306,32 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
     setPendingToolsAlert(null);
   };
 
-  const handleQuickReturnTool = (tool: WorkshopTool) => {
+  const handleQuickReturnTool = (tool: WorkshopTool, notes?: string) => {
     if (!onReturnToolToWorkshop) return;
     const condition = toolConditionById[tool.id] ?? 'Óptimo';
-    const res = onReturnToolToWorkshop(tool, condition);
+    const res = onReturnToolToWorkshop(tool, condition, notes);
     setFeedback(res.message);
+  };
+
+  const handleQrToolReturnDetected = (raw: string) => {
+    if (!qrReturnTargetTool) return;
+    const cleaned = raw.trim();
+    const matched = matchToolByQrCode(tools, cleaned);
+    const isMatch =
+      (matched && matched.id === qrReturnTargetTool.id) ||
+      cleaned.toUpperCase() === qrReturnTargetTool.qrCode.toUpperCase();
+    if (!isMatch) {
+      setQrReturnError(
+        `El código "${cleaned}" no corresponde a ${qrReturnTargetTool.qrCode} (${qrReturnTargetTool.name}). Escanea la etiqueta correcta.`
+      );
+      return;
+    }
+    handleQuickReturnTool(
+      qrReturnTargetTool,
+      `Retorno validado mediante escaneo físico de código QR (${qrReturnTargetTool.qrCode}) por ${operario.displayName}.`
+    );
+    setQrReturnTargetTool(null);
+    setQrReturnError(null);
   };
 
   const handleSubmitFixedIssue = (e: React.FormEvent) => {
@@ -828,6 +852,26 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
             </div>
           )}
 
+        {fixedKitSummary.attentionCount > 0 && (
+          <div
+            role="alert"
+            className="p-3.5 rounded-2xl bg-red-50 border border-red-200 flex items-start gap-3 text-xs text-red-950"
+          >
+            <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="space-y-0.5">
+              <p className="font-bold">
+                Kit fijo con alerta: {fixedKitSummary.attentionCount}{' '}
+                {fixedKitSummary.attentionCount === 1
+                  ? 'ítem en estado "Reposición Requerida"'
+                  : 'ítems en estado "Reposición Requerida"'}
+              </p>
+              <p className="text-red-900">
+                Coordina el recambio en bodega antes de iniciar trabajos críticos o reporta novedad directamente en tu listado inferior.
+              </p>
+            </div>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* Panel 1: Temporary Workshop Tools in Custody */}
           <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
@@ -917,14 +961,27 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
                           <option value="Requiere Revisión">Requiere Revisión</option>
                         </select>
 
-                        <button
-                          type="button"
-                          onClick={() => handleQuickReturnTool(item.tool)}
-                          className="min-h-[38px] px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                          Devolver al taller
-                        </button>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setQrReturnError(null);
+                              setQrReturnTargetTool(item.tool);
+                            }}
+                            className="min-h-[38px] px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                          >
+                            <ScanLine className="w-3.5 h-3.5" aria-hidden="true" />
+                            Devolver por QR
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleQuickReturnTool(item.tool)}
+                            className="min-h-[38px] px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                            Devolver al taller
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1315,14 +1372,27 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
                           <option value="Requiere Revisión">Requiere Revisión</option>
                         </select>
 
-                        <button
-                          type="button"
-                          onClick={() => handleQuickReturnTool(item.tool)}
-                          className="min-h-[38px] px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                          Confirmar retorno al taller
-                        </button>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setQrReturnError(null);
+                              setQrReturnTargetTool(item.tool);
+                            }}
+                            className="min-h-[38px] px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                          >
+                            <ScanLine className="w-3.5 h-3.5" aria-hidden="true" />
+                            Devolver por QR
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleQuickReturnTool(item.tool)}
+                            className="min-h-[38px] px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                            Confirmar retorno
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1414,6 +1484,26 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
             </div>
           </form>
         </div>
+      )}
+
+      {qrReturnTargetTool && (
+        <QrCameraScanner
+          title={`Confirmar retorno QR — ${qrReturnTargetTool.qrCode}`}
+          subtitle={`Escanea la etiqueta física de "${qrReturnTargetTool.name}" para validar su devolución en taller.`}
+          placeholder={`Ej. ${qrReturnTargetTool.qrCode}`}
+          errorMessage={qrReturnError}
+          onClearError={() => setQrReturnError(null)}
+          onDetected={handleQrToolReturnDetected}
+          onClose={() => {
+            setQrReturnTargetTool(null);
+            setQrReturnError(null);
+          }}
+          quickOptions={tools.slice(0, 8).map((t) => ({
+            code: t.qrCode,
+            label: t.name,
+            sublabel: t.id === qrReturnTargetTool.id ? 'Etiqueta esperada' : t.status,
+          }))}
+        />
       )}
     </div>
   );

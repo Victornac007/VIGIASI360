@@ -1,7 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { CheckSquare, Printer, QrCode, Square, Wrench, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { CheckSquare, Download, Printer, QrCode, Square, Wrench, X } from 'lucide-react';
 import type { ClientAccount, SiteAsset, SiteLocation } from '../types/logistics';
 import { buildPrintableQrLabels } from '../utils/qrAssetEngine';
+import { createAssetQrLabelsPdfDocument } from '../utils/fieldReportPdfEngine';
+import { downloadPdfDocument } from '../utils/reportingExportEngine';
 import { QrCodeMatrix } from './QrCodeMatrix';
 
 interface QrLabelPrintModalProps {
@@ -53,7 +56,19 @@ export const QrLabelPrintModal: React.FC<QrLabelPrintModalProps> = ({
   const selectAll = () => setSelectedIds(new Set(assets.map((a) => a.id)));
   const clearAll = () => setSelectedIds(new Set());
 
-  return (
+  const handleDownloadPdf = () => {
+    const selectedAssets = assets.filter((a) => selectedIds.has(a.id));
+    if (selectedAssets.length === 0) return;
+    const pdfDoc = createAssetQrLabelsPdfDocument({
+      companyName,
+      assets: selectedAssets,
+      sites,
+      density: layout,
+    });
+    downloadPdfDocument(`etiquetas-qr-activos-${selectedAssets.length}.pdf`, pdfDoc);
+  };
+
+  const modalContent = (
     <div
       className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 print-modal-backdrop"
       role="dialog"
@@ -75,15 +90,24 @@ export const QrLabelPrintModal: React.FC<QrLabelPrintModalProps> = ({
               Códigos QR reales escaneables desde cámara móvil para pegar en guías, tableros o motores.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={visibleLabels.length === 0}
               onClick={() => window.print()}
-              className="min-h-[42px] px-4 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-2 cursor-pointer"
+              className="min-h-[42px] px-3.5 py-2 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-800 text-xs font-semibold rounded-xl inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
             >
               <Printer className="w-4 h-4" aria-hidden="true" />
-              Imprimir {visibleLabels.length} etiqueta{visibleLabels.length === 1 ? '' : 's'}
+              Imprimir ({visibleLabels.length})
+            </button>
+            <button
+              type="button"
+              disabled={visibleLabels.length === 0}
+              onClick={handleDownloadPdf}
+              className="min-h-[42px] px-4 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+            >
+              <Download className="w-4 h-4" aria-hidden="true" />
+              Descargar .PDF
             </button>
             <button
               type="button"
@@ -257,4 +281,6 @@ export const QrLabelPrintModal: React.FC<QrLabelPrintModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };

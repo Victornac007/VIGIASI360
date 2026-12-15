@@ -164,6 +164,7 @@ export function createEmptyOperationsState(companyId = 'default'): OperationsSta
     invoices: [],
     expenses: [],
     spareParts: [],
+    sparePartMovements: [],
     purchaseOrders: [],
     users: [],
     invitations: [],

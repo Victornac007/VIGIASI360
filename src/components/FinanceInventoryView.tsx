@@ -5,10 +5,12 @@ import {
   CheckCircle2,
   Download,
   FileText,
+  History,
   Mail,
   Minus,
   Package,
   Plus,
+  Printer,
   Receipt,
   Send,
   ShieldAlert,
@@ -29,6 +31,8 @@ import type {
   PurchaseOrderRecord,
   SiteLocation,
   SparePartItem,
+  SparePartMovement,
+  SparePartMovementType,
   TechnicalClosureStage,
   WorkOrder,
 } from '../types/logistics';
@@ -49,7 +53,20 @@ import {
   buildProfitabilityCsv,
   calculateCompanyProfitability,
 } from '../utils/profitabilityEngine';
+import {
+  createInvoicePdfDocument,
+  createProfitabilityPdfDocument,
+  createPurchaseOrderPdfDocument,
+  downloadCsvFile,
+  downloadPdfDocument,
+} from '../utils/reportingExportEngine';
+import {
+  buildKardexCsv,
+  createKardexPdfDocument,
+  KARDEX_MOVEMENT_LABELS,
+} from '../utils/fieldReportPdfEngine';
 import { REFERENCE_DATE_ISO } from '../data/seedData';
+import { PrintableDocumentModal } from './PrintableDocumentModal';
 
 interface FinanceInventoryViewProps {
   company: CompanyProfile | null;
@@ -58,6 +75,7 @@ interface FinanceInventoryViewProps {
   invoices: InvoiceRecord[];
   expenses: ExpenseRecord[];
   spareParts: SparePartItem[];
+  sparePartMovements?: SparePartMovement[];
   purchaseOrders: PurchaseOrderRecord[];
   workOrders: WorkOrder[];
   sites: SiteLocation[];
@@ -106,6 +124,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
   invoices,
   expenses,
   spareParts,
+  sparePartMovements = [],
   purchaseOrders,
   workOrders,
   sites,
@@ -127,8 +146,11 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
   const fmtMoney = (n: number) => formatCompanyCurrency(n, currency);
 
   const [activeSubTab, setActiveSubTab] = useState<
-    'cierres' | 'rentabilidad' | 'facturas' | 'gastos' | 'repuestos' | 'ordenes_compra'
+    'cierres' | 'rentabilidad' | 'facturas' | 'gastos' | 'repuestos' | 'kardex' | 'ordenes_compra'
   >('cierres');
+  const [kardexTypeFilter, setKardexTypeFilter] = useState<'todos' | SparePartMovementType>('todos');
+  const [kardexPartFilter, setKardexPartFilter] = useState<string>('todos');
+  const [kardexSearch, setKardexSearch] = useState('');
   const [closureFilter, setClosureFilter] = useState<ClosureFilter>('todas');
   const [profitabilityFilter, setProfitabilityFilter] = useState<
     'todas' | 'facturadas' | 'alerta_margen'
@@ -137,6 +159,13 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
   const [showExpenseModal, setShowExpenseModal] = useState(false);
   const [showPartModal, setShowPartModal] = useState(false);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+  const [printDocument, setPrintDocument] = useState<
+    | { kind: 'profitability' }
+    | { kind: 'invoice'; invoice: InvoiceRecord }
+    | { kind: 'po'; po: PurchaseOrderRecord }
+    | { kind: 'kardex' }
+    | null
+  >(null);
 
   // Invoice form
   const [invWoId, setInvWoId] = useState(workOrders[0]?.id ?? '');
@@ -229,6 +258,51 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
       return true;
     });
   }, [profitability.rows, profitabilityFilter]);
+
+  const filteredKardexMovements = useMemo(() => {
+    const q = kardexSearch.trim().toLowerCase();
+    return [...sparePartMovements]
+      .filter((m) => {
+        if (kardexTypeFilter !== 'todos' && m.type !== kardexTypeFilter) return false;
+        if (kardexPartFilter !== 'todos' && m.sparePartId !== kardexPartFilter) return false;
+        if (!q) return true;
+        return (
+          m.sku.toLowerCase().includes(q) ||
+          m.partName.toLowerCase().includes(q) ||
+          m.technicianName.toLowerCase().includes(q) ||
+          (m.workOrderCode?.toLowerCase().includes(q) ?? false) ||
+          (m.otFolio?.toLowerCase().includes(q) ?? false) ||
+          (m.purchaseOrderNumber?.toLowerCase().includes(q) ?? false) ||
+          (m.notes?.toLowerCase().includes(q) ?? false)
+        );
+      })
+      .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+  }, [sparePartMovements, kardexTypeFilter, kardexPartFilter, kardexSearch]);
+
+  const kardexTotals = useMemo(() => {
+    let entries = 0;
+    let exits = 0;
+    let totalValue = 0;
+    for (const m of filteredKardexMovements) {
+      if (m.quantityDelta > 0) entries += m.quantityDelta;
+      else exits += Math.abs(m.quantityDelta);
+      totalValue += Math.abs(m.quantityDelta) * m.unitCost;
+    }
+    return { entries, exits, totalValue };
+  }, [filteredKardexMovements]);
+
+  const kardexFilterLabel = useMemo(() => {
+    const parts: string[] = [];
+    parts.push(
+      kardexTypeFilter === 'todos' ? 'Todos los tipos' : KARDEX_MOVEMENT_LABELS[kardexTypeFilter]
+    );
+    if (kardexPartFilter !== 'todos') {
+      const sp = spareParts.find((p) => p.id === kardexPartFilter);
+      if (sp) parts.push(`${sp.sku} (${sp.name})`);
+    }
+    if (kardexSearch.trim()) parts.push(`Búsqueda: "${kardexSearch.trim()}"`);
+    return parts.join(' · ');
+  }, [kardexTypeFilter, kardexPartFilter, kardexSearch, spareParts]);
 
   const closureRows = useMemo(() => {
     const stageWeight: Record<TechnicalClosureStage, number> = {
@@ -333,6 +407,76 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
     URL.revokeObjectURL(url);
     setFeedbackMsg(
       `CSV contable exportado (${filteredProfitabilityRows.length} ${filteredProfitabilityRows.length === 1 ? 'OT' : 'OTs'}).`
+    );
+  };
+
+  const profitabilityFilterLabel =
+    profitabilityFilter === 'todas'
+      ? 'Todas las OT'
+      : profitabilityFilter === 'facturadas'
+      ? 'Solo facturadas'
+      : 'Margen bajo / negativo';
+
+  const handleDownloadProfitabilityPdf = () => {
+    const doc = createProfitabilityPdfDocument({
+      companyName: company?.name ?? 'VigiaOps',
+      rows: filteredProfitabilityRows,
+      summary: profitability.summary,
+      filterLabel: profitabilityFilterLabel,
+      currency,
+    });
+    const prefix = (company?.codePrefix ?? 'VIGIA').toLowerCase();
+    downloadPdfDocument(`rentabilidad-ot-${prefix}-${REFERENCE_DATE_ISO}.pdf`, doc);
+    setFeedbackMsg(
+      `PDF de rentabilidad descargado (${filteredProfitabilityRows.length} ${filteredProfitabilityRows.length === 1 ? 'OT' : 'OTs'}).`
+    );
+  };
+
+  const handleDownloadInvoicePdf = (invoice: InvoiceRecord) => {
+    const doc = createInvoicePdfDocument({
+      companyName: company?.name ?? 'VigiaOps',
+      invoice,
+      currency,
+    });
+    const safeNum = invoice.number.replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase();
+    downloadPdfDocument(`factura-${safeNum}.pdf`, doc);
+    setFeedbackMsg(`PDF de factura ${invoice.number} descargado.`);
+  };
+
+  const handleDownloadPurchaseOrderPdf = (po: PurchaseOrderRecord) => {
+    const doc = createPurchaseOrderPdfDocument({
+      companyName: company?.name ?? 'VigiaOps',
+      po,
+      currency,
+    });
+    const safeNum = po.poNumber.replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase();
+    downloadPdfDocument(`orden-compra-${safeNum}.pdf`, doc);
+    setFeedbackMsg(`PDF de orden de compra ${po.poNumber} descargado.`);
+  };
+
+  const handleExportKardexCsv = () => {
+    const csv = buildKardexCsv({
+      companyName: company?.name ?? 'VigiaOps',
+      movements: filteredKardexMovements,
+    });
+    const prefix = (company?.codePrefix ?? 'VIGIA').toLowerCase();
+    downloadCsvFile(`kardex-repuestos-${prefix}-${REFERENCE_DATE_ISO}.csv`, csv);
+    setFeedbackMsg(
+      `Kardex CSV exportado (${filteredKardexMovements.length} movimientos).`
+    );
+  };
+
+  const handleDownloadKardexPdf = () => {
+    const doc = createKardexPdfDocument({
+      companyName: company?.name ?? 'VigiaOps',
+      currency,
+      movements: filteredKardexMovements,
+      filterLabel: kardexFilterLabel,
+    });
+    const prefix = (company?.codePrefix ?? 'VIGIA').toLowerCase();
+    downloadPdfDocument(`kardex-repuestos-${prefix}-${REFERENCE_DATE_ISO}.pdf`, doc);
+    setFeedbackMsg(
+      `Kardex PDF descargado (${filteredKardexMovements.length} movimientos).`
     );
   };
 
@@ -541,6 +685,20 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
             <button
               type="button"
               role="tab"
+              aria-selected={activeSubTab === 'kardex'}
+              onClick={() => setActiveSubTab('kardex')}
+              className={`min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                activeSubTab === 'kardex'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <History className="w-4 h-4" aria-hidden="true" />
+              Kardex de Stock ({sparePartMovements.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={activeSubTab === 'ordenes_compra'}
               onClick={() => setActiveSubTab('ordenes_compra')}
               className={`min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
@@ -556,14 +714,24 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
 
           <div className="shrink-0">
             {activeSubTab === 'rentabilidad' && (
-              <button
-                type="button"
-                onClick={handleExportProfitabilityCsv}
-                className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-              >
-                <Download className="w-4 h-4" aria-hidden="true" />
-                Exportar CSV contable
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPrintDocument({ kind: 'profitability' })}
+                  className="min-h-[44px] px-3.5 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <Printer className="w-4 h-4" aria-hidden="true" />
+                  Imprimir / PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportProfitabilityCsv}
+                  className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <Download className="w-4 h-4" aria-hidden="true" />
+                  Exportar CSV contable
+                </button>
+              </div>
             )}
             {activeSubTab === 'facturas' && (
               <button
@@ -600,6 +768,26 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                 <Plus className="w-4 h-4" aria-hidden="true" />
                 Nuevo repuesto
               </button>
+            )}
+            {activeSubTab === 'kardex' && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPrintDocument({ kind: 'kardex' })}
+                  className="min-h-[44px] px-3.5 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <Printer className="w-4 h-4" aria-hidden="true" />
+                  Imprimir / PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportKardexCsv}
+                  className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <Download className="w-4 h-4" aria-hidden="true" />
+                  Exportar CSV
+                </button>
+              </div>
             )}
           </div>
         </div>
@@ -1085,23 +1273,34 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                         {fmtMoney(totals.total)}
                       </p>
                     </div>
-                    {inv.status !== 'Pagada' ? (
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => {
-                          onUpdateInvoiceStatus(inv.id, 'Pagada');
-                          setFeedbackMsg(`Factura ${inv.number} marcada como pagada.`);
-                        }}
-                        className="min-h-[44px] px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap"
+                        onClick={() => setPrintDocument({ kind: 'invoice', invoice: inv })}
+                        aria-label={`Imprimir o descargar PDF de factura ${inv.number}`}
+                        className="min-h-[44px] px-3 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                       >
-                        <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        Marcar pagada
+                        <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                        Imprimir / PDF
                       </button>
-                    ) : (
-                      <span className="text-xs font-semibold text-emerald-700 px-3 py-2">
-                        Cobro conciliado
-                      </span>
-                    )}
+                      {inv.status !== 'Pagada' ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onUpdateInvoiceStatus(inv.id, 'Pagada');
+                            setFeedbackMsg(`Factura ${inv.number} marcada como pagada.`);
+                          }}
+                          className="min-h-[44px] px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          Marcar pagada
+                        </button>
+                      ) : (
+                        <span className="text-xs font-semibold text-emerald-700 px-3 py-2">
+                          Cobro conciliado
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
@@ -1334,6 +1533,15 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setPrintDocument({ kind: 'po', po })}
+                        aria-label={`Imprimir o descargar PDF de orden de compra ${po.poNumber}`}
+                        className="min-h-[44px] px-3 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                        Imprimir / PDF
+                      </button>
                       {po.status === 'emitida' ? (
                         <>
                           <button
@@ -1372,6 +1580,162 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                   </article>
                 );
               })
+            )}
+          </div>
+        )}
+
+        {/* Sub-tab: Kardex de Stock (Historial de Movimientos de Repuestos) */}
+        {activeSubTab === 'kardex' && (
+          <div className="p-4 sm:p-5 space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <input
+                type="search"
+                value={kardexSearch}
+                onChange={(e) => setKardexSearch(e.target.value)}
+                placeholder="Buscar por SKU, OT, OC, técnico o detalle..."
+                aria-label="Buscar en Kardex de repuestos"
+                className="min-h-[42px] px-3.5 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white"
+              />
+              <select
+                aria-label="Filtrar por tipo de movimiento"
+                value={kardexTypeFilter}
+                onChange={(e) => setKardexTypeFilter(e.target.value as 'todos' | SparePartMovementType)}
+                className="min-h-[42px] px-3 py-2 text-xs sm:text-sm bg-white border border-slate-200 rounded-xl"
+              >
+                <option value="todos">Todos los tipos de movimiento</option>
+                <option value="salida_ot">Salida a OT (Consumo en terreno)</option>
+                <option value="devolucion_ot">Devolución desde OT</option>
+                <option value="entrada_oc">Entrada por OC Proveedor</option>
+                <option value="ajuste_manual">Ajuste Manual en Bodega</option>
+              </select>
+              <select
+                aria-label="Filtrar por repuesto SKU"
+                value={kardexPartFilter}
+                onChange={(e) => setKardexPartFilter(e.target.value)}
+                className="min-h-[42px] px-3 py-2 text-xs sm:text-sm bg-white border border-slate-200 rounded-xl"
+              >
+                <option value="todos">Todos los repuestos ({spareParts.length})</option>
+                {spareParts.map((sp) => (
+                  <option key={sp.id} value={sp.id}>
+                    {sp.sku} — {sp.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="border border-slate-200 rounded-xl p-3 bg-slate-50/70">
+                <p className="text-[11px] font-medium text-slate-500">Movimientos</p>
+                <p className="text-lg font-bold text-slate-900 font-mono tabular-nums mt-0.5">
+                  {filteredKardexMovements.length}
+                </p>
+              </div>
+              <div className="border border-slate-200 rounded-xl p-3 bg-slate-50/70">
+                <p className="text-[11px] font-medium text-slate-500">Entradas (+)</p>
+                <p className="text-lg font-bold text-emerald-700 font-mono tabular-nums mt-0.5">
+                  +{kardexTotals.entries} und
+                </p>
+              </div>
+              <div className="border border-slate-200 rounded-xl p-3 bg-slate-50/70">
+                <p className="text-[11px] font-medium text-slate-500">Salidas (-)</p>
+                <p className="text-lg font-bold text-red-700 font-mono tabular-nums mt-0.5">
+                  -{kardexTotals.exits} und
+                </p>
+              </div>
+              <div className="border border-slate-200 rounded-xl p-3 bg-slate-50/70">
+                <p className="text-[11px] font-medium text-slate-500">Volumen valorizado</p>
+                <p className="text-lg font-bold text-slate-900 font-mono tabular-nums mt-0.5">
+                  {fmtMoney(kardexTotals.totalValue)}
+                </p>
+              </div>
+            </div>
+
+            {filteredKardexMovements.length === 0 ? (
+              <div className="p-8 border border-dashed border-slate-200 rounded-2xl text-center text-xs text-slate-500">
+                No hay movimientos de inventario registrados para el filtro seleccionado. Cada consumo en Planilla/OT, recepción de OC o ajuste manual aparecerá aquí automáticamente.
+              </div>
+            ) : (
+              <>
+                <div className="hidden md:block overflow-x-auto border border-slate-200 rounded-xl">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                        <th className="py-2.5 pl-4 pr-2">Fecha</th>
+                        <th className="py-2.5 px-2">Tipo</th>
+                        <th className="py-2.5 px-2">SKU / Repuesto</th>
+                        <th className="py-2.5 px-2 text-right">Var.</th>
+                        <th className="py-2.5 px-2 text-right">Saldo</th>
+                        <th className="py-2.5 px-2 text-right">Valorizado</th>
+                        <th className="py-2.5 px-2">Referencia OT / OC</th>
+                        <th className="py-2.5 pl-2 pr-4">Responsable y Detalle</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredKardexMovements.map((m) => (
+                        <tr key={m.id} className="hover:bg-slate-50/60">
+                          <td className="py-2.5 pl-4 pr-2 font-mono text-slate-600 tabular-nums whitespace-nowrap">
+                            {m.date}
+                          </td>
+                          <td className="py-2.5 px-2 font-semibold text-slate-800 whitespace-nowrap">
+                            {KARDEX_MOVEMENT_LABELS[m.type]}
+                          </td>
+                          <td className="py-2.5 px-2">
+                            <p className="font-mono font-semibold text-slate-900">{m.sku}</p>
+                            <p className="text-[11px] text-slate-600">{m.partName}</p>
+                          </td>
+                          <td
+                            className={`py-2.5 px-2 text-right font-mono font-bold tabular-nums whitespace-nowrap ${
+                              m.quantityDelta > 0 ? 'text-emerald-700' : 'text-red-700'
+                            }`}
+                          >
+                            {m.quantityDelta > 0 ? `+${m.quantityDelta}` : m.quantityDelta}
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-mono font-semibold text-slate-900 tabular-nums">
+                            {m.resultingStock}
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-mono text-slate-700 tabular-nums whitespace-nowrap">
+                            {fmtMoney(Math.abs(m.quantityDelta) * m.unitCost)}
+                          </td>
+                          <td className="py-2.5 px-2 font-mono text-slate-800 whitespace-nowrap">
+                            {m.otFolio ? `OT N° ${m.otFolio}` : m.purchaseOrderNumber || m.workOrderCode || '—'}
+                          </td>
+                          <td className="py-2.5 pl-2 pr-4">
+                            <p className="font-medium text-slate-900">{m.technicianName}</p>
+                            {m.notes && <p className="text-[11px] text-slate-500">{m.notes}</p>}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Mobile Kardex Cards */}
+                <div className="md:hidden divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                  {filteredKardexMovements.map((m) => (
+                    <div key={m.id} className="p-3.5 bg-white space-y-1.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-semibold text-slate-900">
+                          {m.sku} · {m.date}
+                        </span>
+                        <span
+                          className={`font-mono font-bold tabular-nums ${
+                            m.quantityDelta > 0 ? 'text-emerald-700' : 'text-red-700'
+                          }`}
+                        >
+                          {m.quantityDelta > 0 ? `+${m.quantityDelta}` : m.quantityDelta} (Saldo {m.resultingStock})
+                        </span>
+                      </div>
+                      <p className="font-semibold text-slate-900">{m.partName}</p>
+                      <p className="text-slate-600">
+                        {KARDEX_MOVEMENT_LABELS[m.type]} ·{' '}
+                        {m.otFolio ? `OT N° ${m.otFolio}` : m.purchaseOrderNumber || m.workOrderCode || 'Bodega'} ·{' '}
+                        {m.technicianName}
+                      </p>
+                      {m.notes && <p className="text-[11px] text-slate-500">{m.notes}</p>}
+                    </div>
+                  ))}
+                </div>
+              </>
             )}
           </div>
         )}
@@ -1726,6 +2090,331 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
             </form>
           </div>
         </div>
+      )}
+
+      {/* Printable Financial Document Modal (Profitability / Invoice / Purchase Order) */}
+      {printDocument?.kind === 'profitability' && (
+        <PrintableDocumentModal
+          title="Reporte de Rentabilidad por Orden de Trabajo"
+          subtitle={`Filtro: ${profitabilityFilterLabel} · Moneda: ${currency} · ${filteredProfitabilityRows.length} OT(s)`}
+          companyName={company?.name ?? 'VigiaOps'}
+          onDownloadPdf={handleDownloadProfitabilityPdf}
+          onClose={() => setPrintDocument(null)}
+        >
+          <div className="print-avoid-break grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="border border-slate-200 rounded-lg p-3">
+              <p className="text-[11px] text-slate-500">Ingreso neto cartera</p>
+              <p className="text-base font-bold font-mono tabular-nums">
+                {fmtMoney(profitability.summary.totalRevenueNet)}
+              </p>
+            </div>
+            <div className="border border-slate-200 rounded-lg p-3">
+              <p className="text-[11px] text-slate-500">Mano de obra + Repuestos</p>
+              <p className="text-base font-bold font-mono tabular-nums">
+                {fmtMoney(profitability.summary.totalLaborCost + profitability.summary.totalPartsCost)}
+              </p>
+            </div>
+            <div className="border border-slate-200 rounded-lg p-3">
+              <p className="text-[11px] text-slate-500">Gastos aprobados</p>
+              <p className="text-base font-bold font-mono tabular-nums">
+                {fmtMoney(profitability.summary.totalDirectExpenses)}
+              </p>
+            </div>
+            <div className="border border-slate-200 rounded-lg p-3">
+              <p className="text-[11px] text-slate-500">Margen operativo</p>
+              <p className="text-base font-bold font-mono tabular-nums">
+                {fmtMoney(profitability.summary.totalMargin)} ({profitability.summary.avgMarginPercent}%)
+              </p>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b-2 border-slate-800 text-[11px] uppercase tracking-wider text-slate-600">
+                  <th className="py-2 pr-2">OT / Folio</th>
+                  <th className="py-2 px-2">Cliente y Sucursal</th>
+                  <th className="py-2 px-2">Facturación</th>
+                  <th className="py-2 px-2 text-right">Neto</th>
+                  <th className="py-2 px-2 text-right">MO</th>
+                  <th className="py-2 px-2 text-right">Repuestos</th>
+                  <th className="py-2 px-2 text-right">Gastos OT</th>
+                  <th className="py-2 px-2 text-right">Costo Total</th>
+                  <th className="py-2 pl-2 text-right">Margen</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 font-mono tabular-nums">
+                {filteredProfitabilityRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="py-6 text-center font-sans text-slate-500">
+                      No hay órdenes en el filtro actual.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredProfitabilityRows.map((row) => (
+                    <tr key={row.workOrderId} className="print-avoid-break">
+                      <td className="py-2 pr-2 font-semibold text-slate-900">
+                        {row.code}
+                        {row.otFolio ? ` · ${row.otFolio}` : ''}
+                      </td>
+                      <td className="py-2 px-2 font-sans">
+                        <p className="font-medium text-slate-900">{row.clientName}</p>
+                        <p className="text-[11px] text-slate-500">{row.siteName}</p>
+                      </td>
+                      <td className="py-2 px-2 font-sans text-[11px]">
+                        {row.invoiceNumber ? `${row.invoiceNumber} (${row.invoiceStatus})` : row.status}
+                      </td>
+                      <td className="py-2 px-2 text-right">{fmtMoney(row.revenueNet)}</td>
+                      <td className="py-2 px-2 text-right">{fmtMoney(row.laborCost)}</td>
+                      <td className="py-2 px-2 text-right">{fmtMoney(row.partsCost)}</td>
+                      <td className="py-2 px-2 text-right">{fmtMoney(row.directExpensesApproved)}</td>
+                      <td className="py-2 px-2 text-right">{fmtMoney(row.totalCost)}</td>
+                      <td className="py-2 pl-2 text-right font-bold">
+                        {fmtMoney(row.grossMargin)} ({row.marginPercent}%)
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </PrintableDocumentModal>
+      )}
+
+      {printDocument?.kind === 'invoice' && (
+        <PrintableDocumentModal
+          title={`Comprobante de Facturación · ${printDocument.invoice.number}`}
+          subtitle={`Cliente: ${printDocument.invoice.clientName} · Estado: ${printDocument.invoice.status}`}
+          companyName={company?.name ?? 'VigiaOps'}
+          documentCode={printDocument.invoice.number}
+          maxWidthClass="max-w-3xl"
+          onDownloadPdf={() => handleDownloadInvoicePdf(printDocument.invoice)}
+          onClose={() => setPrintDocument(null)}
+        >
+          {(() => {
+            const inv = printDocument.invoice;
+            const totals = calculateInvoiceTotals(inv);
+            return (
+              <>
+                <div className="print-avoid-break grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs border border-slate-200 rounded-lg p-3.5 bg-slate-50/70">
+                  <div>
+                    <p className="text-slate-500">Mandante / Cliente</p>
+                    <p className="font-bold text-slate-900 text-sm">{inv.clientName}</p>
+                  </div>
+                  <div className="sm:text-right font-mono tabular-nums">
+                    <p>Emisión: {inv.issueDate} · Vencimiento: {inv.dueDate}</p>
+                    <p>
+                      {inv.purchaseOrderNumber ? `OC: ${inv.purchaseOrderNumber}` : 'Sin OC'}
+                      {inv.otFolio ? ` · OT N° ${inv.otFolio}` : ''}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b-2 border-slate-800 text-[11px] uppercase tracking-wider text-slate-600">
+                        <th className="py-2 pr-2">N°</th>
+                        <th className="py-2 px-2">Descripción del ítem</th>
+                        <th className="py-2 px-2 text-right">Cant.</th>
+                        <th className="py-2 px-2 text-right">Precio Unit.</th>
+                        <th className="py-2 pl-2 text-right">Subtotal</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {inv.items.map((item, idx) => (
+                        <tr key={item.id} className="print-avoid-break">
+                          <td className="py-2 pr-2 font-mono">{idx + 1}</td>
+                          <td className="py-2 px-2">{item.description}</td>
+                          <td className="py-2 px-2 text-right font-mono tabular-nums">{item.qty}</td>
+                          <td className="py-2 px-2 text-right font-mono tabular-nums">
+                            {fmtMoney(item.unitPrice)}
+                          </td>
+                          <td className="py-2 pl-2 text-right font-mono tabular-nums font-semibold">
+                            {fmtMoney(item.qty * item.unitPrice)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="print-avoid-break flex justify-end">
+                  <div className="w-full sm:w-72 border border-slate-200 rounded-lg p-3.5 space-y-1.5 text-xs font-mono tabular-nums bg-slate-50">
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Subtotal Neto</span>
+                      <span>{fmtMoney(totals.subtotal)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">IVA ({Math.round(inv.taxRate * 100)}%)</span>
+                      <span>{fmtMoney(totals.tax)}</span>
+                    </div>
+                    <div className="flex justify-between pt-1.5 border-t border-slate-300 text-sm font-bold text-slate-900">
+                      <span>TOTAL FACTURA</span>
+                      <span>{fmtMoney(totals.total)}</span>
+                    </div>
+                  </div>
+                </div>
+              </>
+            );
+          })()}
+        </PrintableDocumentModal>
+      )}
+
+      {printDocument?.kind === 'po' && (
+        <PrintableDocumentModal
+          title={`Orden de Compra de Repuestos · ${printDocument.po.poNumber}`}
+          subtitle={`Proveedor: ${printDocument.po.supplierName} · Creada: ${printDocument.po.createdAt}`}
+          companyName={company?.name ?? 'VigiaOps'}
+          documentCode={printDocument.po.poNumber}
+          maxWidthClass="max-w-3xl"
+          onDownloadPdf={() => handleDownloadPurchaseOrderPdf(printDocument.po)}
+          onClose={() => setPrintDocument(null)}
+        >
+          {(() => {
+            const po = printDocument.po;
+            const statusText =
+              po.status === 'recibida'
+                ? `Recibida el ${po.receivedAt ?? ''}${po.receivedBy ? ` por ${po.receivedBy}` : ''}`
+                : po.status === 'cancelada'
+                ? 'Anulada'
+                : 'Emitida · Pendiente de recepción en bodega';
+            return (
+              <>
+                <div className="print-avoid-break grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs border border-slate-200 rounded-lg p-3.5 bg-slate-50/70">
+                  <div>
+                    <p className="text-slate-500">Proveedor</p>
+                    <p className="font-bold text-slate-900 text-sm">{po.supplierName}</p>
+                    {po.notes && <p className="text-slate-600 mt-1">{po.notes}</p>}
+                  </div>
+                  <div className="sm:text-right font-mono tabular-nums">
+                    <p className="font-semibold text-slate-900">{po.poNumber}</p>
+                    <p>Estado: {statusText}</p>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b-2 border-slate-800 text-[11px] uppercase tracking-wider text-slate-600">
+                        <th className="py-2 pr-2">SKU</th>
+                        <th className="py-2 px-2">Repuesto / Insumo</th>
+                        <th className="py-2 px-2 text-right">Cant.</th>
+                        <th className="py-2 px-2 text-right">Costo Unit.</th>
+                        <th className="py-2 pl-2 text-right">Subtotal</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {po.items.map((item, idx) => (
+                        <tr key={`${po.id}-${item.sparePartId}-${idx}`} className="print-avoid-break">
+                          <td className="py-2 pr-2 font-mono">{item.sku}</td>
+                          <td className="py-2 px-2">{item.name}</td>
+                          <td className="py-2 px-2 text-right font-mono tabular-nums">{item.qty}</td>
+                          <td className="py-2 px-2 text-right font-mono tabular-nums">
+                            {fmtMoney(item.unitCost)}
+                          </td>
+                          <td className="py-2 pl-2 text-right font-mono tabular-nums font-semibold">
+                            {fmtMoney(item.qty * item.unitCost)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="print-avoid-break flex justify-end">
+                  <div className="w-full sm:w-64 border border-slate-200 rounded-lg p-3.5 text-xs font-mono tabular-nums bg-slate-50 flex justify-between items-center font-bold text-slate-900">
+                    <span>TOTAL OC</span>
+                    <span className="text-sm">{fmtMoney(po.totalAmount)}</span>
+                  </div>
+                </div>
+
+                <div className="print-avoid-break grid grid-cols-2 gap-8 pt-8 text-center text-[11px] text-slate-600">
+                  <div className="border-t border-slate-400 pt-1.5">
+                    Autorización Compras / Administración
+                  </div>
+                  <div className="border-t border-slate-400 pt-1.5">
+                    Recepción Bodega{po.receivedBy ? `: ${po.receivedBy}` : ''}
+                  </div>
+                </div>
+              </>
+            );
+          })()}
+        </PrintableDocumentModal>
+      )}
+
+      {printDocument?.kind === 'kardex' && (
+        <PrintableDocumentModal
+          title="Kardex de Movimientos de Repuestos e Insumos"
+          subtitle={`${kardexFilterLabel} · ${filteredKardexMovements.length} movimiento(s)`}
+          companyName={company?.name ?? 'VigiaOps'}
+          onDownloadPdf={handleDownloadKardexPdf}
+          onClose={() => setPrintDocument(null)}
+        >
+          <div className="print-avoid-break grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="border border-slate-200 rounded-lg p-3">
+              <p className="text-[11px] text-slate-500">Movimientos</p>
+              <p className="text-base font-bold font-mono tabular-nums">{filteredKardexMovements.length}</p>
+            </div>
+            <div className="border border-slate-200 rounded-lg p-3">
+              <p className="text-[11px] text-slate-500">Entradas (+)</p>
+              <p className="text-base font-bold font-mono tabular-nums text-emerald-700">
+                +{kardexTotals.entries} und
+              </p>
+            </div>
+            <div className="border border-slate-200 rounded-lg p-3">
+              <p className="text-[11px] text-slate-500">Salidas (-)</p>
+              <p className="text-base font-bold font-mono tabular-nums text-red-700">
+                -{kardexTotals.exits} und
+              </p>
+            </div>
+            <div className="border border-slate-200 rounded-lg p-3">
+              <p className="text-[11px] text-slate-500">Volumen valorizado</p>
+              <p className="text-base font-bold font-mono tabular-nums">
+                {fmtMoney(kardexTotals.totalValue)}
+              </p>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b-2 border-slate-800 text-[11px] uppercase tracking-wider text-slate-600">
+                  <th className="py-2 pr-2">Fecha</th>
+                  <th className="py-2 px-2">Tipo</th>
+                  <th className="py-2 px-2">SKU</th>
+                  <th className="py-2 px-2">Repuesto</th>
+                  <th className="py-2 px-2 text-right">Var.</th>
+                  <th className="py-2 px-2 text-right">Saldo</th>
+                  <th className="py-2 px-2">Ref. OT / OC</th>
+                  <th className="py-2 pl-2">Responsable</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {filteredKardexMovements.map((m) => (
+                  <tr key={m.id} className="print-avoid-break">
+                    <td className="py-2 pr-2 font-mono tabular-nums">{m.date}</td>
+                    <td className="py-2 px-2">{KARDEX_MOVEMENT_LABELS[m.type]}</td>
+                    <td className="py-2 px-2 font-mono">{m.sku}</td>
+                    <td className="py-2 px-2">{m.partName}</td>
+                    <td
+                      className={`py-2 px-2 text-right font-mono font-bold tabular-nums ${
+                        m.quantityDelta > 0 ? 'text-emerald-700' : 'text-red-700'
+                      }`}
+                    >
+                      {m.quantityDelta > 0 ? `+${m.quantityDelta}` : m.quantityDelta}
+                    </td>
+                    <td className="py-2 px-2 text-right font-mono tabular-nums">{m.resultingStock}</td>
+                    <td className="py-2 px-2 font-mono">
+                      {m.otFolio ? `OT N° ${m.otFolio}` : m.purchaseOrderNumber || m.workOrderCode || '—'}
+                    </td>
+                    <td className="py-2 pl-2">{m.technicianName}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </PrintableDocumentModal>
       )}
     </div>
   );

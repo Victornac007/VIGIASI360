@@ -1,4 +1,9 @@
-import { SparePartItem, PurchaseOrderRecord, PurchaseOrderItem } from '../types/logistics';
+import {
+  SparePartItem,
+  SparePartMovement,
+  PurchaseOrderRecord,
+  PurchaseOrderItem,
+} from '../types/logistics';
 
 export function createLowStockPurchaseOrder(
   companyId: string,
@@ -40,22 +45,46 @@ export function receivePurchaseOrder(
   po: PurchaseOrderRecord,
   spareParts: SparePartItem[],
   userName: string
-): { updatedParts: SparePartItem[]; updatedPo: PurchaseOrderRecord } {
+): {
+  updatedParts: SparePartItem[];
+  updatedPo: PurchaseOrderRecord;
+  movements: SparePartMovement[];
+} {
+  const receivedDate = new Date().toISOString().split('T')[0];
+  const nowIso = new Date().toISOString();
+  const movements: SparePartMovement[] = [];
+
   const updatedParts = spareParts.map((part) => {
     const matchItem = po.items.find((i) => i.sparePartId === part.id);
     if (!matchItem) return part;
+    const nextStock = part.quantity + matchItem.qty;
+    movements.push({
+      id: `mov-po-${po.id}-${part.id}-${Date.now()}-${movements.length}`,
+      sparePartId: part.id,
+      sku: part.sku,
+      partName: part.name,
+      type: 'entrada_oc',
+      quantityDelta: matchItem.qty,
+      resultingStock: nextStock,
+      unitCost: part.unitCost,
+      date: receivedDate,
+      timestamp: nowIso,
+      purchaseOrderNumber: po.poNumber,
+      technicianName: userName,
+      notes: `Ingreso a bodega desde ${po.poNumber} (${po.supplierName})`,
+    });
     return {
       ...part,
-      quantity: part.quantity + matchItem.qty,
+      quantity: nextStock,
     };
   });
 
   const updatedPo: PurchaseOrderRecord = {
     ...po,
     status: 'recibida',
-    receivedAt: new Date().toISOString().split('T')[0],
+    receivedAt: receivedDate,
     receivedBy: userName,
   };
 
-  return { updatedParts, updatedPo };
+  return { updatedParts, updatedPo, movements };
 }

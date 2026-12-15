@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
   Camera,
   CheckCircle2,
+  Download,
   History,
   Plus,
   Printer,
@@ -30,6 +32,8 @@ import {
   buildPrintableToolQrLabels,
   matchToolByQrCode,
 } from '../utils/qrAssetEngine';
+import { createToolQrLabelsPdfDocument } from '../utils/fieldReportPdfEngine';
+import { downloadPdfDocument } from '../utils/reportingExportEngine';
 import { formatCompanyCurrency } from '../utils/technicalClosureEngine';
 import { REFERENCE_DATE_ISO } from '../data/seedData';
 import { QrCodeMatrix } from './QrCodeMatrix';
@@ -76,6 +80,8 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
   const [expandedToolId, setExpandedToolId] = useState<string | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [printToolIds, setPrintToolIds] = useState<string[] | null>(null);
+  const [qrReturnTargetTool, setQrReturnTargetTool] = useState<WorkshopTool | null>(null);
+  const [qrReturnError, setQrReturnError] = useState<string | null>(null);
 
   // Add tool form
   const [newName, setNewName] = useState('');
@@ -140,7 +146,7 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
     return tools.find((t) => t.qrCode.toUpperCase() === code) ?? null;
   }, [tools, qrInput]);
 
-  const handleQuickReturn = (tool: WorkshopTool) => {
+  const handleQuickReturn = (tool: WorkshopTool, notes?: string) => {
     const crew = tool.assignedCrewId ? crewMap[tool.assignedCrewId] : undefined;
     const res = onToolQrTransition({
       qrCode: tool.qrCode,
@@ -149,9 +155,53 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
       crewName: crew?.name ?? 'Recepción Taller',
       siteName: 'Taller Central',
       condition: 'Óptimo',
-      notes: 'Retorno verificado mediante escaneo QR en almacén.',
+      notes: notes ?? 'Retorno rápido registrado en almacén.',
     });
     setQrFeedback({ type: res.ok ? 'ok' : 'err', text: res.message });
+  };
+
+  const handleOpenQrVerifiedReturn = (tool: WorkshopTool) => {
+    setQrReturnError(null);
+    setQrReturnTargetTool(tool);
+  };
+
+  const handleQrVerifiedReturnDetected = (raw: string) => {
+    if (!qrReturnTargetTool) return;
+    const cleaned = raw.trim();
+    const matched = matchToolByQrCode(tools, cleaned);
+    const isExactMatch =
+      (matched && matched.id === qrReturnTargetTool.id) ||
+      cleaned.toUpperCase() === qrReturnTargetTool.qrCode.toUpperCase();
+
+    if (!isExactMatch) {
+      setQrReturnError(
+        `El código escaneado "${cleaned}" no coincide con ${qrReturnTargetTool.qrCode} (${qrReturnTargetTool.name}). Escanea la etiqueta correcta.`
+      );
+      return;
+    }
+
+    handleQuickReturn(
+      qrReturnTargetTool,
+      `Retorno confirmado mediante escaneo físico de código QR (${qrReturnTargetTool.qrCode}).`
+    );
+    setQrReturnTargetTool(null);
+    setQrReturnError(null);
+  };
+
+  const handleDownloadToolQrLabelsPdf = () => {
+    if (!printToolIds) return;
+    const printableTools = tools.filter((t) => printToolIds.includes(t.id));
+    if (printableTools.length === 0) return;
+    const pdfDoc = createToolQrLabelsPdfDocument({
+      companyName,
+      tools: printableTools,
+      density: 'standard',
+    });
+    downloadPdfDocument(`etiquetas-qr-herramientas-${printableTools.length}.pdf`, pdfDoc);
+    setQrFeedback({
+      type: 'ok',
+      text: `Pliego PDF con ${printableTools.length} etiqueta(s) QR de herramientas descargado.`,
+    });
   };
 
   const handleModalTransaction = (e: React.FormEvent) => {
@@ -315,14 +365,24 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
                       Custodia: {crew?.name ?? 'Sin asignar'} · Obra: {tool.assignedSiteName ?? 'N/A'} · Valor {fmtMoney(tool.replacementValue)}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleQuickReturn(tool)}
-                    className="min-h-[44px] px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                  >
-                    <ArrowDownLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                    Registrar retorno al taller
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenQrVerifiedReturn(tool)}
+                      className="min-h-[44px] px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                    >
+                      <ScanLine className="w-3.5 h-3.5" aria-hidden="true" />
+                      Devolver por QR
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleQuickReturn(tool)}
+                      className="min-h-[44px] px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                    >
+                      <ArrowDownLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                      Retorno rápido
+                    </button>
+                  </div>
                 </div>
               );
             })}
@@ -517,14 +577,24 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
                     </button>
 
                     {tool.status === 'En Obra' ? (
-                      <button
-                        type="button"
-                        onClick={() => handleQuickReturn(tool)}
-                        className="min-h-[40px] px-3.5 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap"
-                      >
-                        <ArrowDownLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                        Retornar al taller
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenQrVerifiedReturn(tool)}
+                          className="min-h-[40px] px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                        >
+                          <ScanLine className="w-3.5 h-3.5" aria-hidden="true" />
+                          Devolver por QR
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleQuickReturn(tool)}
+                          className="min-h-[40px] px-3.5 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                        >
+                          <ArrowDownLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                          Retornar al taller
+                        </button>
+                      </>
                     ) : (
                       <button
                         type="button"
@@ -532,7 +602,7 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
                           setQrInput(tool.qrCode);
                           setShowQrModal(true);
                         }}
-                        className="min-h-[40px] px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap"
+                        className="min-h-[40px] px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                       >
                         <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
                         Asignar a obra
@@ -872,77 +942,109 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
         />
       )}
 
-      {/* Printable Tool QR Labels Modal */}
-      {printToolIds && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 print-modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="tool-qr-print-title"
-        >
-          <div className="bg-white w-full sm:max-w-4xl max-h-[92vh] rounded-t-3xl sm:rounded-2xl border border-slate-200 flex flex-col overflow-hidden print-modal-shell">
-            <div className="no-print px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
-              <div>
-                <h2 id="tool-qr-print-title" className="text-base font-bold text-slate-900">
-                  Etiquetas QR para herramientas y equipos de taller
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Rótulos escaneables listos para adherir en maletines, soldadoras e instrumentos de medición.
-                </p>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="min-h-[40px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Printer className="w-4 h-4" aria-hidden="true" />
-                  Imprimir etiquetas
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPrintToolIds(null)}
-                  aria-label="Cerrar etiquetas QR de herramientas"
-                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl hover:bg-slate-100 cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-5 bg-slate-50 print-scroll-body">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {buildPrintableToolQrLabels(
-                  tools.filter((t) => printToolIds.includes(t.id)),
-                  crews,
-                  companyName,
-                  currency
-                ).map((lbl) => (
-                  <div
-                    key={lbl.toolId}
-                    className="bg-white border border-slate-300 rounded-xl p-4 flex items-center gap-4 print-avoid-break"
-                  >
-                    <QrCodeMatrix value={lbl.qrCode} size={84} className="shrink-0" />
-                    <div className="min-w-0 space-y-1">
-                      <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide truncate">
-                        {lbl.companyName} · {lbl.category}
-                      </p>
-                      <p className="font-mono text-sm font-bold text-slate-900">{lbl.qrCode}</p>
-                      <p className="text-xs font-semibold text-slate-900 line-clamp-2">
-                        {lbl.toolName}
-                      </p>
-                      <p className="text-[11px] font-mono text-slate-500 tabular-nums">
-                        Serie {lbl.serialNumber} · Rep. {lbl.replacementValueFormatted}
-                      </p>
-                      <p className="text-[11px] text-slate-600 truncate">{lbl.custodyLabel}</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
+      {qrReturnTargetTool && (
+        <QrCameraScanner
+          title={`Validar retorno por QR — ${qrReturnTargetTool.qrCode}`}
+          subtitle={`Escanea la etiqueta física de "${qrReturnTargetTool.name}" para confirmar su entrega sin errores en taller.`}
+          placeholder={`Ej. ${qrReturnTargetTool.qrCode}`}
+          errorMessage={qrReturnError}
+          onClearError={() => setQrReturnError(null)}
+          onDetected={handleQrVerifiedReturnDetected}
+          onClose={() => {
+            setQrReturnTargetTool(null);
+            setQrReturnError(null);
+          }}
+          quickOptions={tools.slice(0, 8).map((t) => ({
+            code: t.qrCode,
+            label: t.name,
+            sublabel: t.id === qrReturnTargetTool.id ? 'Etiqueta esperada' : t.status,
+          }))}
+        />
       )}
+
+      {/* Printable Tool QR Labels Modal (mounted in document.body for clean print isolation) */}
+      {printToolIds &&
+        (() => {
+          const modalNode = (
+            <div
+              className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 print-modal-backdrop"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="tool-qr-print-title"
+            >
+              <div className="bg-white w-full sm:max-w-4xl max-h-[92vh] rounded-t-3xl sm:rounded-2xl border border-slate-200 flex flex-col overflow-hidden print-modal-shell">
+                <div className="no-print px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 id="tool-qr-print-title" className="text-base font-bold text-slate-900">
+                      Etiquetas QR para herramientas y equipos de taller
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Rótulos escaneables listos para adherir en maletines, soldadoras e instrumentos de medición.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => window.print()}
+                      className="min-h-[40px] px-3.5 py-2 border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                    >
+                      <Printer className="w-4 h-4" aria-hidden="true" />
+                      Imprimir
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDownloadToolQrLabelsPdf}
+                      className="min-h-[40px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                    >
+                      <Download className="w-4 h-4" aria-hidden="true" />
+                      Descargar .PDF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPrintToolIds(null)}
+                      aria-label="Cerrar etiquetas QR de herramientas"
+                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl hover:bg-slate-100 cursor-pointer"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex-1 overflow-y-auto p-5 bg-slate-50 print-scroll-body">
+                  <div className="print-paper grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {buildPrintableToolQrLabels(
+                      tools.filter((t) => printToolIds.includes(t.id)),
+                      crews,
+                      companyName,
+                      currency
+                    ).map((lbl) => (
+                      <div
+                        key={lbl.toolId}
+                        className="bg-white border border-slate-300 rounded-xl p-4 flex items-center gap-4 print-avoid-break"
+                      >
+                        <QrCodeMatrix value={lbl.qrCode} size={84} className="shrink-0" />
+                        <div className="min-w-0 space-y-1">
+                          <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide truncate">
+                            {lbl.companyName} · {lbl.category}
+                          </p>
+                          <p className="font-mono text-sm font-bold text-slate-900">{lbl.qrCode}</p>
+                          <p className="text-xs font-semibold text-slate-900 line-clamp-2">
+                            {lbl.toolName}
+                          </p>
+                          <p className="text-[11px] font-mono text-slate-500 tabular-nums">
+                            Serie {lbl.serialNumber} · Rep. {lbl.replacementValueFormatted}
+                          </p>
+                          <p className="text-[11px] text-slate-600 truncate">{lbl.custodyLabel}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+          return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
+        })()}
     </div>
   );
 };

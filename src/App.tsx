@@ -31,6 +31,7 @@ import {
 } from './firebase';
 import {
   appendAuditLogDoc,
+  appendSparePartMovementDoc,
   createCompanyWorkspace,
   ensureDefaultCompaniesExist,
   resolveAuthenticatedProfile,
@@ -81,6 +82,7 @@ import type {
   SiteAsset,
   SiteLocation,
   SparePartItem,
+  SparePartMovement,
   StaffCredentialRecord,
   UserInvitation,
   UserProfile,
@@ -141,6 +143,7 @@ import { OperarioHomeView } from './components/OperarioHomeView';
 import { FieldExecutionModal } from './components/FieldExecutionModal';
 import { FieldReportPrintModal } from './components/FieldReportPrintModal';
 import { TechnicalClosureModal } from './components/TechnicalClosureModal';
+import { ClientPortalView } from './components/ClientPortalView';
 import type {
   CreateStaffMemberInput,
   ResetStaffPasswordInput,
@@ -209,6 +212,9 @@ function normalizeCompanyState(companyId: string, raw: OperationsState): Operati
     purchaseOrders: Array.isArray(raw.purchaseOrders)
       ? raw.purchaseOrders
       : (seedFallback?.purchaseOrders ?? []),
+    sparePartMovements: Array.isArray(raw.sparePartMovements)
+      ? raw.sparePartMovements
+      : (seedFallback?.sparePartMovements ?? []),
     templateConfig:
       raw.templateConfig && Array.isArray(raw.templateConfig.templates)
         ? raw.templateConfig
@@ -272,6 +278,23 @@ function getAutostartConfig(): {
   return { enabled, welcome, visitor, initialPreviewRole };
 }
 
+function getClientPortalUrlParams(): {
+  enabled: boolean;
+  companyId: string;
+  clientId: string;
+} {
+  if (typeof window === 'undefined') {
+    return { enabled: false, companyId: '', clientId: '' };
+  }
+  const params = new URLSearchParams(window.location.search);
+  const enabled = params.get('portal') === 'cliente';
+  return {
+    enabled,
+    companyId: params.get('empresa')?.trim() || DEFAULT_COMPANY_ID,
+    clientId: params.get('cliente')?.trim() || '',
+  };
+}
+
 const DEMO_VISITOR_PROFILE: UserProfile = {
   uid: 'visitor-demo-preview',
   companyId: DEMO_COMPANY_ID,
@@ -301,11 +324,13 @@ const SECTION_TITLES: Record<NavTab, { title: string; shortLabel: string }> = {
 
 export default function App() {
   const autostart = useMemo(() => getAutostartConfig(), []);
+  const clientPortalUrl = useMemo(() => getClientPortalUrlParams(), []);
   const initialLocalStore = useMemo(
-    () => (autostart.enabled ? loadLocalMultiTenantStore() : null),
-    [autostart.enabled]
+    () => (autostart.enabled || clientPortalUrl.enabled ? loadLocalMultiTenantStore() : null),
+    [autostart.enabled, clientPortalUrl.enabled]
   );
 
+  const [portalPreviewClientId, setPortalPreviewClientId] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(autostart.enabled);
   const [isCloudSession, setIsCloudSession] = useState<boolean>(false);
   const [hasEnteredWorkspace, setHasEnteredWorkspace] = useState<boolean>(
@@ -1429,12 +1454,18 @@ export default function App() {
           ? prev.spareParts.map((p) => syncedPartMap.get(p.id) ?? p)
           : prev.spareParts;
 
+      const nextMovements =
+        partsSync.movements.length > 0
+          ? [...partsSync.movements, ...(prev.sparePartMovements ?? [])]
+          : prev.sparePartMovements ?? [];
+
       return {
         ...prev,
         fieldReports: nextReports,
         workOrders: nextOrders,
         assets: nextAssets,
         spareParts: nextSpareParts,
+        sparePartMovements: nextMovements,
         templateConfig: nextTemplateConfig ?? prev.templateConfig,
       };
     });
@@ -1526,6 +1557,9 @@ export default function App() {
             payload: partToSync,
           });
         });
+      }
+      for (const mv of partsSync.movements) {
+        void appendSparePartMovementDoc(activeCompanyId, mv);
       }
       if (nextTemplateConfig) {
         void upsertTemplateConfigDoc(activeCompanyId, nextTemplateConfig);
@@ -2726,21 +2760,74 @@ export default function App() {
   };
 
   const handleAdjustPartStock = (partId: string, delta: number) => {
-    let updated: SparePartItem | null = null;
+    const targetPart = state.spareParts.find((p) => p.id === partId);
+    if (!targetPart) return;
+    const nextQty = Math.max(0, targetPart.quantity + delta);
+    const actualDelta = nextQty - targetPart.quantity;
+    if (actualDelta === 0) return;
+
+    const updated: SparePartItem = { ...targetPart, quantity: nextQty };
+    const nowIso = new Date().toISOString();
+    const movement: SparePartMovement = {
+      id: `mov-adj-${partId}-${Date.now()}`,
+      sparePartId: targetPart.id,
+      sku: targetPart.sku,
+      partName: targetPart.name,
+      type: 'ajuste_manual',
+      quantityDelta: actualDelta,
+      resultingStock: nextQty,
+      unitCost: targetPart.unitCost,
+      date: nowIso.split('T')[0],
+      timestamp: nowIso,
+      technicianName: currentUser?.displayName || 'Supervisor',
+      notes:
+        actualDelta > 0
+          ? `Ajuste manual de entrada (+${actualDelta} un.) en bodega`
+          : `Ajuste manual de salida (${actualDelta} un.) en bodega`,
+    };
+
     setState((prev) => ({
       ...prev,
-      spareParts: prev.spareParts.map((p) => {
-        if (p.id !== partId) return p;
-        updated = { ...p, quantity: Math.max(0, p.quantity + delta) };
-        return updated;
-      }),
+      spareParts: prev.spareParts.map((p) => (p.id === partId ? updated : p)),
+      sparePartMovements: [movement, ...(prev.sparePartMovements ?? [])],
     }));
-    if (updated && useCloudData) void upsertSparePartDoc(activeCompanyId, updated);
+    if (useCloudData) {
+      void upsertSparePartDoc(activeCompanyId, updated);
+      void appendSparePartMovementDoc(activeCompanyId, movement);
+    }
   };
 
   const handleAddSparePart = (part: SparePartItem) => {
-    setState((prev) => ({ ...prev, spareParts: [part, ...prev.spareParts] }));
-    if (useCloudData) void upsertSparePartDoc(activeCompanyId, part);
+    const nowIso = new Date().toISOString();
+    const initialMovement: SparePartMovement | null =
+      part.quantity > 0
+        ? {
+            id: `mov-init-${part.id}-${Date.now()}`,
+            sparePartId: part.id,
+            sku: part.sku,
+            partName: part.name,
+            type: 'ajuste_manual',
+            quantityDelta: part.quantity,
+            resultingStock: part.quantity,
+            unitCost: part.unitCost,
+            date: nowIso.split('T')[0],
+            timestamp: nowIso,
+            technicianName: currentUser?.displayName || 'Supervisor',
+            notes: `Stock inicial registrado para SKU ${part.sku}`,
+          }
+        : null;
+
+    setState((prev) => ({
+      ...prev,
+      spareParts: [part, ...prev.spareParts],
+      sparePartMovements: initialMovement
+        ? [initialMovement, ...(prev.sparePartMovements ?? [])]
+        : prev.sparePartMovements ?? [],
+    }));
+    if (useCloudData) {
+      void upsertSparePartDoc(activeCompanyId, part);
+      if (initialMovement) void appendSparePartMovementDoc(activeCompanyId, initialMovement);
+    }
   };
 
   const handleCreateLowStockPurchaseOrder = (): { ok: boolean; message: string } => {
@@ -2776,12 +2863,17 @@ export default function App() {
       return { ok: false, message: 'Esta orden de compra ya fue procesada.' };
     }
     const userName = currentUser?.displayName || 'Supervisor';
-    const { updatedParts, updatedPo } = receivePurchaseOrder(po, state.spareParts, userName);
+    const { updatedParts, updatedPo, movements } = receivePurchaseOrder(
+      po,
+      state.spareParts,
+      userName
+    );
     const updatedPos = state.purchaseOrders.map((p) => (p.id === poId ? updatedPo : p));
     setState((prev) => ({
       ...prev,
       spareParts: updatedParts,
       purchaseOrders: updatedPos,
+      sparePartMovements: [...movements, ...(prev.sparePartMovements ?? [])],
     }));
     if (useCloudData) {
       void upsertPurchaseOrderDoc(activeCompanyId, updatedPo);
@@ -2789,6 +2881,7 @@ export default function App() {
       updatedParts
         .filter((part) => affectedIds.has(part.id))
         .forEach((part) => void upsertSparePartDoc(activeCompanyId, part));
+      movements.forEach((mv) => void appendSparePartMovementDoc(activeCompanyId, mv));
     }
     recordAudit(
       'finanzas',
@@ -2904,6 +2997,55 @@ export default function App() {
     window.localStorage.removeItem(STORAGE_KEY);
   };
 
+  // ─── Read-Only Client / Mandante Portal (Direct Shareable Link) ──────────
+  if (clientPortalUrl.enabled) {
+    const portalCompanies =
+      companies.length > 0 ? companies : initialLocalStore?.companies ?? INITIAL_COMPANIES;
+    const portalCompany =
+      portalCompanies.find((c) => c.id === clientPortalUrl.companyId) ??
+      INITIAL_COMPANIES.find((c) => c.id === clientPortalUrl.companyId) ??
+      portalCompanies[0];
+    const portalState =
+      (portalCompany
+        ? companyStatesById[portalCompany.id] ??
+          initialLocalStore?.statesByCompany[portalCompany.id] ??
+          INITIAL_COMPANY_STATES[portalCompany.id]
+        : undefined) ?? INITIAL_STATE;
+    const portalClient = clientPortalUrl.clientId
+      ? portalState.clients.find(
+          (c) => c.id === clientPortalUrl.clientId || c.code === clientPortalUrl.clientId
+        )
+      : portalState.clients[0];
+
+    if (!portalCompany || !portalClient) {
+      return (
+        <div className="min-h-screen bg-[#F6F7F9] flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-6 text-center space-y-2">
+            <h1 className="text-base font-bold text-slate-900">
+              Enlace de Portal Cliente no encontrado
+            </h1>
+            <p className="text-xs text-slate-600">
+              Verifica el enlace compartido por el equipo técnico o solicita un nuevo enlace de consulta de solo lectura.
+            </p>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <ClientPortalView
+        company={portalCompany}
+        client={portalClient}
+        sites={portalState.sites}
+        assets={portalState.assets}
+        workOrders={portalState.workOrders}
+        fieldReports={portalState.fieldReports}
+        templateConfig={portalState.templateConfig}
+        isPublicLink
+      />
+    );
+  }
+
   // ─── Auth Gates ──────────────────────────────────────────────────────────
   if (!authReady) {
     return (
@@ -2997,6 +3139,25 @@ export default function App() {
 
   const brandName = activeCompany?.name ?? 'VigiaOps';
   const brandAccent = COMPANY_ACCENT_STYLES[activeCompany?.accentColor ?? 'slate'];
+
+  // ─── Internal Admin/Supervisor Preview of Read-Only Client Portal ────────
+  if (portalPreviewClientId && activeCompany) {
+    const previewClient = state.clients.find((c) => c.id === portalPreviewClientId);
+    if (previewClient) {
+      return (
+        <ClientPortalView
+          company={activeCompany}
+          client={previewClient}
+          sites={state.sites}
+          assets={state.assets}
+          workOrders={state.workOrders}
+          fieldReports={state.fieldReports}
+          templateConfig={state.templateConfig}
+          onExitPreview={() => setPortalPreviewClientId(null)}
+        />
+      );
+    }
+  }
 
   // ─── Role-Scoped Navigation Items ────────────────────────────────────────
   const allNavItems: Array<{
@@ -3392,6 +3553,9 @@ export default function App() {
                 crews={state.crews}
                 sites={state.sites}
                 assets={state.assets}
+                tools={state.tools}
+                users={state.users}
+                onNavigateTab={setActiveTab}
                 onAutoAssign={handleAutoAssign}
                 onAssignCrew={handleAssignCrew}
                 onUpdateOrderStatus={handleUpdateOrderStatus}
@@ -3486,6 +3650,7 @@ export default function App() {
 
            {activeTab === 'gestion' && perms.allowedTabs.includes('gestion') && (
             <ManagementHubView
+              companyId={activeCompanyId}
               companyName={brandName}
               currency={activeCompany?.currency}
               currentUser={currentUser}
@@ -3516,6 +3681,7 @@ export default function App() {
               onSendPasswordResetEmail={handleSendStaffPasswordResetEmail}
               onResolveApproval={handleResolveApproval}
               onCloseAttendanceLog={(logId, hhmm) => handleCloseAttendanceLog(logId, hhmm)}
+              onOpenClientPortal={(clientId) => setPortalPreviewClientId(clientId)}
             />
           )}
 
@@ -3527,6 +3693,7 @@ export default function App() {
               invoices={state.invoices}
               expenses={state.expenses}
               spareParts={state.spareParts}
+              sparePartMovements={state.sparePartMovements ?? []}
               purchaseOrders={state.purchaseOrders}
               workOrders={state.workOrders}
               sites={state.sites}

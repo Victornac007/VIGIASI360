@@ -9,11 +9,13 @@ import {
   Download,
   Eye,
   EyeOff,
+  FileDown,
   KeyRound,
   Lock,
   Mail,
   Pencil,
   Plus,
+  Printer,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -51,7 +53,12 @@ import {
   validateUsername,
 } from '../utils/staffCredentials';
 import { normalizeRut } from '../utils/montelecConfigEngine';
+import {
+  createStaffRosterPdfDocument,
+  downloadPdfDocument,
+} from '../utils/reportingExportEngine';
 import { REFERENCE_DATE_ISO } from '../data/seedData';
+import { PrintableDocumentModal } from './PrintableDocumentModal';
 
 export interface CreateStaffMemberInput {
   displayName: string;
@@ -162,6 +169,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
     authNote?: string;
   } | null>(null);
   const [copiedCreds, setCopiedCreds] = useState(false);
+  const [showPrintRosterModal, setShowPrintRosterModal] = useState(false);
 
   // Create / Edit Staff Modal state
   const [memberModalOpen, setMemberModalOpen] = useState(false);
@@ -607,6 +615,23 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
     onNotice(`Planilla exportada (${filteredUsers.length} miembros, sin contraseñas).`);
   };
 
+  const rosterFilterLabel = `${roleFilter === 'todos' ? 'Todos los roles' : ROLE_LABELS[roleFilter]} · ${
+    statusFilter === 'todos' ? 'Todos los estados' : statusFilter
+  }${searchQuery.trim() ? ` · Búsqueda "${searchQuery.trim()}"` : ''}`;
+
+  const handleDownloadRosterPdf = () => {
+    const doc = createStaffRosterPdfDocument({
+      companyName,
+      users: filteredUsers,
+      crews,
+      filterLabel: rosterFilterLabel,
+      generatedBy: currentUser.displayName,
+    });
+    const safeCompany = companyName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    downloadPdfDocument(`planilla-personal-${safeCompany || 'empresa'}-${REFERENCE_DATE_ISO}.pdf`, doc);
+    onNotice(`Planilla PDF descargada (${filteredUsers.length} colaboradores, sin contraseñas).`);
+  };
+
   const handleCopyCredentials = async () => {
     if (!oneTimeCredentials) return;
     const lines = [
@@ -668,7 +693,15 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowPrintRosterModal(true)}
+            className="min-h-[42px] px-3.5 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs font-medium rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
+          >
+            <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+            Imprimir / PDF
+          </button>
           <button
             type="button"
             onClick={handleExportCsv}
@@ -2188,6 +2221,106 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Printable Staff Roster Modal (Direct Print or Binary PDF Download) */}
+      {showPrintRosterModal && (
+        <PrintableDocumentModal
+          title="Planilla Oficial de Personal y Equipamiento"
+          subtitle={rosterFilterLabel}
+          companyName={companyName}
+          issuedBy={currentUser.displayName}
+          onDownloadPdf={handleDownloadRosterPdf}
+          onClose={() => setShowPrintRosterModal(false)}
+        >
+          <div className="print-avoid-break grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="border border-slate-200 rounded-lg p-3">
+              <p className="text-[11px] text-slate-500">Personal listado</p>
+              <p className="text-lg font-bold font-mono tabular-nums">{filteredUsers.length}</p>
+            </div>
+            <div className="border border-slate-200 rounded-lg p-3">
+              <p className="text-[11px] text-slate-500">Cuentas activas</p>
+              <p className="text-lg font-bold font-mono tabular-nums">
+                {filteredUsers.filter((u) => u.status === 'activo').length}
+              </p>
+            </div>
+            <div className="border border-slate-200 rounded-lg p-3">
+              <p className="text-[11px] text-slate-500">Con clave configurada</p>
+              <p className="text-lg font-bold font-mono tabular-nums">
+                {filteredUsers.filter((u) => u.hasPasswordConfigured).length}
+              </p>
+            </div>
+            <div className="border border-slate-200 rounded-lg p-3">
+              <p className="text-[11px] text-slate-500">Con kit fijo asignado</p>
+              <p className="text-lg font-bold font-mono tabular-nums">
+                {filteredUsers.filter((u) => (u.fixedInventory?.length ?? 0) > 0).length}
+              </p>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b-2 border-slate-800 text-[11px] uppercase tracking-wider text-slate-600">
+                  <th className="py-2 pr-3">Colaborador / Cargo</th>
+                  <th className="py-2 px-2">RUT</th>
+                  <th className="py-2 px-2">Usuario</th>
+                  <th className="py-2 px-2">Contacto</th>
+                  <th className="py-2 px-2">Rol y Cuadrilla</th>
+                  <th className="py-2 px-2 text-center">Turno</th>
+                  <th className="py-2 px-2 text-center">Estado</th>
+                  <th className="py-2 pl-2 text-right">Kit Fijo</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {filteredUsers.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-6 text-center text-slate-500">
+                      Sin colaboradores para los filtros aplicados.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredUsers.map((u) => {
+                    const kit = summarizeFixedInventory(u.fixedInventory);
+                    const crewName = u.crewId ? crewById.get(u.crewId) ?? u.crewId : 'Sin cuadrilla';
+                    return (
+                      <tr key={u.uid} className="print-avoid-break align-top">
+                        <td className="py-2 pr-3">
+                          <p className="font-semibold text-slate-900">{u.displayName}</p>
+                          {u.jobTitle && <p className="text-[11px] text-slate-500">{u.jobTitle}</p>}
+                        </td>
+                        <td className="py-2 px-2 font-mono tabular-nums whitespace-nowrap">
+                          {u.rut || 'Sin RUT'}
+                        </td>
+                        <td className="py-2 px-2 font-mono whitespace-nowrap">
+                          {u.username ? `@${u.username}` : '-'}
+                        </td>
+                        <td className="py-2 px-2 text-[11px]">
+                          {u.email && <p>{u.email}</p>}
+                          {u.phone && <p className="font-mono">{u.phone}</p>}
+                          {!u.email && !u.phone && <span>-</span>}
+                        </td>
+                        <td className="py-2 px-2">
+                          <p className="font-medium text-slate-900">{ROLE_LABELS[u.role] ?? u.role}</p>
+                          <p className="text-[11px] text-slate-500">{crewName}</p>
+                        </td>
+                        <td className="py-2 px-2 text-center font-mono tabular-nums whitespace-nowrap">
+                          {u.shiftStart}–{u.shiftEnd}
+                        </td>
+                        <td className="py-2 px-2 text-center uppercase font-semibold text-[11px]">
+                          {u.status}
+                        </td>
+                        <td className="py-2 pl-2 text-right font-mono tabular-nums whitespace-nowrap">
+                          {kit.distinctItems > 0 ? `${kit.distinctItems} ítem(s) (${kit.totalUnits} u.)` : 'Sin kit'}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </PrintableDocumentModal>
       )}
     </div>
   );

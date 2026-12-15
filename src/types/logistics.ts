@@ -662,6 +662,31 @@ export interface FieldExecutionRecord {
   updatedAt: string;
 }
 
+export type SparePartMovementType =
+  | 'salida_ot'
+  | 'devolucion_ot'
+  | 'entrada_oc'
+  | 'ajuste_manual';
+
+export interface SparePartMovement {
+  id: string;
+  sparePartId: string;
+  sku: string;
+  partName: string;
+  type: SparePartMovementType;
+  quantityDelta: number;
+  resultingStock: number;
+  unitCost: number;
+  date: string;
+  timestamp: string;
+  workOrderId?: string;
+  workOrderCode?: string;
+  otFolio?: string;
+  purchaseOrderNumber?: string;
+  technicianName: string;
+  notes?: string;
+}
+
 export interface OperationsState {
   clients: ClientAccount[];
   templateConfig: CompanyTemplateConfig;
@@ -673,6 +698,7 @@ export interface OperationsState {
   invoices: InvoiceRecord[];
   expenses: ExpenseRecord[];
   spareParts: SparePartItem[];
+  sparePartMovements?: SparePartMovement[];
   purchaseOrders: PurchaseOrderRecord[];
   users: UserProfile[];
   invitations: UserInvitation[];

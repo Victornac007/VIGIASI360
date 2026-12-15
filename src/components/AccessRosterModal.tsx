@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Check,
   CheckCircle2,
   Copy,
   Download,
+  FileDown,
   Printer,
   Send,
   X,
@@ -18,6 +20,8 @@ import type {
 } from '../types/logistics';
 import { REFERENCE_DATE_ISO } from '../data/seedData';
 import { buildAccessRosterDocument } from '../utils/montelecConfigEngine';
+import { createAccessRosterPdfDocument } from '../utils/fieldReportPdfEngine';
+import { downloadPdfDocument } from '../utils/reportingExportEngine';
 import { ClientLogoBadge } from './ClientLogoBadge';
 
 interface AccessRosterModalProps {
@@ -79,17 +83,23 @@ export const AccessRosterModal: React.FC<AccessRosterModalProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  return (
+  const handleDownloadPdf = () => {
+    const pdfDoc = createAccessRosterPdfDocument(doc);
+    const safeCode = order.code.toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+    downloadPdfDocument(`nomina-acceso-${safeCode}.pdf`, pdfDoc);
+  };
+
+  const modalContent = (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="access-roster-title"
-      className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="print-modal-backdrop fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-2xl max-h-[92vh] bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 flex flex-col overflow-hidden"
+        className="print-modal-shell w-full sm:max-w-2xl max-h-[92vh] bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 flex flex-col overflow-hidden"
       >
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-3">
@@ -121,14 +131,14 @@ export const AccessRosterModal: React.FC<AccessRosterModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Cerrar nómina de acceso"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 shrink-0 cursor-pointer"
+            className="no-print min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 shrink-0 cursor-pointer"
           >
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="p-5 overflow-y-auto space-y-4 flex-1">
+        <div className="print-scroll-body print-paper p-5 overflow-y-auto space-y-4 flex-1">
           {/* Status / Lead-Time Warning */}
           {order.accessRosterSentAt ? (
             <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center gap-2.5 text-xs text-emerald-900">
@@ -227,7 +237,7 @@ export const AccessRosterModal: React.FC<AccessRosterModalProps> = ({
           </div>
 
           {/* WhatsApp / Email Text Preview */}
-          <div className="space-y-1.5">
+          <div className="no-print space-y-1.5">
             <p className="text-xs font-semibold text-slate-700">
               Mensaje listo para enviar por WhatsApp o Correo al mandante
             </p>
@@ -238,7 +248,7 @@ export const AccessRosterModal: React.FC<AccessRosterModalProps> = ({
         </div>
 
         {/* Footer Actions */}
-        <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+        <div className="no-print px-5 py-3.5 border-t border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -273,6 +283,14 @@ export const AccessRosterModal: React.FC<AccessRosterModalProps> = ({
               <Printer className="w-3.5 h-3.5" aria-hidden="true" />
               Imprimir
             </button>
+            <button
+              type="button"
+              onClick={handleDownloadPdf}
+              className="min-h-[40px] px-3.5 py-1.5 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+              Descargar .PDF
+            </button>
           </div>
 
           <button
@@ -287,4 +305,6 @@ export const AccessRosterModal: React.FC<AccessRosterModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };

@@ -3,6 +3,7 @@ import type {
   FieldExecutionRecord,
   OtLineItem,
   SparePartItem,
+  SparePartMovement,
   WorkOrder,
 } from '../types/logistics';
 
@@ -23,6 +24,7 @@ export interface SparePartShortage {
 export interface SparePartsReconcileResult {
   updatedSpareParts: SparePartItem[];
   changedSpareParts: SparePartItem[];
+  movements: SparePartMovement[];
   normalizedReport: FieldExecutionRecord;
   nextOrderPartsCost: number | null;
   totalConsumedDelta: number;
@@ -107,6 +109,7 @@ export function reconcileSparePartsFromFieldReport(params: {
     return {
       updatedSpareParts: spareParts,
       changedSpareParts: [],
+      movements: [],
       normalizedReport:
         normalizedLineItems === report.lineItems
           ? report
@@ -131,7 +134,9 @@ export function reconcileSparePartsFromFieldReport(params: {
 
   const nextAppliedUsage: Record<string, number> = {};
   const changedSpareParts: SparePartItem[] = [];
+  const movements: SparePartMovement[] = [];
   const shortages: SparePartShortage[] = [];
+  const nowIso = new Date().toISOString();
   let totalConsumedDelta = 0;
   let totalRestoredDelta = 0;
 
@@ -179,6 +184,23 @@ export function reconcileSparePartsFromFieldReport(params: {
         },
       };
       changedSpareParts.push(updatedPart);
+      movements.push({
+        id: `mov-ot-${report.workOrderId}-${part.id}-${Date.now()}-${movements.length}`,
+        sparePartId: part.id,
+        sku: part.sku,
+        partName: part.name,
+        type: 'salida_ot',
+        quantityDelta: -actualDeduct,
+        resultingStock: nextStock,
+        unitCost: part.unitCost,
+        date: executionDate,
+        timestamp: nowIso,
+        workOrderId: report.workOrderId,
+        ...(order?.code ? { workOrderCode: order.code } : {}),
+        otFolio: report.otFolio,
+        technicianName,
+        notes: `Consumo en obra (OT N° ${report.otFolio})`,
+      });
       return updatedPart;
     }
 
@@ -213,6 +235,23 @@ export function reconcileSparePartsFromFieldReport(params: {
       delete updatedPart.lastConsumption;
     }
     changedSpareParts.push(updatedPart);
+    movements.push({
+      id: `mov-ot-${report.workOrderId}-${part.id}-${Date.now()}-${movements.length}`,
+      sparePartId: part.id,
+      sku: part.sku,
+      partName: part.name,
+      type: 'devolucion_ot',
+      quantityDelta: restoreAmount,
+      resultingStock: nextStock,
+      unitCost: part.unitCost,
+      date: executionDate,
+      timestamp: nowIso,
+      workOrderId: report.workOrderId,
+      ...(order?.code ? { workOrderCode: order.code } : {}),
+      otFolio: report.otFolio,
+      technicianName,
+      notes: `Devolución a bodega desde OT N° ${report.otFolio}`,
+    });
     return updatedPart;
   });
 
@@ -245,6 +284,7 @@ export function reconcileSparePartsFromFieldReport(params: {
   return {
     updatedSpareParts,
     changedSpareParts,
+    movements,
     normalizedReport,
     nextOrderPartsCost: Math.round(nextCatalogCost),
     totalConsumedDelta,
