@@ -6,9 +6,12 @@ import {
   Download,
   Eye,
   FileCheck2,
+  FileDown,
   History,
   MapPin,
   Plus,
+  Printer,
+  Search,
   Shield,
   Users,
   X,
@@ -16,10 +19,12 @@ import {
 import type {
   ApprovalRequest,
   AssetCategory,
+  AttendanceGeoStatus,
   AttendanceLog,
   AuditLog,
   AuditModule,
   ClientAccount,
+  CompanyCurrency,
   CompanyTemplateConfig,
   CrewTeam,
   FieldExecutionRecord,
@@ -34,12 +39,28 @@ import { REFERENCE_DATE_ISO, WORKSHOP_ORIGIN } from '../data/seedData';
 import {
   getRolePermissions,
   ROLE_LABELS,
-  summarizeAttendanceForDate,
 } from '../utils/governanceEngine';
+import { formatCompanyCurrency } from '../utils/technicalClosureEngine';
 import {
   buildOperationalAnalyticsCsv,
   calculateOperationalAnalytics,
 } from '../utils/analyticsEngine';
+import {
+  AUDIT_MODULE_LABELS,
+  buildAttendanceCsv,
+  buildAuditCsv,
+  createAttendancePdfDocument,
+  createAuditPdfDocument,
+  downloadCsvFile,
+  downloadPdfDocument,
+  filterAttendanceLogs,
+  filterAuditLogs,
+  formatAttendanceTypeLabel,
+  formatDateRangeLabel,
+  formatGeoStatusLabel,
+  shiftIsoDateDays,
+  summarizeAttendanceRange,
+} from '../utils/reportingExportEngine';
 import {
   StaffRosterTab,
   type CreateStaffMemberInput,
@@ -62,6 +83,7 @@ type HubTab =
 
 interface ManagementHubViewProps {
   companyName: string;
+  currency?: CompanyCurrency;
   currentUser: UserProfile;
   effectiveRole: UserRole;
   previewRole: UserRole | null;
@@ -109,6 +131,7 @@ const ALL_SPECIALTIES: AssetCategory[] = [
 
 export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
   companyName,
+  currency = 'USD',
   currentUser,
   effectiveRole,
   previewRole,
@@ -159,11 +182,24 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
   const [approvalNotes, setApprovalNotes] = useState<Record<string, string>>({});
   const [approvalFilter, setApprovalFilter] = useState<'pendiente' | 'todas'>('pendiente');
 
-  // Attendance date filter
-  const [attendanceDate, setAttendanceDate] = useState<string>(REFERENCE_DATE_ISO);
+  // Attendance range & filters
+  const [attendanceFromDate, setAttendanceFromDate] = useState<string>(() =>
+    shiftIsoDateDays(REFERENCE_DATE_ISO, -6)
+  );
+  const [attendanceToDate, setAttendanceToDate] = useState<string>(REFERENCE_DATE_ISO);
+  const [attendanceGeoFilter, setAttendanceGeoFilter] = useState<'todos' | AttendanceGeoStatus>(
+    'todos'
+  );
+  const [attendanceQuery, setAttendanceQuery] = useState<string>('');
 
-  // Audit module filter
+  // Audit filters
   const [auditFilter, setAuditFilter] = useState<'todos' | AuditModule>('todos');
+  const [auditFromDate, setAuditFromDate] = useState<string>('');
+  const [auditToDate, setAuditToDate] = useState<string>('');
+  const [auditQuery, setAuditQuery] = useState<string>('');
+
+  // Printable report preview modal
+  const [printModalType, setPrintModalType] = useState<'asistencia' | 'auditoria' | null>(null);
 
   const operarios = useMemo(
     () => users.filter((u) => u.role === 'operario' && u.status === 'activo'),
@@ -175,14 +211,25 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
     [approvalRequests]
   );
 
-  const attendanceSummary = useMemo(
-    () => summarizeAttendanceForDate(attendanceLogs, attendanceDate),
-    [attendanceLogs, attendanceDate]
+  const filteredAttendance = useMemo(
+    () =>
+      filterAttendanceLogs(attendanceLogs, {
+        fromDate: attendanceFromDate,
+        toDate: attendanceToDate,
+        geoStatus: attendanceGeoFilter,
+        query: attendanceQuery,
+      }),
+    [attendanceLogs, attendanceFromDate, attendanceToDate, attendanceGeoFilter, attendanceQuery]
   );
 
-  const filteredAttendance = useMemo(
-    () => attendanceLogs.filter((l) => l.date === attendanceDate),
-    [attendanceLogs, attendanceDate]
+  const attendanceSummary = useMemo(
+    () => summarizeAttendanceRange(filteredAttendance),
+    [filteredAttendance]
+  );
+
+  const attendanceRangeLabel = useMemo(
+    () => formatDateRangeLabel(attendanceFromDate, attendanceToDate),
+    [attendanceFromDate, attendanceToDate]
   );
 
   const filteredApprovals = useMemo(
@@ -194,9 +241,75 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
   );
 
   const filteredAudit = useMemo(
-    () => (auditFilter === 'todos' ? auditLogs : auditLogs.filter((l) => l.module === auditFilter)),
-    [auditLogs, auditFilter]
+    () =>
+      filterAuditLogs(auditLogs, {
+        moduleFilter: auditFilter,
+        fromDate: auditFromDate,
+        toDate: auditToDate,
+        query: auditQuery,
+      }),
+    [auditLogs, auditFilter, auditFromDate, auditToDate, auditQuery]
   );
+
+  const auditRangeLabel = useMemo(
+    () => formatDateRangeLabel(auditFromDate, auditToDate),
+    [auditFromDate, auditToDate]
+  );
+
+  const buildFileSlug = (label: string) =>
+    label
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'reporte';
+
+  const handleExportAttendanceCsv = () => {
+    const csv = buildAttendanceCsv(
+      companyName,
+      filteredAttendance,
+      attendanceSummary,
+      attendanceRangeLabel
+    );
+    const stamp = attendanceToDate || attendanceFromDate || REFERENCE_DATE_ISO;
+    downloadCsvFile(`asistencia-gps-${buildFileSlug(companyName)}-${stamp}.csv`, csv);
+    setNotice(
+      `Asistencia GPS exportada en CSV (${filteredAttendance.length} registros · ${attendanceSummary.totalWorkedHours.toFixed(1)} h).`
+    );
+  };
+
+  const handleExportAttendancePdf = () => {
+    const doc = createAttendancePdfDocument({
+      companyName,
+      logs: filteredAttendance,
+      summary: attendanceSummary,
+      rangeLabel: attendanceRangeLabel,
+      generatedBy: currentUser.displayName,
+    });
+    const stamp = attendanceToDate || attendanceFromDate || REFERENCE_DATE_ISO;
+    downloadPdfDocument(`asistencia-gps-${buildFileSlug(companyName)}-${stamp}.pdf`, doc);
+    setNotice(
+      `Reporte PDF de asistencia generado (${filteredAttendance.length} fichajes · ${attendanceSummary.totalWorkedHours.toFixed(1)} h).`
+    );
+  };
+
+  const handleExportAuditCsv = () => {
+    const csv = buildAuditCsv(companyName, filteredAudit, auditRangeLabel);
+    const stamp = auditToDate || auditFromDate || REFERENCE_DATE_ISO;
+    downloadCsvFile(`auditoria-${buildFileSlug(companyName)}-${stamp}.csv`, csv);
+    setNotice(`Bitácora de auditoría exportada en CSV (${filteredAudit.length} eventos).`);
+  };
+
+  const handleExportAuditPdf = () => {
+    const doc = createAuditPdfDocument({
+      companyName,
+      logs: filteredAudit,
+      moduleLabel: AUDIT_MODULE_LABELS[auditFilter] ?? auditFilter,
+      rangeLabel: auditRangeLabel,
+      generatedBy: currentUser.displayName,
+    });
+    const stamp = auditToDate || auditFromDate || REFERENCE_DATE_ISO;
+    downloadPdfDocument(`auditoria-${buildFileSlug(companyName)}-${stamp}.pdf`, doc);
+    setNotice(`Bitácora de auditoría exportada en PDF (${filteredAudit.length} eventos).`);
+  };
 
   const openNewCrewBuilder = () => {
     setEditingCrewId(null);
@@ -520,11 +633,17 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
               <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-blue-700">
                 {attendanceSummary.totalActiveCheckIns}
               </p>
+              <p className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
+                {attendanceSummary.totalRecords} registros en rango
+              </p>
             </div>
             <div className="bg-white border border-slate-200 rounded-2xl p-4">
               <p className="text-xs text-slate-500">Horas registradas</p>
               <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
-                {(attendanceSummary.totalWorkedMinutes / 60).toFixed(1)} h
+                {attendanceSummary.totalWorkedHours.toFixed(1)} h
+              </p>
+              <p className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
+                {attendanceSummary.byWorker.length} técnicos en periodo
               </p>
             </div>
             <div className="bg-white border border-slate-200 rounded-2xl p-4">
@@ -536,6 +655,9 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
               >
                 {attendanceSummary.outOfRadiusCount}
               </p>
+              <p className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
+                {attendanceSummary.inSiteCount} en sitio · {attendanceSummary.manualCount} manual
+              </p>
             </div>
             <div className="bg-white border border-slate-200 rounded-2xl p-4">
               <p className="text-xs text-slate-500">Retrasos (&gt;10 min)</p>
@@ -546,31 +668,247 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
               >
                 {attendanceSummary.lateArrivalsCount}
               </p>
+              <p className="text-[11px] text-slate-500 mt-0.5 truncate">{attendanceRangeLabel}</p>
             </div>
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-            <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-bold text-slate-900">
-                  Registro de asistencia, fichaje GPS y horas por obra
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Radio de validación automática en sede: 250 m respecto a las coordenadas del cliente.
-                </p>
+          {/* Consolidado de horas trabajadas por técnico */}
+          {attendanceSummary.byWorker.length > 0 && (
+            <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+              <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Consolidado de horas por técnico
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Liquidación de jornada y cumplimiento geocercado para el periodo {attendanceRangeLabel}.
+                  </p>
+                </div>
+                <span className="text-xs font-mono tabular-nums font-semibold text-slate-700">
+                  Total: {attendanceSummary.totalWorkedHours.toFixed(2)} h ({attendanceSummary.totalWorkedMinutes} min)
+                </span>
               </div>
-              <input
-                type="date"
-                value={attendanceDate}
-                onChange={(e) => setAttendanceDate(e.target.value)}
-                aria-label="Filtrar asistencia por fecha"
-                className="min-h-[40px] px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-xs text-slate-900"
-              />
+
+              <div className="hidden sm:block overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold">
+                      <th className="py-2.5 px-5">Técnico</th>
+                      <th className="py-2.5 px-3 text-right">Fichajes</th>
+                      <th className="py-2.5 px-3 text-right">Activos</th>
+                      <th className="py-2.5 px-3 text-right">En sitio</th>
+                      <th className="py-2.5 px-3 text-right">Fuera radio</th>
+                      <th className="py-2.5 px-3 text-right">Retrasos</th>
+                      <th className="py-2.5 px-5 text-right">Horas totales</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {attendanceSummary.byWorker.map((w) => (
+                      <tr key={w.userId || w.userName} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-5 font-semibold text-slate-900">{w.userName}</td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">
+                          {w.checkInsCount}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-blue-700">
+                          {w.activeCount}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-emerald-700">
+                          {w.inSiteCount}
+                        </td>
+                        <td
+                          className={`py-2.5 px-3 text-right font-mono tabular-nums ${
+                            w.outOfRadiusCount > 0 ? 'text-red-700 font-semibold' : 'text-slate-500'
+                          }`}
+                        >
+                          {w.outOfRadiusCount}
+                        </td>
+                        <td
+                          className={`py-2.5 px-3 text-right font-mono tabular-nums ${
+                            w.lateArrivalsCount > 0 ? 'text-amber-700 font-semibold' : 'text-slate-500'
+                          }`}
+                        >
+                          {w.lateArrivalsCount}
+                        </td>
+                        <td className="py-2.5 px-5 text-right font-mono tabular-nums font-bold text-slate-900">
+                          {w.totalWorkedHours.toFixed(2)} h
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="sm:hidden divide-y divide-slate-100">
+                {attendanceSummary.byWorker.map((w) => (
+                  <div key={w.userId || w.userName} className="px-4 py-3 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-900 truncate">{w.userName}</p>
+                      <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+                        {w.checkInsCount} fichajes · {w.inSiteCount} en sitio
+                        {w.outOfRadiusCount > 0 ? ` · ${w.outOfRadiusCount} fuera radio` : ''}
+                      </p>
+                    </div>
+                    <p className="text-xs font-bold font-mono tabular-nums text-slate-900 shrink-0">
+                      {w.totalWorkedHours.toFixed(2)} h
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+            <div className="px-4 sm:px-5 py-4 border-b border-slate-200 space-y-3">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Registro de asistencia, fichaje GPS y horas por obra
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Radio de validación automática en sede: 250 m respecto a las coordenadas del cliente.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleExportAttendanceCsv}
+                    className="min-h-[38px] px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                    Exportar CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportAttendancePdf}
+                    className="min-h-[38px] px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+                    Exportar PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPrintModalType('asistencia')}
+                    className="min-h-[38px] px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                    Vista PDF / Imprimir
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                <label className="block min-w-0">
+                  <span className="block text-[11px] font-medium text-slate-500 mb-1">Desde</span>
+                  <input
+                    type="date"
+                    value={attendanceFromDate}
+                    onChange={(e) => setAttendanceFromDate(e.target.value)}
+                    aria-label="Fecha desde en asistencia"
+                    className="w-full max-w-full min-w-0 min-h-[38px] px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-xs text-slate-900"
+                  />
+                </label>
+
+                <label className="block min-w-0">
+                  <span className="block text-[11px] font-medium text-slate-500 mb-1">Hasta</span>
+                  <input
+                    type="date"
+                    value={attendanceToDate}
+                    onChange={(e) => setAttendanceToDate(e.target.value)}
+                    aria-label="Fecha hasta en asistencia"
+                    className="w-full max-w-full min-w-0 min-h-[38px] px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-xs text-slate-900"
+                  />
+                </label>
+
+                <label className="block min-w-0">
+                  <span className="block text-[11px] font-medium text-slate-500 mb-1">Estado GPS</span>
+                  <select
+                    value={attendanceGeoFilter}
+                    onChange={(e) =>
+                      setAttendanceGeoFilter(e.target.value as 'todos' | AttendanceGeoStatus)
+                    }
+                    aria-label="Filtrar asistencia por estado GPS"
+                    className="w-full max-w-full min-w-0 min-h-[38px] px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900"
+                  >
+                    <option value="todos">Todos los estados</option>
+                    <option value="en_sitio">En sitio (&le;250 m)</option>
+                    <option value="fuera_de_radio">Fuera de radio GPS</option>
+                    <option value="manual">Registro manual</option>
+                  </select>
+                </label>
+
+                <label className="block min-w-0 sm:col-span-2">
+                  <span className="block text-[11px] font-medium text-slate-500 mb-1">
+                    Buscar técnico, sucursal u observación
+                  </span>
+                  <div className="relative">
+                    <Search
+                      className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="search"
+                      value={attendanceQuery}
+                      onChange={(e) => setAttendanceQuery(e.target.value)}
+                      placeholder="Ej. Rodrigo, Easy Ochagavía, permiso..."
+                      aria-label="Buscar registros de asistencia"
+                      className="w-full max-w-full min-w-0 min-h-[38px] pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400"
+                    />
+                  </div>
+                </label>
+              </div>
+
+              {(attendanceFromDate !== shiftIsoDateDays(REFERENCE_DATE_ISO, -6) ||
+                attendanceToDate !== REFERENCE_DATE_ISO ||
+                attendanceGeoFilter !== 'todos' ||
+                attendanceQuery) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-slate-500 font-mono tabular-nums">
+                    Mostrando {filteredAttendance.length} de {attendanceLogs.length} fichajes ({attendanceRangeLabel})
+                  </span>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAttendanceFromDate('');
+                        setAttendanceToDate('');
+                      }}
+                      className="text-blue-700 hover:text-blue-800 font-medium cursor-pointer"
+                    >
+                      Ver todo el historial
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAttendanceFromDate(shiftIsoDateDays(REFERENCE_DATE_ISO, -6));
+                        setAttendanceToDate(REFERENCE_DATE_ISO);
+                        setAttendanceGeoFilter('todos');
+                        setAttendanceQuery('');
+                      }}
+                      className="text-slate-600 hover:text-slate-900 font-medium cursor-pointer"
+                    >
+                      Restablecer 7 días
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             {filteredAttendance.length === 0 ? (
-              <div className="p-8 text-center text-xs text-slate-500">
-                No existen registros de fichaje para la fecha {attendanceDate}.
+              <div className="p-8 text-center text-xs text-slate-500 space-y-2">
+                <p>No existen registros de fichaje para el periodo ({attendanceRangeLabel}) y filtros aplicados.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAttendanceFromDate('');
+                    setAttendanceToDate('');
+                    setAttendanceGeoFilter('todos');
+                    setAttendanceQuery('');
+                  }}
+                  className="text-blue-700 hover:text-blue-800 font-semibold cursor-pointer"
+                >
+                  Mostrar todo el historial
+                </button>
               </div>
             ) : (
               <div className="divide-y divide-slate-100">
@@ -583,7 +921,9 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
                       <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
                         <span className="font-semibold text-slate-900">{log.userName}</span>
                         <span aria-hidden="true">·</span>
-                        <span>{log.type === 'obra' ? 'Fichaje de obra' : 'Inicio de jornada'}</span>
+                        <span>{formatAttendanceTypeLabel(log.type)}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums text-slate-700">{log.date}</span>
                         <span aria-hidden="true">·</span>
                         <span className="font-mono tabular-nums text-slate-800">
                           {log.checkInTime} – {log.checkOutTime || 'En curso'}
@@ -613,7 +953,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
                           ·
                         </span>
                         <span className="font-mono tabular-nums text-slate-600">
-                          {log.workedMinutes} min efectivos
+                          {log.workedMinutes} min efectivos ({(log.workedMinutes / 60).toFixed(2)} h)
                         </span>
                         {log.delayMinutes > 0 && (
                           <>
@@ -721,7 +1061,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
                           <>
                             <span aria-hidden="true">·</span>
                             <span className="font-mono font-semibold text-slate-900 tabular-nums">
-                              ${req.amount.toFixed(2)}
+                              {formatCompanyCurrency(req.amount, currency)}
                             </span>
                           </>
                         )}
@@ -817,39 +1157,150 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
       {/* ─── SUB-TAB 5: IMMUTABLE AUDIT LOG ──────────────────────────────── */}
       {activeTab === 'auditoria' && perms.canViewAudit && (
         <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-          <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <History className="w-4 h-4 text-slate-600" aria-hidden="true" />
-              <div>
-                <h2 className="text-sm font-bold text-slate-900">Bitácora inmutable de auditoría</h2>
-                <p className="text-xs text-slate-500">
-                  Trazabilidad completa de cambios en roles, cuadrillas, agendas, fichajes y aprobaciones.
-                </p>
+          <div className="px-4 sm:px-5 py-4 border-b border-slate-200 space-y-3">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <History className="w-4 h-4 text-slate-600 shrink-0" aria-hidden="true" />
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">Bitácora inmutable de auditoría</h2>
+                  <p className="text-xs text-slate-500">
+                    Trazabilidad completa de cambios en roles, cuadrillas, agendas, fichajes y aprobaciones.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleExportAuditCsv}
+                  className="min-h-[38px] px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  Exportar CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportAuditPdf}
+                  className="min-h-[38px] px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+                  Exportar PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPrintModalType('auditoria')}
+                  className="min-h-[38px] px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                  Vista PDF / Imprimir
+                </button>
               </div>
             </div>
 
-            <select
-              aria-label="Filtrar auditoría por módulo"
-              value={auditFilter}
-              onChange={(e) => setAuditFilter(e.target.value as 'todos' | AuditModule)}
-              className="min-h-[38px] px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900"
-            >
-              <option value="todos">Todos los módulos</option>
-              <option value="clientes">Clientes y Sucursales</option>
-              <option value="plantillas">Plantillas y Campos OT</option>
-              <option value="usuarios">Usuarios y Roles</option>
-              <option value="equipos">Equipos</option>
-              <option value="agenda">Agenda</option>
-              <option value="asistencia">Asistencia GPS</option>
-              <option value="aprobaciones">Aprobaciones</option>
-              <option value="operaciones">Operaciones</option>
-              <option value="finanzas">Finanzas</option>
-            </select>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+              <label className="block min-w-0">
+                <span className="block text-[11px] font-medium text-slate-500 mb-1">Módulo</span>
+                <select
+                  aria-label="Filtrar auditoría por módulo"
+                  value={auditFilter}
+                  onChange={(e) => setAuditFilter(e.target.value as 'todos' | AuditModule)}
+                  className="w-full max-w-full min-w-0 min-h-[38px] px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900"
+                >
+                  <option value="todos">Todos los módulos</option>
+                  <option value="clientes">Clientes y Sucursales</option>
+                  <option value="plantillas">Plantillas y Campos OT</option>
+                  <option value="usuarios">Usuarios y Roles</option>
+                  <option value="equipos">Equipos</option>
+                  <option value="agenda">Agenda</option>
+                  <option value="asistencia">Asistencia GPS</option>
+                  <option value="aprobaciones">Aprobaciones</option>
+                  <option value="operaciones">Operaciones</option>
+                  <option value="finanzas">Finanzas</option>
+                  <option value="empresas">Empresas</option>
+                </select>
+              </label>
+
+              <label className="block min-w-0">
+                <span className="block text-[11px] font-medium text-slate-500 mb-1">Desde</span>
+                <input
+                  type="date"
+                  value={auditFromDate}
+                  onChange={(e) => setAuditFromDate(e.target.value)}
+                  aria-label="Fecha desde en auditoría"
+                  className="w-full max-w-full min-w-0 min-h-[38px] px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-xs text-slate-900"
+                />
+              </label>
+
+              <label className="block min-w-0">
+                <span className="block text-[11px] font-medium text-slate-500 mb-1">Hasta</span>
+                <input
+                  type="date"
+                  value={auditToDate}
+                  onChange={(e) => setAuditToDate(e.target.value)}
+                  aria-label="Fecha hasta en auditoría"
+                  className="w-full max-w-full min-w-0 min-h-[38px] px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-xs text-slate-900"
+                />
+              </label>
+
+              <label className="block min-w-0 sm:col-span-2">
+                <span className="block text-[11px] font-medium text-slate-500 mb-1">
+                  Buscar evento, actor o folio
+                </span>
+                <div className="relative">
+                  <Search
+                    className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="search"
+                    value={auditQuery}
+                    onChange={(e) => setAuditQuery(e.target.value)}
+                    placeholder="Ej. Claudio, permiso, ACM-2026..."
+                    aria-label="Buscar en bitácora de auditoría"
+                    className="w-full max-w-full min-w-0 min-h-[38px] pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400"
+                  />
+                </div>
+              </label>
+            </div>
+
+            {(auditFilter !== 'todos' || auditFromDate || auditToDate || auditQuery) && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-slate-500 font-mono tabular-nums">
+                  Mostrando {filteredAudit.length} de {auditLogs.length} eventos · {auditRangeLabel}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuditFilter('todos');
+                    setAuditFromDate('');
+                    setAuditToDate('');
+                    setAuditQuery('');
+                  }}
+                  className="text-blue-700 hover:text-blue-800 font-medium cursor-pointer"
+                >
+                  Limpiar filtros
+                </button>
+              </div>
+            )}
           </div>
 
           {filteredAudit.length === 0 ? (
-            <div className="p-8 text-center text-xs text-slate-500">
-              Sin eventos registrados para este módulo.
+            <div className="p-8 text-center text-xs text-slate-500 space-y-2">
+              <p>Sin eventos registrados para los filtros aplicados.</p>
+              {(auditFilter !== 'todos' || auditFromDate || auditToDate || auditQuery) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuditFilter('todos');
+                    setAuditFromDate('');
+                    setAuditToDate('');
+                    setAuditQuery('');
+                  }}
+                  className="text-blue-700 hover:text-blue-800 font-semibold cursor-pointer"
+                >
+                  Mostrar toda la bitácora
+                </button>
+              )}
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
@@ -1269,6 +1720,256 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
               </>
             );
           })()}
+        </div>
+      )}
+
+      {/* ─── PRINTABLE PREVIEW MODAL (ASISTENCIA / AUDITORÍA PDF) ──────── */}
+      {printModalType && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={
+            printModalType === 'asistencia'
+              ? 'Vista imprimible de asistencia GPS'
+              : 'Vista imprimible de auditoría'
+          }
+          className="print-modal-backdrop fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-6 overflow-y-auto"
+        >
+          <div className="print-modal-shell w-full max-w-5xl max-h-[92vh] bg-white rounded-2xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden">
+            <div className="no-print px-4 sm:px-5 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900 truncate">
+                  {printModalType === 'asistencia'
+                    ? 'Vista previa PDF · Asistencia GPS y horas trabajadas'
+                    : 'Vista previa PDF · Bitácora inmutable de auditoría'}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Descarga directa en .pdf o impresión directa desde el navegador.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={
+                    printModalType === 'asistencia'
+                      ? handleExportAttendancePdf
+                      : handleExportAuditPdf
+                  }
+                  className="min-h-[36px] px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+                  Descargar .PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="min-h-[36px] px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-800 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                  Imprimir
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPrintModalType(null)}
+                  className="min-h-[36px] px-2.5 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-600 rounded-lg inline-flex items-center gap-1 text-xs cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  Cerrar
+                </button>
+              </div>
+            </div>
+
+            <div className="print-scroll-body overflow-y-auto p-4 sm:p-6 bg-slate-100">
+              <div className="print-paper bg-white border border-slate-200 rounded-xl p-5 sm:p-7 space-y-5 text-slate-900">
+                <header className="border-b-2 border-slate-900 pb-4 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                  <div>
+                    <p className="text-[11px] font-mono uppercase tracking-wider text-slate-500">
+                      {companyName} · VigiaOps
+                    </p>
+                    <h2 className="text-lg font-bold text-slate-900 mt-0.5">
+                      {printModalType === 'asistencia'
+                        ? 'Reporte de Asistencia GPS y Horas Trabajadas'
+                        : 'Bitácora Inmutable de Auditoría Operativa'}
+                    </h2>
+                  </div>
+                  <div className="text-xs text-slate-600 sm:text-right font-mono tabular-nums space-y-0.5">
+                    <p>
+                      Periodo:{' '}
+                      {printModalType === 'asistencia' ? attendanceRangeLabel : auditRangeLabel}
+                    </p>
+                    <p>Emitido por: {currentUser.displayName}</p>
+                  </div>
+                </header>
+
+                {printModalType === 'asistencia' ? (
+                  <>
+                    <div className="print-avoid-break grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <div className="border border-slate-200 rounded-lg p-3">
+                        <p className="text-[11px] text-slate-500">Fichajes en rango</p>
+                        <p className="text-lg font-bold font-mono tabular-nums">
+                          {attendanceSummary.totalRecords}
+                        </p>
+                      </div>
+                      <div className="border border-slate-200 rounded-lg p-3">
+                        <p className="text-[11px] text-slate-500">Horas totales</p>
+                        <p className="text-lg font-bold font-mono tabular-nums">
+                          {attendanceSummary.totalWorkedHours.toFixed(2)} h
+                        </p>
+                      </div>
+                      <div className="border border-slate-200 rounded-lg p-3">
+                        <p className="text-[11px] text-slate-500">Fuera de radio GPS</p>
+                        <p className="text-lg font-bold font-mono tabular-nums">
+                          {attendanceSummary.outOfRadiusCount}
+                        </p>
+                      </div>
+                      <div className="border border-slate-200 rounded-lg p-3">
+                        <p className="text-[11px] text-slate-500">Retrasos (&gt;10 min)</p>
+                        <p className="text-lg font-bold font-mono tabular-nums">
+                          {attendanceSummary.lateArrivalsCount}
+                        </p>
+                      </div>
+                    </div>
+
+                    {attendanceSummary.byWorker.length > 0 && (
+                      <div className="print-avoid-break space-y-2">
+                        <h3 className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                          Resumen de horas por técnico
+                        </h3>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left border-collapse text-xs border border-slate-200">
+                            <thead>
+                              <tr className="bg-slate-900 text-white">
+                                <th className="py-2 px-3">Técnico</th>
+                                <th className="py-2 px-2 text-right">Fichajes</th>
+                                <th className="py-2 px-2 text-right">En sitio</th>
+                                <th className="py-2 px-2 text-right">Fuera radio</th>
+                                <th className="py-2 px-2 text-right">Retrasos</th>
+                                <th className="py-2 px-3 text-right">Horas totales</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-200">
+                              {attendanceSummary.byWorker.map((w) => (
+                                <tr key={w.userId || w.userName}>
+                                  <td className="py-1.5 px-3 font-medium">{w.userName}</td>
+                                  <td className="py-1.5 px-2 text-right font-mono tabular-nums">
+                                    {w.checkInsCount}
+                                  </td>
+                                  <td className="py-1.5 px-2 text-right font-mono tabular-nums">
+                                    {w.inSiteCount}
+                                  </td>
+                                  <td className="py-1.5 px-2 text-right font-mono tabular-nums">
+                                    {w.outOfRadiusCount}
+                                  </td>
+                                  <td className="py-1.5 px-2 text-right font-mono tabular-nums">
+                                    {w.lateArrivalsCount}
+                                  </td>
+                                  <td className="py-1.5 px-3 text-right font-mono tabular-nums font-bold">
+                                    {w.totalWorkedHours.toFixed(2)} h
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="space-y-2">
+                      <h3 className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                        Detalle cronológico de fichajes GPS
+                      </h3>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse text-xs border border-slate-200">
+                          <thead>
+                            <tr className="bg-slate-100 text-slate-700 border-b border-slate-300">
+                              <th className="py-2 px-2.5">Fecha</th>
+                              <th className="py-2 px-2.5">Técnico</th>
+                              <th className="py-2 px-2.5">Sede / Obra</th>
+                              <th className="py-2 px-2.5">Horario</th>
+                              <th className="py-2 px-2.5">GPS</th>
+                              <th className="py-2 px-2.5 text-right">Minutos</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-200">
+                            {filteredAttendance.length === 0 ? (
+                              <tr>
+                                <td colSpan={6} className="py-4 px-3 text-center text-slate-500">
+                                  Sin registros en el rango seleccionado.
+                                </td>
+                              </tr>
+                            ) : (
+                              filteredAttendance.map((log) => (
+                                <tr key={log.id} className="print-avoid-break">
+                                  <td className="py-1.5 px-2.5 font-mono tabular-nums whitespace-nowrap">
+                                    {log.date}
+                                  </td>
+                                  <td className="py-1.5 px-2.5 font-medium">{log.userName}</td>
+                                  <td className="py-1.5 px-2.5">{log.siteName}</td>
+                                  <td className="py-1.5 px-2.5 font-mono tabular-nums whitespace-nowrap">
+                                    {log.checkInTime} – {log.checkOutTime || 'En curso'}
+                                  </td>
+                                  <td className="py-1.5 px-2.5 whitespace-nowrap">
+                                    {formatGeoStatusLabel(log.geoStatus)}
+                                    {log.distanceMeters >= 0 ? ` (${log.distanceMeters} m)` : ''}
+                                  </td>
+                                  <td className="py-1.5 px-2.5 text-right font-mono tabular-nums">
+                                    {log.workedMinutes} m
+                                  </td>
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="space-y-2">
+                    <p className="text-xs text-slate-600">
+                      Módulo: <strong>{AUDIT_MODULE_LABELS[auditFilter] ?? auditFilter}</strong> ·
+                      Eventos listados: <strong className="font-mono">{filteredAudit.length}</strong>
+                    </p>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs border border-slate-200">
+                        <thead>
+                          <tr className="bg-slate-900 text-white">
+                            <th className="py-2 px-2.5">Fecha y hora</th>
+                            <th className="py-2 px-2.5">Módulo</th>
+                            <th className="py-2 px-2.5">Acción</th>
+                            <th className="py-2 px-2.5">Actor</th>
+                            <th className="py-2 px-2.5">Detalle / Resumen</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200">
+                          {filteredAudit.length === 0 ? (
+                            <tr>
+                              <td colSpan={5} className="py-4 px-3 text-center text-slate-500">
+                                Sin eventos registrados para los filtros aplicados.
+                              </td>
+                            </tr>
+                          ) : (
+                            filteredAudit.map((entry) => (
+                              <tr key={entry.id} className="print-avoid-break">
+                                <td className="py-1.5 px-2.5 font-mono tabular-nums whitespace-nowrap">
+                                  {entry.createdAt}
+                                </td>
+                                <td className="py-1.5 px-2.5 capitalize whitespace-nowrap">
+                                  {AUDIT_MODULE_LABELS[entry.module] ?? entry.module}
+                                </td>
+                                <td className="py-1.5 px-2.5 font-medium">{entry.action}</td>
+                                <td className="py-1.5 px-2.5">{entry.actorName}</td>
+                                <td className="py-1.5 px-2.5">{entry.summary}</td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -11,6 +11,7 @@ import {
   PenTool,
   Plus,
   Printer,
+  RotateCcw,
   Save,
   ScanLine,
   Trash2,
@@ -33,6 +34,7 @@ import type {
   SparePartItem,
   UserProfile,
   WorkOrder,
+  WorkshopTool,
 } from '../types/logistics';
 import {
   buildBlankInspectionSheet,
@@ -48,6 +50,8 @@ import { SERVICE_TYPE_LABELS } from '../utils/montelecConfigEngine';
 import { formatCompanyCurrency } from '../utils/technicalClosureEngine';
 import { summarizeReportPartsConsumption } from '../utils/partsConsumptionEngine';
 import { matchAssetByQrCode } from '../utils/qrAssetEngine';
+import { getOperarioCrewPendingTools } from '../utils/logisticsEngine';
+import { REFERENCE_DATE_ISO } from '../data/seedData';
 import { ClientLogoBadge } from './ClientLogoBadge';
 import { SignaturePadCanvas } from './SignaturePadCanvas';
 import { QrCameraScanner } from './QrCameraScanner';
@@ -65,6 +69,7 @@ interface FieldExecutionModalProps {
   crew?: CrewTeam;
   assets: SiteAsset[];
   spareParts?: SparePartItem[];
+  tools?: WorkshopTool[];
   users: UserProfile[];
   templateConfig: CompanyTemplateConfig;
   existingReport?: FieldExecutionRecord;
@@ -73,6 +78,11 @@ interface FieldExecutionModalProps {
   initialFocusAssetId?: string | null;
   onLocalDraftChanged?: (workOrderId: string, hasDraft: boolean) => void;
   onSaveReport: (report: FieldExecutionRecord, markOrderCompleted: boolean) => FieldExecutionRecord | void;
+  onReturnToolToWorkshop?: (
+    tool: WorkshopTool,
+    condition?: WorkshopTool['lastCondition'],
+    notes?: string
+  ) => { ok: boolean; message: string };
   onQuickRegisterAsset: (asset: Omit<SiteAsset, 'id' | 'qrCode' | 'barcode' | 'history'>) => SiteAsset;
   onOpenPrintPreview: (report: FieldExecutionRecord) => void;
   onClose: () => void;
@@ -88,6 +98,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
   crew,
   assets,
   spareParts = [],
+  tools = [],
   users,
   templateConfig,
   existingReport,
@@ -96,6 +107,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
   initialFocusAssetId = null,
   onLocalDraftChanged,
   onSaveReport,
+  onReturnToolToWorkshop,
   onQuickRegisterAsset,
   onOpenPrintPreview,
   onClose,
@@ -128,6 +140,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
   const [recoveredDraftAt, setRecoveredDraftAt] = useState<string | null>(null);
   const [lastAutoSavedAt, setLastAutoSavedAt] = useState<string | null>(null);
   const [failedPhotoIds, setFailedPhotoIds] = useState<Record<string, boolean>>({});
+  const [showPendingToolsClosureAlert, setShowPendingToolsClosureAlert] = useState(false);
   const hasHydratedDraftRef = useRef(false);
   const skipNextAutosaveRef = useRef(false);
   const initialRecordRef = useRef(record);
@@ -630,15 +643,19 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
     );
   };
 
-  const handleFinalizeExecution = () => {
-    if (!closureValidation.canClose) {
-      setErrorBanner(
-        `No es posible emitir el cierre técnico todavía: ${closureValidation.blockers[0]}`
-      );
-      setActiveTab('firmas');
-      return;
-    }
+  const pendingToolsOnClosure = useMemo(
+    () =>
+      getOperarioCrewPendingTools(
+        tools,
+        [order],
+        crew?.id ?? order.assignedCrewId,
+        `${REFERENCE_DATE_ISO}T16:30:00Z`,
+        order.id
+      ),
+    [tools, order, crew?.id]
+  );
 
+  const commitFinalizeExecution = () => {
     const nowIso = new Date().toISOString();
     const closedRecord: FieldExecutionRecord = {
       ...record,
@@ -650,11 +667,29 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
     const savedReport = onSaveReport(closedRecord, true) ?? closedRecord;
     setRecord(savedReport);
     setRecoveredDraftAt(null);
+    setShowPendingToolsClosureAlert(false);
     void deleteLocalFieldDraft(company.id, order.id).then(() => {
       onLocalDraftChanged?.(order.id, false);
     });
     setErrorBanner(null);
     onOpenPrintPreview(savedReport);
+  };
+
+  const handleFinalizeExecution = () => {
+    if (!closureValidation.canClose) {
+      setErrorBanner(
+        `No es posible emitir el cierre técnico todavía: ${closureValidation.blockers[0]}`
+      );
+      setActiveTab('firmas');
+      return;
+    }
+
+    if (pendingToolsOnClosure.allPending.length > 0) {
+      setShowPendingToolsClosureAlert(true);
+      return;
+    }
+
+    commitFinalizeExecution();
   };
 
   return (
@@ -2050,6 +2085,94 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
             sublabel: a.zoneInsideStore,
           }))}
         />
+      )}
+
+      {showPendingToolsClosureAlert && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Herramientas pendientes al cerrar obra"
+          className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div className="w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Herramientas pendientes de retorno al taller
+                  </h3>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    Al cerrar la obra <span className="font-mono font-semibold">{order.code}</span>, tu cuadrilla aún tiene herramientas temporales en custodia.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPendingToolsClosureAlert(false)}
+                aria-label="Cerrar alerta"
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            {pendingToolsOnClosure.allPending.length === 0 ? (
+              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
+                <span>Todas las herramientas fueron devueltas. Listo para cerrar el trabajo.</span>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                {pendingToolsOnClosure.allPending.map((item) => (
+                  <div
+                    key={item.tool.id}
+                    className="p-3.5 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-mono text-slate-500">
+                        {item.tool.qrCode} · {item.alertReason}
+                      </p>
+                      <p className="text-xs font-bold text-slate-900">{item.tool.name}</p>
+                    </div>
+                    {onReturnToolToWorkshop && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = onReturnToolToWorkshop(item.tool, 'Óptimo');
+                          setFeedback(res.message);
+                        }}
+                        className="min-h-[38px] px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                        Marcar devuelta
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="pt-2 border-t border-slate-100 flex flex-col-reverse sm:flex-row justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowPendingToolsClosureAlert(false)}
+                className="min-h-[42px] px-4 py-2 bg-white border border-slate-200 text-slate-700 text-xs font-medium rounded-xl cursor-pointer"
+              >
+                Volver a planilla
+              </button>
+              <button
+                type="button"
+                onClick={commitFinalizeExecution}
+                className="min-h-[42px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl cursor-pointer"
+              >
+                {pendingToolsOnClosure.allPending.length === 0
+                  ? 'Cerrar trabajo y emitir PDF'
+                  : 'Cerrar obra dejando pendiente'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  allocateNextToolQrCode,
   buildPrintableQrLabels,
+  buildPrintableToolQrLabels,
   findActiveWorkOrderForAsset,
   matchAssetByQrCode,
   matchToolByQrCode,
@@ -74,4 +76,28 @@ test('buildPrintableQrLabels formats dimensions, motor specs, and branch metadat
   assert.equal(shutterLabel.companyName, 'AC MONTELEC');
   assert.ok(shutterLabel.qrCode.length > 0);
   assert.ok(shutterLabel.dimensionsLabel.includes('mm') || shutterLabel.dimensionsLabel.includes('relevar'));
+});
+
+test('allocateNextToolQrCode uses company prefix cleanly and avoids collisions', () => {
+  assert.equal(
+    allocateNextToolQrCode('ACM', AC_MONTELEC_STATE.tools),
+    'ACM-HER-004'
+  );
+  assert.equal(
+    allocateNextToolQrCode(undefined, [{ qrCode: 'HER-QR-001' }, { qrCode: 'HER-QR-005' }]),
+    'HER-QR-006'
+  );
+});
+
+test('buildPrintableToolQrLabels formats CLP replacement values and crew custody cleanly', () => {
+  const labels = buildPrintableToolQrLabels(
+    AC_MONTELEC_STATE.tools,
+    AC_MONTELEC_STATE.crews,
+    'AC MONTELEC',
+    'CLP'
+  );
+  assert.equal(labels.length, AC_MONTELEC_STATE.tools.length);
+  assert.equal(labels[0].companyName, 'AC MONTELEC');
+  assert.match(labels[0].replacementValueFormatted, /490\.000/);
+  assert.ok(!labels[0].replacementValueFormatted.includes('US'));
 });

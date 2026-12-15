@@ -140,8 +140,8 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
 
   // Invoice form
   const [invWoId, setInvWoId] = useState(workOrders[0]?.id ?? '');
-  const [invLabor, setInvLabor] = useState('260');
-  const [invParts, setInvParts] = useState('120');
+  const [invLabor, setInvLabor] = useState(currency === 'CLP' ? '185000' : '260');
+  const [invParts, setInvParts] = useState(currency === 'CLP' ? '45000' : '120');
   const [invErr, setInvErr] = useState<string | null>(null);
 
   // Expense form

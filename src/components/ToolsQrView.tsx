@@ -7,24 +7,38 @@ import {
   CheckCircle2,
   History,
   Plus,
+  Printer,
   QrCode,
   ScanLine,
   Search,
   ShieldAlert,
   X,
 } from 'lucide-react';
-import type { CrewTeam, SiteLocation, WorkOrder, WorkshopTool } from '../types/logistics';
+import type {
+  CompanyCurrency,
+  CrewTeam,
+  SiteLocation,
+  WorkOrder,
+  WorkshopTool,
+} from '../types/logistics';
 import {
   detectToolReturnRisks,
-  formatCurrency,
   type ToolTransitionParams,
 } from '../utils/logisticsEngine';
-import { matchToolByQrCode } from '../utils/qrAssetEngine';
+import {
+  allocateNextToolQrCode,
+  buildPrintableToolQrLabels,
+  matchToolByQrCode,
+} from '../utils/qrAssetEngine';
+import { formatCompanyCurrency } from '../utils/technicalClosureEngine';
 import { REFERENCE_DATE_ISO } from '../data/seedData';
 import { QrCodeMatrix } from './QrCodeMatrix';
 import { QrCameraScanner } from './QrCameraScanner';
 
 interface ToolsQrViewProps {
+  companyName?: string;
+  codePrefix?: string;
+  currency?: CompanyCurrency;
   tools: WorkshopTool[];
   crews: CrewTeam[];
   workOrders: WorkOrder[];
@@ -34,6 +48,9 @@ interface ToolsQrViewProps {
 }
 
 export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
+  companyName = 'VigiaOps',
+  codePrefix = 'OT',
+  currency = 'USD',
   tools,
   crews,
   workOrders,
@@ -41,6 +58,9 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
   onToolQrTransition,
   onAddTool,
 }) => {
+  const fmtMoney = (amount: number) => formatCompanyCurrency(amount, currency);
+  const defaultReplacementValue = currency === 'CLP' ? '320000' : '350';
+
   const [statusFilter, setStatusFilter] = useState<'Todas' | 'En Riesgo' | 'En Obra' | 'En Taller'>('Todas');
   const [searchTerm, setSearchTerm] = useState('');
   const [showQrModal, setShowQrModal] = useState(false);
@@ -55,12 +75,13 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
   const [qrFeedback, setQrFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [expandedToolId, setExpandedToolId] = useState<string | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [printToolIds, setPrintToolIds] = useState<string[] | null>(null);
 
   // Add tool form
   const [newName, setNewName] = useState('');
   const [newCat, setNewCat] = useState<WorkshopTool['category']>('Herramienta Eléctrica');
   const [newSerial, setNewSerial] = useState('');
-  const [newValue, setNewValue] = useState('350');
+  const [newValue, setNewValue] = useState(defaultReplacementValue);
   const [addErr, setAddErr] = useState<string | null>(null);
 
   const nowIso = `${REFERENCE_DATE_ISO}T16:30:00Z`;
@@ -181,10 +202,9 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
       setAddErr('Ingresa un nombre válido y un valor de reposición mayor a 0.');
       return;
     }
-    const seq = String(tools.length + 1).padStart(3, '0');
     const created: WorkshopTool = {
       id: `tool-${Date.now()}`,
-      qrCode: `HER-QR-${seq}`,
+      qrCode: allocateNextToolQrCode(codePrefix, tools),
       name: newName.trim(),
       category: newCat,
       serialNumber: newSerial.trim() || `TL-${Date.now().toString().slice(-5)}`,
@@ -209,7 +229,7 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
     setShowAddModal(false);
     setNewName('');
     setNewSerial('');
-    setNewValue('350');
+    setNewValue(defaultReplacementValue);
     setAddErr(null);
     setQrFeedback({
       type: 'ok',
@@ -257,7 +277,7 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
                 </span>
               </div>
               <p className="text-xs sm:text-sm text-slate-600 mt-0.5 tabular-nums">
-                Valor expuesto en obra: <strong className="text-slate-900">{formatCurrency(totalValueAtRisk)}</strong> — Verifica escaneo de ingreso al finalizar turno.
+                Valor expuesto en obra: <strong className="text-slate-900">{fmtMoney(totalValueAtRisk)}</strong> — Verifica escaneo de ingreso al finalizar turno.
               </p>
             </div>
             <button
@@ -292,7 +312,7 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
                     </div>
                     <p className="text-sm font-semibold text-slate-900 mt-0.5">{tool.name}</p>
                     <p className="text-xs text-slate-600">
-                      Custodia: {crew?.name ?? 'Sin asignar'} · Obra: {tool.assignedSiteName ?? 'N/A'} · Valor {formatCurrency(tool.replacementValue)}
+                      Custodia: {crew?.name ?? 'Sin asignar'} · Obra: {tool.assignedSiteName ?? 'N/A'} · Valor {fmtMoney(tool.replacementValue)}
                     </p>
                   </div>
                   <button
@@ -368,15 +388,29 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
                   setQrNotes('');
                   setShowQrModal(true);
                 }}
-                className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap"
+                className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
                 <ScanLine className="w-4 h-4" aria-hidden="true" />
                 Escáner QR Salida / Retorno
               </button>
+              {filteredTools.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setPrintToolIds(filteredTools.map((t) => t.id))}
+                  className="min-h-[44px] px-3.5 py-2 border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <Printer className="w-4 h-4" aria-hidden="true" />
+                  Etiquetas QR
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setShowAddModal(true)}
-                className="min-h-[44px] px-3.5 py-2 border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap"
+                onClick={() => {
+                  setNewValue(defaultReplacementValue);
+                  setAddErr(null);
+                  setShowAddModal(true);
+                }}
+                className="min-h-[44px] px-3.5 py-2 border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
                 <Plus className="w-4 h-4" aria-hidden="true" />
                 Nuevo implemento
@@ -458,7 +492,7 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
                           : `Ubicado en Taller Central · Estado físico: ${tool.lastCondition}`}
                       </p>
                       <p className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
-                        Serie: {tool.serialNumber} · Valor reposición: {formatCurrency(tool.replacementValue)}
+                        Serie: {tool.serialNumber} · Valor reposición: {fmtMoney(tool.replacementValue)}
                       </p>
                     </div>
                   </div>
@@ -466,8 +500,17 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
+                      onClick={() => setPrintToolIds([tool.id])}
+                      aria-label={`Imprimir etiqueta QR de ${tool.qrCode}`}
+                      className="min-h-[40px] px-3 py-1.5 border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                      Etiqueta
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setExpandedToolId(isExpanded ? null : tool.id)}
-                      className="min-h-[40px] px-3 py-1.5 border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap"
+                      className="min-h-[40px] px-3 py-1.5 border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                     >
                       <History className="w-3.5 h-3.5" aria-hidden="true" />
                       Historial ({tool.custodyHistory.length})
@@ -762,11 +805,13 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
                 </label>
 
                 <label className="block">
-                  <span className="text-xs font-semibold text-slate-700">Valor reposición (USD) *</span>
+                  <span className="text-xs font-semibold text-slate-700">
+                    Valor reposición ({currency}) *
+                  </span>
                   <input
                     type="number"
                     min={1}
-                    step="0.01"
+                    step={currency === 'CLP' ? '1' : '0.01'}
                     required
                     value={newValue}
                     onChange={(e) => setNewValue(e.target.value)}
@@ -825,6 +870,78 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
             sublabel: t.status,
           }))}
         />
+      )}
+
+      {/* Printable Tool QR Labels Modal */}
+      {printToolIds && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 print-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="tool-qr-print-title"
+        >
+          <div className="bg-white w-full sm:max-w-4xl max-h-[92vh] rounded-t-3xl sm:rounded-2xl border border-slate-200 flex flex-col overflow-hidden print-modal-shell">
+            <div className="no-print px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div>
+                <h2 id="tool-qr-print-title" className="text-base font-bold text-slate-900">
+                  Etiquetas QR para herramientas y equipos de taller
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Rótulos escaneables listos para adherir en maletines, soldadoras e instrumentos de medición.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="min-h-[40px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer className="w-4 h-4" aria-hidden="true" />
+                  Imprimir etiquetas
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPrintToolIds(null)}
+                  aria-label="Cerrar etiquetas QR de herramientas"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 bg-slate-50 print-scroll-body">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {buildPrintableToolQrLabels(
+                  tools.filter((t) => printToolIds.includes(t.id)),
+                  crews,
+                  companyName,
+                  currency
+                ).map((lbl) => (
+                  <div
+                    key={lbl.toolId}
+                    className="bg-white border border-slate-300 rounded-xl p-4 flex items-center gap-4 print-avoid-break"
+                  >
+                    <QrCodeMatrix value={lbl.qrCode} size={84} className="shrink-0" />
+                    <div className="min-w-0 space-y-1">
+                      <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide truncate">
+                        {lbl.companyName} · {lbl.category}
+                      </p>
+                      <p className="font-mono text-sm font-bold text-slate-900">{lbl.qrCode}</p>
+                      <p className="text-xs font-semibold text-slate-900 line-clamp-2">
+                        {lbl.toolName}
+                      </p>
+                      <p className="text-[11px] font-mono text-slate-500 tabular-nums">
+                        Serie {lbl.serialNumber} · Rep. {lbl.replacementValueFormatted}
+                      </p>
+                      <p className="text-[11px] text-slate-600 truncate">{lbl.custodyLabel}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

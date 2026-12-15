@@ -70,6 +70,7 @@ import type {
   ExpenseCategory,
   ExpenseRecord,
   FieldExecutionRecord,
+  FixedInventoryItem,
   InvoiceRecord,
   InvoiceStatus,
   LatLngPoint,
@@ -100,6 +101,7 @@ import {
   detectToolReturnRisks,
   getStoreAssetAlerts,
   processToolQrTransition,
+  sanitizeFixedInventoryItems,
   type ToolTransitionParams,
 } from './utils/logisticsEngine';
 import {
@@ -1884,6 +1886,11 @@ export default function App() {
       nextUsername = usernameCheck.normalized;
     }
 
+    const nextFixedInventory =
+      updates.fixedInventory !== undefined
+        ? sanitizeFixedInventoryItems(updates.fixedInventory)
+        : target.fixedInventory;
+
     const updatedUser: UserProfile = {
       ...target,
       displayName: updates.displayName?.trim() || target.displayName,
@@ -1897,6 +1904,7 @@ export default function App() {
       crewId: updates.role === 'operario' ? updates.crewId : '',
       shiftStart: updates.shiftStart,
       shiftEnd: updates.shiftEnd,
+      fixedInventory: nextFixedInventory,
       authMethod: updates.authMethod ?? target.authMethod,
       updatedAt: new Date().toISOString(),
     };
@@ -1913,9 +1921,13 @@ export default function App() {
     }
     recordAudit(
       'usuarios',
-      'Perfil de personal actualizado',
+      updates.fixedInventory !== undefined
+        ? 'Inventario fijo actualizado'
+        : 'Perfil de personal actualizado',
       uid,
-      `${updatedUser.displayName} (@${updatedUser.username ?? suggestUsername(updatedUser.displayName, updatedUser.email)}) -> Rol: ${ROLE_LABELS[updatedUser.role]}, Estado: ${updatedUser.status}.`
+      updates.fixedInventory !== undefined
+        ? `${updatedUser.displayName}: ${nextFixedInventory?.length ?? 0} ítems asignados en su inventario fijo.`
+        : `${updatedUser.displayName} (@${updatedUser.username ?? suggestUsername(updatedUser.displayName, updatedUser.email)}) -> Rol: ${ROLE_LABELS[updatedUser.role]}, Estado: ${updatedUser.status}.`
     );
     return { ok: true, message: `Perfil de ${updatedUser.displayName} actualizado correctamente.` };
   };
@@ -2208,7 +2220,8 @@ export default function App() {
   const handleCloseAttendanceLog = (
     logId: string,
     checkOutTime: string,
-    completeOrderId?: string
+    completeOrderId?: string,
+    pendingToolsCount?: number
   ) => {
     let updatedLog: AttendanceLog | null = null;
     let updatedOrder: WorkOrder | null = null;
@@ -2290,7 +2303,9 @@ export default function App() {
       'asistencia',
       'Fichaje de salida',
       completeOrderId ?? logId,
-      `Salida registrada a las ${checkOutTime}.`
+      pendingToolsCount && pendingToolsCount > 0
+        ? `Salida registrada a las ${checkOutTime} con constancia de ${pendingToolsCount} herramientas pendientes de retorno al taller.`
+        : `Salida registrada a las ${checkOutTime}.`
     );
   };
 
@@ -2563,6 +2578,72 @@ export default function App() {
         ? `Retorno al taller confirmado para ${result.matchedTool.qrCode} (${result.matchedTool.name}).`
         : `Salida a obra registrada para ${result.matchedTool.qrCode} → ${params.crewName}.`;
     return { ok: true, message: actionLabel };
+  };
+
+  const handleReturnToolToWorkshop = (
+    tool: WorkshopTool,
+    condition: WorkshopTool['lastCondition'] = 'Óptimo',
+    notes?: string
+  ): { ok: boolean; message: string } => {
+    const actor = effectiveOperarioProfile ?? currentUser;
+    const crewName =
+      effectiveOperarioCrew?.name ??
+      state.crews.find((c) => c.id === tool.assignedCrewId)?.name ??
+      actor?.displayName ??
+      'Cuadrilla en terreno';
+
+    const res = handleToolQrTransition({
+      qrCode: tool.qrCode,
+      mode: 'checkin',
+      timestampIso: new Date().toISOString(),
+      crewId: effectiveOperarioCrew?.id ?? tool.assignedCrewId ?? undefined,
+      crewName,
+      siteName: 'Taller Central',
+      condition,
+      notes,
+    });
+    if (res.ok) {
+      recordAudit(
+        'operaciones',
+        'Retorno de herramienta desde terreno',
+        tool.id,
+        `${actor?.displayName ?? crewName} confirmó retorno al taller de ${tool.qrCode} (${tool.name}) en estado ${condition}.`
+      );
+    }
+    return res;
+  };
+
+  const handleReportFixedInventoryIssue = (item: FixedInventoryItem, note: string) => {
+    const actor = effectiveOperarioProfile ?? currentUser;
+    if (!actor) return;
+
+    const approvalReq: ApprovalRequest = {
+      id: `apr-fix-${Date.now()}`,
+      kind: 'permiso',
+      title: `Novedad kit fijo: ${item.name}${item.code ? ` (${item.code})` : ''}`,
+      summary: `${actor.displayName} reportó novedad en su inventario fijo: ${note}`,
+      targetId: item.id,
+      amount: 0,
+      requestedByUid: actor.uid,
+      requestedByName: actor.displayName,
+      status: 'pendiente',
+      reviewedByUid: '',
+      reviewedByName: '',
+      reviewNotes: '',
+      createdAt: new Date().toISOString(),
+    };
+
+    setState((prev) => ({
+      ...prev,
+      approvalRequests: [approvalReq, ...prev.approvalRequests],
+    }));
+    if (useCloudData) void upsertApprovalDoc(activeCompanyId, approvalReq, true);
+    recordAudit(
+      'usuarios',
+      'Novedad reportada en inventario fijo',
+      item.id,
+      `${actor.displayName} reportó novedad sobre "${item.name}": ${note}`
+    );
   };
 
   const handleAddTool = (tool: WorkshopTool) => {
@@ -3268,6 +3349,7 @@ export default function App() {
             (perms.isOperarioFocused && effectiveOperarioProfile ? (
               <OperarioHomeView
                 companyId={activeCompanyId}
+                currency={activeCompany?.currency}
                 templateConfig={state.templateConfig}
                 isOnline={isOnline}
                 offlineQueue={offlineQueue}
@@ -3277,12 +3359,16 @@ export default function App() {
                 workOrders={visibleWorkOrders}
                 sites={state.sites}
                 assets={state.assets}
+                tools={state.tools}
                 attendanceLogs={state.attendanceLogs}
                 fieldReports={state.fieldReports}
                 onCheckInWorkOrder={handleCheckInWorkOrder}
-                onCheckOutWorkOrder={(logId, woId, hhmm) =>
-                  handleCloseAttendanceLog(logId, hhmm, woId)
+                onCheckOutWorkOrder={(logId, woId, hhmm, pendingToolsCount) =>
+                  handleCloseAttendanceLog(logId, hhmm, woId, pendingToolsCount)
                 }
+                onReturnToolToWorkshop={handleReturnToolToWorkshop}
+                onReportFixedInventoryIssue={handleReportFixedInventoryIssue}
+                onOpenToolsCatalog={() => setActiveTab('herramientas')}
                 onOpenRouteOnMap={handleOpenRouteOnMap}
                 onOpenFieldExecution={(order, focusAssetId) => {
                   setFieldExecutionFocusAssetId(focusAssetId ?? null);
@@ -3386,6 +3472,9 @@ export default function App() {
 
           {activeTab === 'herramientas' && (
             <ToolsQrView
+              companyName={brandName}
+              codePrefix={activeCompany?.codePrefix}
+              currency={activeCompany?.currency}
               tools={state.tools}
               crews={state.crews}
               workOrders={visibleWorkOrders}
@@ -3398,6 +3487,7 @@ export default function App() {
            {activeTab === 'gestion' && perms.allowedTabs.includes('gestion') && (
             <ManagementHubView
               companyName={brandName}
+              currency={activeCompany?.currency}
               currentUser={currentUser}
               effectiveRole={effectiveRole}
               previewRole={previewRole}
@@ -3658,6 +3748,7 @@ export default function App() {
               crew={targetCrew}
               assets={state.assets}
               spareParts={state.spareParts}
+              tools={state.tools}
               users={state.users}
               templateConfig={state.templateConfig}
               existingReport={existingReport}
@@ -3666,6 +3757,7 @@ export default function App() {
               initialFocusAssetId={fieldExecutionFocusAssetId}
               onLocalDraftChanged={handleLocalDraftChanged}
               onSaveReport={(rep, markCompleted) => handleSaveFieldReport(rep, markCompleted)}
+              onReturnToolToWorkshop={handleReturnToolToWorkshop}
               onQuickRegisterAsset={handleQuickRegisterAssetFromField}
               onOpenPrintPreview={(rep) => {
                 setFieldExecutionOrderId(null);

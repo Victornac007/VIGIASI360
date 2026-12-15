@@ -1,11 +1,14 @@
 import type {
   ClientAccount,
+  CompanyCurrency,
+  CrewTeam,
   SiteAsset,
   SiteLocation,
   WorkOrder,
   WorkshopTool,
 } from '../types/logistics';
 import { formatCurtainSpecsSummary } from './montelecConfigEngine.ts';
+import { formatCompanyCurrency } from './technicalClosureEngine.ts';
 
 export interface PrintableQrLabel {
   assetId: string;
@@ -23,6 +26,46 @@ export interface PrintableQrLabel {
   specsLine: string;
   dimensionsLabel: string;
   motorLabel: string;
+}
+
+export interface PrintableToolQrLabel {
+  toolId: string;
+  qrCode: string;
+  companyName: string;
+  toolName: string;
+  category: string;
+  serialNumber: string;
+  replacementValueFormatted: string;
+  custodyLabel: string;
+}
+
+/**
+ * Generates the next unique workshop tool QR code using company prefix (e.g. `ACM-HER-004`).
+ */
+export function allocateNextToolQrCode(
+  codePrefix: string | undefined,
+  existingTools: Array<Pick<WorkshopTool, 'qrCode'>>
+): string {
+  const cleanPrefix = codePrefix?.trim().toUpperCase();
+  const basePrefix = cleanPrefix && cleanPrefix !== 'OT' ? `${cleanPrefix}-HER` : 'HER-QR';
+  const used = new Set(existingTools.map((t) => t.qrCode.trim().toUpperCase()));
+  let maxSeq = 0;
+
+  for (const tool of existingTools) {
+    const match = tool.qrCode.match(/(\d+)$/);
+    if (match) {
+      const n = parseInt(match[1], 10);
+      if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
+    }
+  }
+
+  let candidateSeq = Math.max(1, maxSeq + 1);
+  let candidate = `${basePrefix}-${String(candidateSeq).padStart(3, '0')}`;
+  while (used.has(candidate.toUpperCase())) {
+    candidateSeq += 1;
+    candidate = `${basePrefix}-${String(candidateSeq).padStart(3, '0')}`;
+  }
+  return candidate;
 }
 
 /**
@@ -204,6 +247,34 @@ export function buildPrintableQrLabels(
       specsLine: specs ? formatCurtainSpecsSummary(specs) : asset.brandModel,
       dimensionsLabel,
       motorLabel,
+    };
+  });
+}
+
+/**
+ * Builds print-ready adhesive QR label metadata for workshop tools & instruments.
+ */
+export function buildPrintableToolQrLabels(
+  tools: WorkshopTool[],
+  crews: CrewTeam[],
+  companyName: string,
+  currency: CompanyCurrency = 'USD'
+): PrintableToolQrLabel[] {
+  const crewMap = new Map(crews.map((c) => [c.id, c]));
+  return tools.map((tool) => {
+    const crew = tool.assignedCrewId ? crewMap.get(tool.assignedCrewId) : undefined;
+    return {
+      toolId: tool.id,
+      qrCode: tool.qrCode,
+      companyName,
+      toolName: tool.name,
+      category: tool.category,
+      serialNumber: tool.serialNumber,
+      replacementValueFormatted: formatCompanyCurrency(tool.replacementValue, currency),
+      custodyLabel:
+        tool.status === 'En Obra'
+          ? `${crew?.name ?? 'Cuadrilla'} · ${tool.assignedSiteName ?? 'En obra'}`
+          : 'Taller Central',
     };
   });
 }

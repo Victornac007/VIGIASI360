@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  Briefcase,
   Camera,
   CheckCircle2,
   ClipboardCheck,
@@ -9,30 +11,41 @@ import {
   MapPin,
   Navigation,
   Receipt,
+  RotateCcw,
   ScanLine,
+  Wrench,
   X,
 } from 'lucide-react';
 import type {
   AttendanceLog,
+  CompanyCurrency,
   CompanyTemplateConfig,
   CrewTeam,
   ExpenseCategory,
   FieldExecutionRecord,
+  FixedInventoryItem,
   LatLngPoint,
   PhotoEvidence,
   SiteAsset,
   SiteLocation,
   UserProfile,
   WorkOrder,
+  WorkshopTool,
 } from '../types/logistics';
 import { PHOTO_ASSETS, REFERENCE_DATE_ISO } from '../data/seedData';
 import { compressFieldPhotoFile } from '../utils/fieldExecutionEngine';
+import { formatCompanyCurrency } from '../utils/technicalClosureEngine';
 import {
   computeDelayMinutes,
   evaluateGpsCheckIn,
   getOrderTimeWindow,
   parseTimeToMinutes,
 } from '../utils/governanceEngine';
+import {
+  getOperarioCrewPendingTools,
+  sanitizeFixedInventoryItems,
+  summarizeFixedInventory,
+} from '../utils/logisticsEngine';
 import {
   computeFieldReportProgress,
   getWorkOrderOfflineState,
@@ -48,6 +61,7 @@ import { QrCameraScanner } from './QrCameraScanner';
 
 interface OperarioHomeViewProps {
   companyId: string;
+  currency?: CompanyCurrency;
   templateConfig: CompanyTemplateConfig;
   isOnline: boolean;
   offlineQueue: OfflineSyncTask[];
@@ -57,6 +71,7 @@ interface OperarioHomeViewProps {
   workOrders: WorkOrder[];
   sites: SiteLocation[];
   assets?: SiteAsset[];
+  tools?: WorkshopTool[];
   attendanceLogs: AttendanceLog[];
   fieldReports: FieldExecutionRecord[];
   onCheckInWorkOrder: (params: {
@@ -68,7 +83,19 @@ interface OperarioHomeViewProps {
     geoStatus: AttendanceLog['geoStatus'];
     delayMinutes: number;
   }) => void;
-  onCheckOutWorkOrder: (logId: string, workOrderId: string, checkOutTime: string) => void;
+  onCheckOutWorkOrder: (
+    logId: string,
+    workOrderId: string,
+    checkOutTime: string,
+    pendingToolsCount?: number
+  ) => void;
+  onReturnToolToWorkshop?: (
+    tool: WorkshopTool,
+    condition?: WorkshopTool['lastCondition'],
+    notes?: string
+  ) => { ok: boolean; message: string };
+  onReportFixedInventoryIssue?: (item: FixedInventoryItem, note: string) => void;
+  onOpenToolsCatalog?: () => void;
   onOpenRouteOnMap: (crewId: string | null, siteId: string) => void;
   onOpenFieldExecution: (order: WorkOrder, focusAssetId?: string) => void;
   onOpenFieldReportPrint: (order: WorkOrder, report: FieldExecutionRecord) => void;
@@ -86,6 +113,7 @@ interface OperarioHomeViewProps {
 
 export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
   companyId,
+  currency = 'USD',
   templateConfig,
   isOnline,
   offlineQueue,
@@ -95,10 +123,14 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
   workOrders,
   sites,
   assets = [],
+  tools = [],
   attendanceLogs,
   fieldReports,
   onCheckInWorkOrder,
   onCheckOutWorkOrder,
+  onReturnToolToWorkshop,
+  onReportFixedInventoryIssue,
+  onOpenToolsCatalog,
   onOpenRouteOnMap,
   onOpenFieldExecution,
   onOpenFieldReportPrint,
@@ -120,6 +152,15 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
   const [expAmount, setExpAmount] = useState('');
   const [expRef, setExpRef] = useState('');
   const [expWorkOrderId, setExpWorkOrderId] = useState('');
+  const [pendingToolsAlert, setPendingToolsAlert] = useState<{
+    log: AttendanceLog;
+    order: WorkOrder;
+  } | null>(null);
+  const [toolConditionById, setToolConditionById] = useState<
+    Record<string, WorkshopTool['lastCondition']>
+  >({});
+  const [issueItem, setIssueItem] = useState<FixedInventoryItem | null>(null);
+  const [issueNote, setIssueNote] = useState('');
 
   const siteMap = useMemo(() => new Map(sites.map((s) => [s.id, s])), [sites]);
   const reportByOrderId = useMemo(
@@ -149,6 +190,35 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
 
   const nextActiveOrder = useMemo(
     () => sortedOrders.find((o) => o.status !== 'Completada') ?? null,
+    [sortedOrders]
+  );
+
+  const referenceNowIso = `${REFERENCE_DATE_ISO}T16:30:00Z`;
+  const effectiveCrewId = crew?.id ?? operario.crewId ?? '';
+
+  const custodySummary = useMemo(
+    () =>
+      getOperarioCrewPendingTools(
+        tools,
+        workOrders,
+        effectiveCrewId,
+        referenceNowIso,
+        pendingToolsAlert?.order.id ?? nextActiveOrder?.id
+      ),
+    [tools, workOrders, effectiveCrewId, referenceNowIso, pendingToolsAlert?.order.id, nextActiveOrder?.id]
+  );
+
+  const fixedKitItems = useMemo(
+    () => sanitizeFixedInventoryItems(operario.fixedInventory),
+    [operario.fixedInventory]
+  );
+  const fixedKitSummary = useMemo(
+    () => summarizeFixedInventory(fixedKitItems),
+    [fixedKitItems]
+  );
+
+  const pendingActiveOrdersCount = useMemo(
+    () => sortedOrders.filter((o) => o.status !== 'Completada').length,
     [sortedOrders]
   );
 
@@ -197,9 +267,61 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
   };
 
   const handleTriggerCheckOut = (log: AttendanceLog, order: WorkOrder) => {
+    const pendingForOrderOrCrew = getOperarioCrewPendingTools(
+      tools,
+      workOrders,
+      effectiveCrewId,
+      referenceNowIso,
+      order.id
+    );
+    if (pendingForOrderOrCrew.allPending.length > 0) {
+      setPendingToolsAlert({ log, order });
+      return;
+    }
     const nowHHMM = getCurrentHHMM();
-    onCheckOutWorkOrder(log.id, order.id, nowHHMM);
+    onCheckOutWorkOrder(log.id, order.id, nowHHMM, 0);
     setFeedback(`Obra ${order.code} finalizada y fichaje de salida cerrado (${nowHHMM}).`);
+  };
+
+  const handleConfirmPendingDeparture = () => {
+    if (!pendingToolsAlert) return;
+    const nowHHMM = getCurrentHHMM();
+    const remainingCount = custodySummary.allPending.length;
+    onCheckOutWorkOrder(
+      pendingToolsAlert.log.id,
+      pendingToolsAlert.order.id,
+      nowHHMM,
+      remainingCount
+    );
+    setFeedback(
+      remainingCount > 0
+        ? `Obra ${pendingToolsAlert.order.code} cerrada (${nowHHMM}) con aviso de ${remainingCount} ${
+            remainingCount === 1 ? 'herramienta pendiente' : 'herramientas pendientes'
+          } de retorno al taller.`
+        : `Todas las herramientas devueltas y obra ${pendingToolsAlert.order.code} finalizada (${nowHHMM}).`
+    );
+    setPendingToolsAlert(null);
+  };
+
+  const handleQuickReturnTool = (tool: WorkshopTool) => {
+    if (!onReturnToolToWorkshop) return;
+    const condition = toolConditionById[tool.id] ?? 'Óptimo';
+    const res = onReturnToolToWorkshop(tool, condition);
+    setFeedback(res.message);
+  };
+
+  const handleSubmitFixedIssue = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!issueItem || !onReportFixedInventoryIssue) return;
+    onReportFixedInventoryIssue(
+      issueItem,
+      issueNote.trim() || 'Solicitud de revisión o reposición desde vista de campo.'
+    );
+    setFeedback(
+      `Observación registrada sobre "${issueItem.name}". Tu administrador verá el aviso en auditoría y aprobaciones.`
+    );
+    setIssueItem(null);
+    setIssueNote('');
   };
 
   const handleQuickPhotoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -248,7 +370,9 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
     setExpRef('');
     setExpWorkOrderId('');
     setShowExpenseModal(false);
-    setFeedback('Gasto enviado a la bandeja de aprobación de tu supervisor.');
+    setFeedback(
+      `Gasto de ${formatCompanyCurrency(numeric, currency)} enviado a la bandeja de aprobación de tu supervisor.`
+    );
   };
 
   return (
@@ -653,6 +777,244 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
         )}
       </section>
 
+      {/* Equipamiento y Herramientas a Cargo (Temporales en Obra vs Inventario Fijo) */}
+      <section className="space-y-3" aria-labelledby="operario-tools-custody-heading">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 id="operario-tools-custody-heading" className="text-sm font-bold text-slate-900">
+              Equipamiento y herramientas a cargo
+            </h3>
+            <p className="text-xs text-slate-500">
+              Control separado entre herramientas temporales retiradas por obra y tu inventario fijo permanente.
+            </p>
+          </div>
+          {onOpenToolsCatalog && (
+            <button
+              type="button"
+              onClick={onOpenToolsCatalog}
+              className="min-h-[38px] px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 self-start sm:self-auto whitespace-nowrap cursor-pointer"
+            >
+              <Wrench className="w-3.5 h-3.5" aria-hidden="true" />
+              Ir a Herramientas QR
+            </button>
+          )}
+        </div>
+
+        {/* Proactive Alert Banner when pending tools remain after finishing shift or closing an order */}
+        {custodySummary.allPending.length > 0 &&
+          (custodySummary.completedOrderPendingCount > 0 ||
+            custodySummary.overdueCount > 0 ||
+            pendingActiveOrdersCount === 0) && (
+            <div
+              role="alert"
+              className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 flex items-start gap-3 text-xs text-amber-950"
+            >
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="space-y-0.5">
+                <p className="font-bold">
+                  Atención: {custodySummary.allPending.length}{' '}
+                  {custodySummary.allPending.length === 1
+                    ? 'herramienta de cuadrilla pendiente de devolución'
+                    : 'herramientas de cuadrilla pendientes de devolución'}
+                </p>
+                <p className="text-amber-900">
+                  {custodySummary.completedOrderPendingCount > 0
+                    ? `${custodySummary.completedOrderPendingCount} corresponde a una obra ya finalizada. Confirma el retorno al taller antes de cerrar tu jornada.`
+                    : pendingActiveOrdersCount === 0
+                    ? 'Ya completaste tus órdenes asignadas y quedan herramientas temporales en custodia sin retornar al taller.'
+                    : 'Recuerda confirmar su retorno al taller cuando finalices la obra o al término de tu turno.'}
+                </p>
+              </div>
+            </div>
+          )}
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Panel 1: Temporary Workshop Tools in Custody */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Wrench className="w-4 h-4 text-blue-700 shrink-0" aria-hidden="true" />
+                <div className="min-w-0">
+                  <h4 className="text-sm font-bold text-slate-900 truncate">
+                    Herramientas temporales en obra ({custodySummary.allPending.length})
+                  </h4>
+                  <p className="text-[11px] text-slate-500 truncate">
+                    {crew ? `A cargo de ${crew.name}` : 'Asignadas por orden de trabajo'}
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`text-xs font-semibold whitespace-nowrap ${
+                  custodySummary.overdueCount > 0
+                    ? 'text-red-700'
+                    : custodySummary.allPending.length > 0
+                    ? 'text-amber-700'
+                    : 'text-emerald-700'
+                }`}
+              >
+                {custodySummary.overdueCount > 0
+                  ? `${custodySummary.overdueCount} con alerta`
+                  : custodySummary.allPending.length > 0
+                  ? 'En custodia'
+                  : 'Sin pendientes'}
+              </span>
+            </div>
+
+            {custodySummary.allPending.length === 0 ? (
+              <div className="p-5 rounded-xl bg-slate-50 border border-slate-200/70 text-center text-xs text-slate-500">
+                Tu cuadrilla no tiene herramientas temporales pendientes de devolución al taller.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                {custodySummary.allPending.map((item) => (
+                  <div key={item.tool.id} className="p-3.5 bg-white space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500 font-mono">
+                          <span className="font-semibold text-slate-800">{item.tool.qrCode}</span>
+                          {item.linkedOrderCode && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-slate-700">{item.linkedOrderCode}</span>
+                            </>
+                          )}
+                          <span aria-hidden="true">·</span>
+                          <span className="font-sans">{item.tool.category}</span>
+                        </div>
+                        <p className="text-xs font-bold text-slate-900">{item.tool.name}</p>
+                        {item.tool.assignedSiteName && (
+                          <p className="text-[11px] text-slate-600">{item.tool.assignedSiteName}</p>
+                        )}
+                      </div>
+                      <span
+                        className={`text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+                          item.linkedOrderCompleted
+                            ? 'text-red-700'
+                            : item.isOverdue
+                            ? 'text-amber-700'
+                            : 'text-blue-700'
+                        }`}
+                      >
+                        {item.alertReason}
+                      </span>
+                    </div>
+
+                    {onReturnToolToWorkshop && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100">
+                        <select
+                          aria-label={`Condición de retorno para ${item.tool.name}`}
+                          value={toolConditionById[item.tool.id] ?? 'Óptimo'}
+                          onChange={(e) =>
+                            setToolConditionById((prev) => ({
+                              ...prev,
+                              [item.tool.id]: e.target.value as WorkshopTool['lastCondition'],
+                            }))
+                          }
+                          className="min-h-[36px] px-2.5 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800"
+                        >
+                          <option value="Óptimo">Estado: Óptimo</option>
+                          <option value="Desgaste Normal">Desgaste Normal</option>
+                          <option value="Requiere Revisión">Requiere Revisión</option>
+                        </select>
+
+                        <button
+                          type="button"
+                          onClick={() => handleQuickReturnTool(item.tool)}
+                          className="min-h-[38px] px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                          Devolver al taller
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Panel 2: Fixed Permanent Technician Inventory */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Briefcase className="w-4 h-4 text-slate-700 shrink-0" aria-hidden="true" />
+                <div className="min-w-0">
+                  <h4 className="text-sm font-bold text-slate-900 truncate">
+                    Mi inventario fijo a cargo ({fixedKitSummary.distinctItems})
+                  </h4>
+                  <p className="text-[11px] text-slate-500 truncate">
+                    Dotación permanente asignada por administración ({fixedKitSummary.totalUnits} und)
+                  </p>
+                </div>
+              </div>
+              {fixedKitSummary.attentionCount > 0 && (
+                <span className="text-xs font-semibold text-red-700 whitespace-nowrap">
+                  {fixedKitSummary.attentionCount} por reponer
+                </span>
+              )}
+            </div>
+
+            {fixedKitItems.length === 0 ? (
+              <div className="p-5 rounded-xl bg-slate-50 border border-slate-200/70 text-center text-xs text-slate-500">
+                Aún no tienes herramientas ni EPP asignados en tu inventario fijo personal.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                {fixedKitItems.map((item) => (
+                  <div
+                    key={item.id}
+                    className="p-3.5 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500">
+                        {item.code && (
+                          <span className="font-mono font-semibold text-slate-800">
+                            {item.code}
+                          </span>
+                        )}
+                        <span>{item.category}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums font-semibold text-slate-700">
+                          Cant: {item.quantity}
+                        </span>
+                      </div>
+                      <p className="text-xs font-bold text-slate-900">{item.name}</p>
+                      {item.notes && <p className="text-[11px] text-slate-500">{item.notes}</p>}
+                    </div>
+
+                    <div className="flex items-center justify-between sm:flex-col sm:items-end gap-1.5 shrink-0">
+                      <span
+                        className={`text-[11px] font-semibold whitespace-nowrap ${
+                          item.condition === 'Reposición Requerida'
+                            ? 'text-red-700'
+                            : item.condition === 'Desgaste'
+                            ? 'text-amber-700'
+                            : 'text-emerald-700'
+                        }`}
+                      >
+                        {item.condition}
+                      </span>
+                      {onReportFixedInventoryIssue && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIssueItem(item);
+                            setIssueNote('');
+                          }}
+                          className="text-[11px] font-medium text-blue-700 hover:text-blue-800 cursor-pointer whitespace-nowrap"
+                        >
+                          Reportar novedad
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
       {/* Quick Photo Upload Modal */}
       {photoOrderId && (
         <div
@@ -771,15 +1133,15 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
               </label>
 
               <label className="block space-y-1 text-xs font-medium text-slate-700">
-                <span>Importe ($)</span>
+                <span>Importe ({currency})</span>
                 <input
                   type="number"
                   required
                   min="1"
-                  step="0.01"
+                  step={currency === 'CLP' ? '1' : '0.01'}
                   value={expAmount}
                   onChange={(e) => setExpAmount(e.target.value)}
-                  placeholder="45.00"
+                  placeholder={currency === 'CLP' ? '25000' : '45.00'}
                   className="w-full min-h-[42px] px-3 py-2 border border-slate-200 rounded-xl font-mono text-xs text-slate-900"
                 />
               </label>
@@ -876,6 +1238,182 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
             sublabel: siteMap.get(a.siteId)?.name,
           }))}
         />
+      )}
+
+      {/* Pending Tools Custody Warning Modal on Shift/Order Check-Out */}
+      {pendingToolsAlert && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="operario-pending-tools-title"
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
+          onClick={() => setPendingToolsAlert(null)}
+        >
+          <div
+            className="w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+                <div>
+                  <h3 id="operario-pending-tools-title" className="text-base font-bold text-slate-900">
+                    Herramientas pendientes de devolución
+                  </h3>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    Antes de cerrar salida en <span className="font-mono font-semibold">{pendingToolsAlert.order.code}</span>, tu cuadrilla aún registra herramientas temporales en obra.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingToolsAlert(null)}
+                aria-label="Cerrar alerta de herramientas"
+                className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            {custodySummary.allPending.length === 0 ? (
+              <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
+                <span>Todas las herramientas han sido devueltas al taller. Ya puedes confirmar tu salida.</span>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                {custodySummary.allPending.map((item) => (
+                  <div key={item.tool.id} className="p-3.5 bg-white space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-mono text-slate-500">
+                          {item.tool.qrCode}
+                          {item.isForTargetOrder ? ' · Asignada a esta obra' : ' · Custodia de cuadrilla'}
+                        </p>
+                        <p className="text-xs font-bold text-slate-900">{item.tool.name}</p>
+                      </div>
+                      <span className="text-[11px] font-semibold text-amber-700 whitespace-nowrap">
+                        {item.alertReason}
+                      </span>
+                    </div>
+
+                    {onReturnToolToWorkshop && (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <select
+                          aria-label={`Estado retorno ${item.tool.name}`}
+                          value={toolConditionById[item.tool.id] ?? 'Óptimo'}
+                          onChange={(e) =>
+                            setToolConditionById((prev) => ({
+                              ...prev,
+                              [item.tool.id]: e.target.value as WorkshopTool['lastCondition'],
+                            }))
+                          }
+                          className="min-h-[36px] px-2.5 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800"
+                        >
+                          <option value="Óptimo">Óptimo</option>
+                          <option value="Desgaste Normal">Desgaste Normal</option>
+                          <option value="Requiere Revisión">Requiere Revisión</option>
+                        </select>
+
+                        <button
+                          type="button"
+                          onClick={() => handleQuickReturnTool(item.tool)}
+                          className="min-h-[38px] px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                          Confirmar retorno al taller
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="pt-2 border-t border-slate-100 flex flex-col-reverse sm:flex-row sm:items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingToolsAlert(null)}
+                className="min-h-[44px] px-4 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium rounded-xl cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmPendingDeparture}
+                className={`min-h-[44px] px-4 py-2 text-white text-xs font-semibold rounded-xl cursor-pointer ${
+                  custodySummary.allPending.length === 0
+                    ? 'bg-emerald-700 hover:bg-emerald-800'
+                    : 'bg-slate-900 hover:bg-slate-800'
+                }`}
+              >
+                {custodySummary.allPending.length === 0
+                  ? 'Confirmar salida'
+                  : 'Confirmar salida dejando constancia'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Report Fixed Inventory Issue Modal */}
+      {issueItem && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Reportar novedad de inventario fijo"
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setIssueItem(null)}
+        >
+          <form
+            onSubmit={handleSubmitFixedIssue}
+            className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Reportar novedad en kit fijo</h3>
+                <p className="text-xs text-slate-500 mt-0.5">{issueItem.name}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIssueItem(null)}
+                aria-label="Cerrar"
+                className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-500"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <label className="block space-y-1 text-xs font-medium text-slate-700">
+              <span>Describe el desgaste, extravío o reposición requerida *</span>
+              <textarea
+                required
+                rows={3}
+                value={issueNote}
+                onChange={(e) => setIssueNote(e.target.value)}
+                placeholder="Ej. Puntas de multímetro dañadas o guantes con rotura, requiere recambio."
+                className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-900"
+              />
+            </label>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIssueItem(null)}
+                className="min-h-[42px] px-4 py-2 bg-white border border-slate-200 text-slate-700 text-xs font-medium rounded-xl cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="min-h-[42px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl cursor-pointer"
+              >
+                Enviar aviso a administración
+              </button>
+            </div>
+          </form>
+        </div>
       )}
     </div>
   );

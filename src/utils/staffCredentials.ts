@@ -270,6 +270,7 @@ export function buildStaffRosterCsv(users: UserProfile[], crews: CrewTeam[]): st
     'Rol',
     'Cuadrilla',
     'Turno',
+    'Inventario Fijo',
     'Estado',
     'Método de Acceso',
     'Clave Configurada',
@@ -282,6 +283,9 @@ export function buildStaffRosterCsv(users: UserProfile[], crews: CrewTeam[]): st
         : u.authMethod === 'google_y_clave'
         ? 'Google + Contraseña'
         : 'Google Workspace';
+    const fixedSummary = (u.fixedInventory ?? [])
+      .map((item) => `${item.quantity}x ${item.name}`)
+      .join(' | ');
     return [
       u.displayName,
       u.rut || '',
@@ -291,6 +295,7 @@ export function buildStaffRosterCsv(users: UserProfile[], crews: CrewTeam[]): st
       ROLE_LABELS[u.role],
       u.crewId ? (crewById.get(u.crewId) ?? u.crewId) : 'Sin cuadrilla',
       `${u.shiftStart}-${u.shiftEnd}`,
+      fixedSummary || 'Sin inventario fijo',
       u.status,
       authLabel,
       u.hasPasswordConfigured ? 'Sí' : 'No',

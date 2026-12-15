@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  Briefcase,
   Check,
   ChevronDown,
   ChevronUp,
@@ -11,14 +13,19 @@ import {
   Lock,
   Mail,
   Pencil,
+  Plus,
   RefreshCw,
   Search,
   ShieldCheck,
+  Trash2,
   UserPlus,
   X,
 } from 'lucide-react';
 import type {
   CrewTeam,
+  FixedInventoryCategory,
+  FixedInventoryCondition,
+  FixedInventoryItem,
   StaffAuthMethod,
   UserInvitation,
   UserProfile,
@@ -32,6 +39,10 @@ import {
   ROLE_LABELS,
 } from '../utils/governanceEngine';
 import {
+  sanitizeFixedInventoryItems,
+  summarizeFixedInventory,
+} from '../utils/logisticsEngine';
+import {
   buildStaffRosterCsv,
   generateSecurePassword,
   normalizeUsername,
@@ -40,6 +51,7 @@ import {
   validateUsername,
 } from '../utils/staffCredentials';
 import { normalizeRut } from '../utils/montelecConfigEngine';
+import { REFERENCE_DATE_ISO } from '../data/seedData';
 
 export interface CreateStaffMemberInput {
   displayName: string;
@@ -71,6 +83,7 @@ export interface UpdateStaffMemberInput {
   shiftStart: string;
   shiftEnd: string;
   authMethod?: StaffAuthMethod;
+  fixedInventory?: FixedInventoryItem[];
 }
 
 export interface ResetStaffPasswordInput {
@@ -182,6 +195,19 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
   const [resetSubmitting, setResetSubmitting] = useState(false);
   const [sendingResetEmail, setSendingResetEmail] = useState(false);
 
+  // Fixed Inventory Manager Modal state
+  const [fixedModalUser, setFixedModalUser] = useState<UserProfile | null>(null);
+  const [fixedDraftItems, setFixedDraftItems] = useState<FixedInventoryItem[]>([]);
+  const [newFixedName, setNewFixedName] = useState('');
+  const [newFixedCode, setNewFixedCode] = useState('');
+  const [newFixedCategory, setNewFixedCategory] =
+    useState<FixedInventoryCategory>('Herramienta Manual');
+  const [newFixedQty, setNewFixedQty] = useState('1');
+  const [newFixedCondition, setNewFixedCondition] =
+    useState<FixedInventoryCondition>('Operativo');
+  const [newFixedNotes, setNewFixedNotes] = useState('');
+  const [fixedModalError, setFixedModalError] = useState<string | null>(null);
+
   // Collapsible Google pre-assignment invitations drawer
   const [showInvitationsPanel, setShowInvitationsPanel] = useState(false);
   const [inviteName, setInviteName] = useState('');
@@ -284,6 +310,80 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
       user.authMethod === 'usuario_clave' ? 'usuario_clave' : 'google_y_clave'
     );
     setResetError(null);
+  };
+
+  const openFixedInventoryModal = (user: UserProfile) => {
+    setFixedModalUser(user);
+    setFixedDraftItems(sanitizeFixedInventoryItems(user.fixedInventory));
+    setNewFixedName('');
+    setNewFixedCode('');
+    setNewFixedCategory('Herramienta Manual');
+    setNewFixedQty('1');
+    setNewFixedCondition('Operativo');
+    setNewFixedNotes('');
+    setFixedModalError(null);
+  };
+
+  const handleAddFixedDraftItem = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = newFixedName.trim();
+    if (!cleanName) {
+      setFixedModalError('Ingresa el nombre de la herramienta o equipo fijo.');
+      return;
+    }
+    if (fixedDraftItems.length >= 40) {
+      setFixedModalError('Máximo 40 ítems fijos por técnico.');
+      return;
+    }
+    const qty = Math.max(1, Math.min(999, Math.round(Number(newFixedQty) || 1)));
+    const nextItem: FixedInventoryItem = {
+      id: `fix-${Date.now().toString(36)}-${Math.floor(Math.random() * 900 + 100)}`,
+      name: cleanName.slice(0, 120),
+      category: newFixedCategory,
+      quantity: qty,
+      condition: newFixedCondition,
+      assignedAt: REFERENCE_DATE_ISO,
+      ...(newFixedCode.trim() ? { code: newFixedCode.trim().slice(0, 40) } : {}),
+      ...(newFixedNotes.trim() ? { notes: newFixedNotes.trim().slice(0, 200) } : {}),
+    };
+    setFixedDraftItems((prev) => [nextItem, ...prev]);
+    setNewFixedName('');
+    setNewFixedCode('');
+    setNewFixedQty('1');
+    setNewFixedCondition('Operativo');
+    setNewFixedNotes('');
+    setFixedModalError(null);
+  };
+
+  const handleSaveFixedInventoryModal = () => {
+    if (!fixedModalUser) return;
+    const check = canModifyUserRole(
+      effectiveRole,
+      fixedModalUser,
+      fixedModalUser.role,
+      fixedModalUser.status
+    );
+    if (!check.allowed) {
+      setFixedModalError(check.reason ?? 'Sin permisos para editar este inventario fijo.');
+      return;
+    }
+    const sanitized = sanitizeFixedInventoryItems(fixedDraftItems);
+    const res = onUpdateUserProfile(fixedModalUser.uid, {
+      role: fixedModalUser.role,
+      status: fixedModalUser.status,
+      crewId: fixedModalUser.crewId,
+      shiftStart: fixedModalUser.shiftStart,
+      shiftEnd: fixedModalUser.shiftEnd,
+      fixedInventory: sanitized,
+    });
+    if (!res.ok) {
+      setFixedModalError(res.message);
+      return;
+    }
+    setFixedModalUser(null);
+    onNotice(
+      `Inventario fijo actualizado para ${fixedModalUser.displayName} (${sanitized.length} ítems asignados).`
+    );
   };
 
   const handleNameChange = (value: string) => {
@@ -917,11 +1017,48 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                             <p className="font-mono tabular-nums text-[11px] text-slate-500 px-1 whitespace-nowrap">
                               Turno {user.shiftStart}–{user.shiftEnd}
                             </p>
+                            {(() => {
+                              const kit = summarizeFixedInventory(user.fixedInventory);
+                              return (
+                                <p className="text-[11px] px-1 text-slate-600">
+                                  {kit.distinctItems > 0 ? (
+                                    <>
+                                      Kit fijo:{' '}
+                                      <span className="font-mono font-semibold text-slate-800">
+                                        {kit.distinctItems}
+                                      </span>{' '}
+                                      ({kit.totalUnits} und)
+                                      {kit.attentionCount > 0 && (
+                                        <span className="text-red-700 font-semibold">
+                                          {' '}· {kit.attentionCount} reposición
+                                        </span>
+                                      )}
+                                    </>
+                                  ) : (
+                                    <span className="text-slate-400">Sin kit fijo</span>
+                                  )}
+                                </p>
+                              );
+                            })()}
                           </div>
                         </td>
 
                         <td className="py-3.5 pl-3 pr-5 text-right whitespace-nowrap">
                           <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              disabled={!editable}
+                              onClick={() => openFixedInventoryModal(user)}
+                              title={
+                                editable
+                                  ? `Gestionar inventario fijo de ${user.displayName}`
+                                  : 'Perfil protegido por jerarquía de roles'
+                              }
+                              className="min-h-[36px] px-2.5 py-1.5 bg-blue-50 border border-blue-200 hover:bg-blue-100 disabled:opacity-45 text-blue-900 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              <Briefcase className="w-3.5 h-3.5" aria-hidden="true" />
+                              Kit fijo
+                            </button>
                             <button
                               type="button"
                               disabled={!editable}
@@ -1025,6 +1162,10 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                       <span className="font-mono tabular-nums">
                         {user.shiftStart}–{user.shiftEnd}
                       </span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        Kit fijo: {summarizeFixedInventory(user.fixedInventory).distinctItems} ítems
+                      </span>
                     </div>
 
                     <div className="grid grid-cols-2 gap-2">
@@ -1072,24 +1213,33 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                       </select>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2 pt-1">
+                    <div className="grid grid-cols-3 gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={!editable}
+                        onClick={() => openFixedInventoryModal(user)}
+                        className="min-h-[44px] px-2 py-2 bg-blue-50 border border-blue-200 hover:bg-blue-100 disabled:opacity-45 text-blue-900 text-xs font-medium rounded-xl inline-flex items-center justify-center gap-1"
+                      >
+                        <Briefcase className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        Kit fijo
+                      </button>
                       <button
                         type="button"
                         disabled={!editable}
                         onClick={() => openEditModal(user)}
-                        className="min-h-[44px] px-3 py-2 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-45 text-slate-800 text-xs font-medium rounded-xl inline-flex items-center justify-center gap-1.5"
+                        className="min-h-[44px] px-2 py-2 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-45 text-slate-800 text-xs font-medium rounded-xl inline-flex items-center justify-center gap-1"
                       >
-                        <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                        <Pencil className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                         Editar
                       </button>
                       <button
                         type="button"
                         disabled={!editable}
                         onClick={() => openPasswordModal(user)}
-                        className="min-h-[44px] px-3 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-xs font-semibold rounded-xl inline-flex items-center justify-center gap-1.5"
+                        className="min-h-[44px] px-2 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-xs font-semibold rounded-xl inline-flex items-center justify-center gap-1"
                       >
-                        <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
-                        Contraseña
+                        <KeyRound className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        Clave
                       </button>
                     </div>
                   </article>
@@ -1743,6 +1893,299 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                 </div>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ─── MODAL 3: FIXED INVENTORY MANAGER PER TECHNICIAN ───────────────── */}
+      {fixedModalUser && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="staff-fixed-inventory-title"
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
+          onClick={() => setFixedModalUser(null)}
+        >
+          <div
+            className="w-full sm:max-w-2xl bg-white border border-slate-200 rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 my-auto space-y-5 max-h-[92vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 id="staff-fixed-inventory-title" className="text-base font-bold text-slate-900">
+                  Inventario fijo a cargo del técnico
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {fixedModalUser.displayName} ·{' '}
+                  {fixedModalUser.jobTitle || ROLE_LABELS[fixedModalUser.role]} · Dotación permanente independiente de las herramientas asignadas por obra.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFixedModalUser(null)}
+                aria-label="Cerrar inventario fijo"
+                className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            {(() => {
+              const summary = summarizeFixedInventory(fixedDraftItems);
+              return (
+                <div className="grid grid-cols-3 gap-2.5 bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs">
+                  <div>
+                    <span className="text-[11px] text-slate-500 block">Ítems asignados</span>
+                    <span className="font-mono font-bold text-slate-900 tabular-nums text-sm">
+                      {summary.distinctItems}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] text-slate-500 block">Unidades totales</span>
+                    <span className="font-mono font-bold text-slate-900 tabular-nums text-sm">
+                      {summary.totalUnits}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] text-slate-500 block">Requieren reposición</span>
+                    <span
+                      className={`font-mono font-bold tabular-nums text-sm ${
+                        summary.attentionCount > 0 ? 'text-red-700' : 'text-emerald-700'
+                      }`}
+                    >
+                      {summary.attentionCount}
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {fixedModalError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 flex items-center gap-2"
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>{fixedModalError}</span>
+              </div>
+            )}
+
+            {/* Add New Fixed Inventory Item */}
+            <form
+              onSubmit={handleAddFixedDraftItem}
+              className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3"
+            >
+              <p className="text-xs font-bold text-slate-900">
+                Agregar herramienta, EPP o equipo fijo
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                <label className="sm:col-span-6 block space-y-1 text-xs font-medium text-slate-700">
+                  <span>Nombre del equipo o herramienta *</span>
+                  <input
+                    type="text"
+                    value={newFixedName}
+                    onChange={(e) => setNewFixedName(e.target.value)}
+                    placeholder="Ej. Maleta herramientas 1000V o Esmeril 4-1/2"
+                    className="w-full min-h-[40px] px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-900"
+                  />
+                </label>
+
+                <label className="sm:col-span-3 block space-y-1 text-xs font-medium text-slate-700">
+                  <span>Código / Serie</span>
+                  <input
+                    type="text"
+                    value={newFixedCode}
+                    onChange={(e) => setNewFixedCode(e.target.value)}
+                    placeholder="Ej. KIT-01"
+                    className="w-full min-h-[40px] px-3 py-1.5 bg-white border border-slate-200 rounded-xl font-mono text-xs text-slate-900"
+                  />
+                </label>
+
+                <label className="sm:col-span-3 block space-y-1 text-xs font-medium text-slate-700">
+                  <span>Cantidad</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={999}
+                    value={newFixedQty}
+                    onChange={(e) => setNewFixedQty(e.target.value)}
+                    className="w-full min-h-[40px] px-3 py-1.5 bg-white border border-slate-200 rounded-xl font-mono text-xs text-slate-900"
+                  />
+                </label>
+
+                <label className="sm:col-span-4 block space-y-1 text-xs font-medium text-slate-700">
+                  <span>Categoría</span>
+                  <select
+                    value={newFixedCategory}
+                    onChange={(e) => setNewFixedCategory(e.target.value as FixedInventoryCategory)}
+                    className="w-full min-h-[40px] px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-900"
+                  >
+                    <option value="Herramienta Manual">Herramienta Manual</option>
+                    <option value="Herramienta Eléctrica">Herramienta Eléctrica</option>
+                    <option value="EPP y Seguridad">EPP y Seguridad</option>
+                    <option value="Medición">Medición</option>
+                    <option value="Insumo Base">Insumo Base</option>
+                  </select>
+                </label>
+
+                <label className="sm:col-span-4 block space-y-1 text-xs font-medium text-slate-700">
+                  <span>Estado inicial</span>
+                  <select
+                    value={newFixedCondition}
+                    onChange={(e) => setNewFixedCondition(e.target.value as FixedInventoryCondition)}
+                    className="w-full min-h-[40px] px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-900"
+                  >
+                    <option value="Operativo">Operativo</option>
+                    <option value="Desgaste">Desgaste</option>
+                    <option value="Reposición Requerida">Reposición Requerida</option>
+                  </select>
+                </label>
+
+                <label className="sm:col-span-4 block space-y-1 text-xs font-medium text-slate-700">
+                  <span>Observación</span>
+                  <input
+                    type="text"
+                    value={newFixedNotes}
+                    onChange={(e) => setNewFixedNotes(e.target.value)}
+                    placeholder="Opcional"
+                    className="w-full min-h-[40px] px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-900"
+                  />
+                </label>
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  className="min-h-[40px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  Añadir al kit fijo
+                </button>
+              </div>
+            </form>
+
+            {/* Current Fixed Items List */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-bold text-slate-900">
+                  Dotación asignada actualmente ({fixedDraftItems.length})
+                </h4>
+                <span className="text-[11px] text-slate-500">
+                  Editable antes de guardar
+                </span>
+              </div>
+
+              {fixedDraftItems.length === 0 ? (
+                <div className="p-6 text-center rounded-xl border border-dashed border-slate-200 text-xs text-slate-500">
+                  Este técnico aún no tiene herramientas ni EPP registrados en su inventario fijo.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                  {fixedDraftItems.map((item) => (
+                    <div
+                      key={item.id}
+                      className="p-3.5 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-0.5 flex-1">
+                        <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500">
+                          {item.code && (
+                            <span className="font-mono font-semibold text-slate-800">
+                              {item.code}
+                            </span>
+                          )}
+                          <span>{item.category}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono tabular-nums">
+                            Asignado {item.assignedAt}
+                          </span>
+                        </div>
+                        <p className="text-xs font-bold text-slate-900">{item.name}</p>
+                        {item.notes && (
+                          <p className="text-[11px] text-slate-500">{item.notes}</p>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <input
+                          type="number"
+                          min={1}
+                          max={999}
+                          aria-label={`Cantidad de ${item.name}`}
+                          value={item.quantity}
+                          onChange={(e) => {
+                            const nextQty = Math.max(
+                              1,
+                              Math.min(999, Math.round(Number(e.target.value) || 1))
+                            );
+                            setFixedDraftItems((prev) =>
+                              prev.map((x) => (x.id === item.id ? { ...x, quantity: nextQty } : x))
+                            );
+                          }}
+                          className="w-16 min-h-[36px] px-2 py-1 border border-slate-200 rounded-lg font-mono text-xs text-slate-900"
+                        />
+
+                        <select
+                          aria-label={`Estado de ${item.name}`}
+                          value={item.condition}
+                          onChange={(e) =>
+                            setFixedDraftItems((prev) =>
+                              prev.map((x) =>
+                                x.id === item.id
+                                  ? {
+                                      ...x,
+                                      condition: e.target.value as FixedInventoryCondition,
+                                    }
+                                  : x
+                              )
+                            )
+                          }
+                          className={`min-h-[36px] px-2.5 py-1 border border-slate-200 rounded-lg text-xs font-medium bg-white ${
+                            item.condition === 'Reposición Requerida'
+                              ? 'text-red-700'
+                              : item.condition === 'Desgaste'
+                              ? 'text-amber-700'
+                              : 'text-emerald-700'
+                          }`}
+                        >
+                          <option value="Operativo">Operativo</option>
+                          <option value="Desgaste">Desgaste</option>
+                          <option value="Reposición Requerida">Reposición Requerida</option>
+                        </select>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFixedDraftItems((prev) => prev.filter((x) => x.id !== item.id))
+                          }
+                          aria-label={`Quitar ${item.name} del kit fijo`}
+                          className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-red-700 hover:bg-red-50 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setFixedModalUser(null)}
+                className="min-h-[42px] px-4 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium rounded-xl cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveFixedInventoryModal}
+                className="min-h-[42px] px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl cursor-pointer"
+              >
+                Guardar inventario fijo
+              </button>
+            </div>
           </div>
         </div>
       )}

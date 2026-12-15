@@ -165,6 +165,26 @@ export interface LatLngPoint {
 
 export type StaffAuthMethod = 'google' | 'usuario_clave' | 'google_y_clave';
 
+export type FixedInventoryCategory =
+  | 'Herramienta Manual'
+  | 'Herramienta Eléctrica'
+  | 'EPP y Seguridad'
+  | 'Medición'
+  | 'Insumo Base';
+
+export type FixedInventoryCondition = 'Operativo' | 'Desgaste' | 'Reposición Requerida';
+
+export interface FixedInventoryItem {
+  id: string;
+  code?: string;
+  name: string;
+  category: FixedInventoryCategory;
+  quantity: number;
+  condition: FixedInventoryCondition;
+  assignedAt: string; // YYYY-MM-DD
+  notes?: string;
+}
+
 export interface UserProfile {
   uid: string;
   companyId?: string;
@@ -182,6 +202,7 @@ export interface UserProfile {
   specialties: AssetCategory[];
   shiftStart: string; // HH:MM
   shiftEnd: string; // HH:MM
+  fixedInventory?: FixedInventoryItem[];
   authMethod?: StaffAuthMethod;
   hasPasswordConfigured?: boolean;
   mustChangePassword?: boolean;

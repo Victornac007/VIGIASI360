@@ -40,6 +40,11 @@
         "specialties": { "type": "array" },
         "shiftStart": { "type": "string", "pattern": "^[0-2][0-9]:[0-5][0-9]$", "maxLength": 5 },
         "shiftEnd": { "type": "string", "pattern": "^[0-2][0-9]:[0-5][0-9]$", "maxLength": 5 },
+        "fixedInventory": {
+          "type": "array",
+          "description": "Permanent fixed tools/EPP kit assigned directly to this technician by administration.",
+          "maxItems": 40
+        },
         "authMethod": { "type": "string", "enum": ["google", "usuario_clave", "google_y_clave"] },
         "hasPasswordConfigured": { "type": "boolean" },
         "mustChangePassword": { "type": "boolean" },

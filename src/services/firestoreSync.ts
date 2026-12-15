@@ -25,6 +25,7 @@ import type {
   CrewTeam,
   ExpenseRecord,
   FieldExecutionRecord,
+  FixedInventoryItem,
   InvoiceRecord,
   OperationsState,
   PurchaseOrderRecord,
@@ -45,6 +46,7 @@ import {
   isPermanentCreatorEmail,
   normalizeInviteId,
 } from '../utils/governanceEngine';
+import { sanitizeFixedInventoryItems } from '../utils/logisticsEngine';
 import { createDefaultCompanyTemplateConfig } from '../utils/montelecConfigEngine';
 import { INITIAL_COMPANIES, INITIAL_COMPANY_STATES } from '../data/seedData';
 
@@ -165,6 +167,9 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
       specialties: Array.isArray(data.specialties) ? data.specialties : [],
       shiftStart: String(data.shiftStart ?? '08:00'),
       shiftEnd: String(data.shiftEnd ?? '18:00'),
+      fixedInventory: Array.isArray(data.fixedInventory)
+        ? sanitizeFixedInventoryItems(data.fixedInventory as FixedInventoryItem[])
+        : undefined,
       authMethod: (data.authMethod as StaffAuthMethod) ?? 'google',
       hasPasswordConfigured: Boolean(data.hasPasswordConfigured),
       mustChangePassword: Boolean(data.mustChangePassword),
@@ -662,6 +667,9 @@ export function subscribeCompanyState(
       specialties: Array.isArray(raw.specialties) ? raw.specialties : [],
       shiftStart: String(raw.shiftStart ?? '08:00'),
       shiftEnd: String(raw.shiftEnd ?? '18:00'),
+      fixedInventory: Array.isArray(raw.fixedInventory)
+        ? sanitizeFixedInventoryItems(raw.fixedInventory as FixedInventoryItem[])
+        : undefined,
       authMethod: (raw.authMethod as StaffAuthMethod) ?? 'google',
       hasPasswordConfigured: Boolean(raw.hasPasswordConfigured),
       mustChangePassword: Boolean(raw.mustChangePassword),
@@ -1018,7 +1026,15 @@ export async function upsertToolDoc(companyId: string, tool: WorkshopTool): Prom
     assignedCrewId: tool.assignedCrewId ? clampStr(tool.assignedCrewId, 128) : null,
     assignedWorkOrderId: tool.assignedWorkOrderId ? clampStr(tool.assignedWorkOrderId, 128) : null,
     lastCondition: tool.lastCondition,
-    custodyHistory: tool.custodyHistory.slice(0, 50),
+    custodyHistory: tool.custodyHistory.slice(0, 50).map((evt) => ({
+      id: clampStr(evt.id, 128),
+      timestamp: clampStr(evt.timestamp, 60),
+      action: evt.action,
+      crewName: clampStr(evt.crewName, 120),
+      siteName: clampStr(evt.siteName, 160),
+      condition: evt.condition,
+      ...(evt.notes ? { notes: clampStr(evt.notes, 200) } : {}),
+    })),
     updatedAt: serverTimestamp(),
   };
   if (tool.assignedSiteName) payload.assignedSiteName = clampStr(tool.assignedSiteName, 160);
@@ -1170,6 +1186,9 @@ export async function upsertUserProfileDoc(
   }
   if (profile.passwordUpdatedAt !== undefined) {
     optionalMeta.passwordUpdatedAt = clampStr(profile.passwordUpdatedAt, 60);
+  }
+  if (profile.fixedInventory !== undefined) {
+    optionalMeta.fixedInventory = sanitizeFixedInventoryItems(profile.fixedInventory);
   }
 
   try {
