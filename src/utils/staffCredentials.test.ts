@@ -21,14 +21,12 @@ test('normalizeUsername and suggestUsername produce clean ASCII handles', () => 
 });
 
 test('validateUsername enforces format and company uniqueness', () => {
-  const existing = INITIAL_COMPANY_STATES[AC_MONTELEC_COMPANY_ID].users.map((u, idx) => ({
-    ...u,
-    username: idx === 0 ? 'claudio.morales' : u.username,
-  }));
+  const existing = INITIAL_COMPANY_STATES[AC_MONTELEC_COMPANY_ID].users;
+  const claudio = existing.find((u) => u.username === 'claudio.morales')!;
 
   assert.equal(validateUsername('ab', existing).valid, false);
   assert.equal(validateUsername('claudio.morales', existing).valid, false);
-  assert.equal(validateUsername('claudio.morales', existing, existing[0].uid).valid, true);
+  assert.equal(validateUsername('claudio.morales', existing, claudio.uid).valid, true);
   assert.equal(validateUsername('nuevo.tecnico', existing).valid, true);
 });
 

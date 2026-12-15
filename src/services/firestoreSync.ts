@@ -41,9 +41,11 @@ import type {
   WorkshopTool,
 } from '../types/logistics';
 import {
+  AC_MONTELEC_ADMIN_EMAILS,
   AC_MONTELEC_COMPANY_ID,
   DEMO_COMPANY_ID,
   getRolePermissions,
+  isAcMontelecAdminEmail,
   isPermanentCreatorEmail,
   normalizeInviteId,
 } from '../utils/governanceEngine';
@@ -104,6 +106,7 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
   const email = (fbUser.email ?? '').trim().toLowerCase();
   const displayName = clampStr(fbUser.displayName || email.split('@')[0] || 'Usuario VigiaOps', 120);
   const founder = isPermanentCreatorEmail(email);
+  const isAcAdmin = isAcMontelecAdminEmail(email);
 
   const userRef = doc(db, 'users', uid);
   const privateRef = doc(db, 'users', uid, 'private', 'contact');
@@ -128,6 +131,17 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
       }
+    } else if (isAcAdmin && (data.role !== 'admin' || data.orgId !== AC_MONTELEC_COMPANY_ID || data.status !== 'activo')) {
+      try {
+        await updateDoc(userRef, {
+          role: 'admin',
+          orgId: AC_MONTELEC_COMPANY_ID,
+          status: 'activo',
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+      }
     }
 
     try {
@@ -145,13 +159,26 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
       // Non-fatal if private contact cannot be checked immediately
     }
 
-    const isLegacyOrg = data.orgId === 'vigiaops_default' || data.orgId === 'vigiaops_main';
+    const isLegacyOrg =
+      data.orgId === 'emp_default' ||
+      data.orgId === 'default' ||
+      data.orgId === 'demo' ||
+      ((founder || isAcAdmin) && data.orgId !== AC_MONTELEC_COMPANY_ID);
+
     const resolvedOrgId =
       typeof data.orgId === 'string' && data.orgId.length >= 2 && !isLegacyOrg
         ? data.orgId
-        : founder
+        : founder || isAcAdmin
         ? AC_MONTELEC_COMPANY_ID
         : DEMO_COMPANY_ID;
+
+    const resolvedRole = founder
+      ? 'superadmin'
+      : isAcAdmin
+      ? 'admin'
+      : (data.role as UserProfile['role']);
+
+    const resolvedStatus = founder || isAcAdmin ? 'activo' : (data.status as UserProfile['status']);
 
     return {
       uid,
@@ -161,8 +188,8 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
       rut: typeof data.rut === 'string' ? data.rut : undefined,
       jobTitle: typeof data.jobTitle === 'string' ? data.jobTitle : undefined,
       email,
-      role: founder ? 'superadmin' : (data.role as UserProfile['role']),
-      status: founder ? 'activo' : (data.status as UserProfile['status']),
+      role: resolvedRole,
+      status: resolvedStatus,
       isPermanentCreator: founder ? true : Boolean(data.isPermanentCreator),
       crewId: String(data.crewId ?? ''),
       specialties: Array.isArray(data.specialties) ? data.specialties : [],
@@ -194,7 +221,7 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
     }
   }
 
-  const assignedOrgId = founder
+  const assignedOrgId = founder || isAcAdmin
     ? AC_MONTELEC_COMPANY_ID
     : matchedInvite && typeof matchedInvite.orgId === 'string' && matchedInvite.orgId.length >= 2
     ? matchedInvite.orgId
@@ -202,11 +229,13 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
 
   const assignedRole: UserProfile['role'] = founder
     ? 'superadmin'
+    : isAcAdmin
+    ? 'admin'
     : matchedInvite
     ? (matchedInvite.role as UserProfile['role'])
     : 'operario';
 
-  const assignedStatus: UserProfile['status'] = founder || matchedInvite ? 'activo' : 'pendiente';
+  const assignedStatus: UserProfile['status'] = founder || isAcAdmin || matchedInvite ? 'activo' : 'pendiente';
   const assignedCrewId = matchedInvite ? String(matchedInvite.crewId ?? '') : '';
   const assignedSpecialties =
     matchedInvite && Array.isArray(matchedInvite.specialties)
@@ -308,6 +337,37 @@ export async function ensureDefaultCompaniesExist(actor: UserProfile): Promise<v
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `companies/${base.id}`);
+    }
+  }
+
+  // Pre-seed default invitations for AC MONTELEC administrators in Firestore
+  for (const adminEmail of AC_MONTELEC_ADMIN_EMAILS) {
+    const inviteId = normalizeInviteId(adminEmail);
+    const invRef = doc(db, 'invitations', inviteId);
+    try {
+      const invSnap = await getDoc(invRef);
+      if (!invSnap.exists()) {
+        const invDisplayName =
+          adminEmail === 'acmontelec@gmail.com'
+            ? 'Administración AC MONTELEC'
+            : 'Víctor J. Herrera';
+        await setDoc(invRef, {
+          orgId: AC_MONTELEC_COMPANY_ID,
+          email: adminEmail,
+          displayName: invDisplayName,
+          role: 'admin',
+          crewId: '',
+          specialties: ['Cortina Metálica', 'Sistema Eléctrico'],
+          shiftStart: '08:00',
+          shiftEnd: '18:00',
+          status: 'pendiente',
+          invitedByUid: actor.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch {
+      // Non-fatal if invitation pre-seeding is skipped or already configured
     }
   }
 }

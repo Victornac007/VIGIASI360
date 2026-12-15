@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  AC_MONTELEC_ADMIN_EMAILS,
   AC_MONTELEC_COMPANY_ID,
   assignAvailableCrewsForDate,
   buildWeeklyScheduleOverview,
@@ -19,6 +20,7 @@ import {
   getAccessibleCompaniesForUser,
   getRolePermissions,
   getWeekDatesFromAnchor,
+  isAcMontelecAdminEmail,
   isPermanentCreatorEmail,
   isPublicDemoCompany,
   normalizeInviteId,
@@ -398,5 +400,53 @@ test('assignAvailableCrewsForDate iteratively assigns open slots without double-
   assert.deepEqual(plan.unresolvedOrderIds, ['wo-batch-3']);
   assert.notEqual(plan.assignments[0].crew.id, plan.assignments[1].crew.id);
 });
+
+test('AC MONTELEC administrator emails recognize acmontelec@gmail.com and vjha71@gmail.com with tenant access', () => {
+  assert.deepEqual([...AC_MONTELEC_ADMIN_EMAILS], ['acmontelec@gmail.com', 'vjha71@gmail.com']);
+  assert.equal(isAcMontelecAdminEmail('acmontelec@gmail.com'), true);
+  assert.equal(isAcMontelecAdminEmail('AcMontelec@Gmail.Com'), true);
+  assert.equal(isAcMontelecAdminEmail('vjha71@gmail.com'), true);
+  assert.equal(isAcMontelecAdminEmail('VJHA71@GMAIL.COM'), true);
+  assert.equal(isAcMontelecAdminEmail('other@gmail.com'), false);
+  assert.equal(isAcMontelecAdminEmail(null), false);
+  assert.equal(isAcMontelecAdminEmail(undefined), false);
+
+  const acMontelec = INITIAL_COMPANIES.find((c) => c.id === AC_MONTELEC_COMPANY_ID)!;
+  const demoCompany = INITIAL_COMPANIES.find((c) => c.id === DEMO_COMPANY_ID)!;
+  const allCompanies = [demoCompany, acMontelec];
+
+  const admin1: UserProfile = {
+    uid: 'user-ac-1',
+    displayName: 'Víctor Nac / Administración',
+    email: 'acmontelec@gmail.com',
+    role: 'admin',
+    status: 'activo',
+    companyId: AC_MONTELEC_COMPANY_ID,
+    isPermanentCreator: false,
+    crewId: '',
+    specialties: [],
+    shiftStart: '08:00',
+    shiftEnd: '18:00',
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+  };
+
+  const admin2: UserProfile = {
+    ...admin1,
+    uid: 'user-ac-2',
+    displayName: 'VJHA Admin',
+    email: 'vjha71@gmail.com',
+  };
+
+  assert.equal(canAccessCompany(admin1, acMontelec).allowed, true);
+  assert.equal(canAccessCompany(admin2, acMontelec).allowed, true);
+
+  const accessible1 = getAccessibleCompaniesForUser(admin1, allCompanies);
+  const accessible2 = getAccessibleCompaniesForUser(admin2, allCompanies);
+
+  assert.ok(accessible1.some((c) => c.id === AC_MONTELEC_COMPANY_ID));
+  assert.ok(accessible2.some((c) => c.id === AC_MONTELEC_COMPANY_ID));
+});
+
 
 

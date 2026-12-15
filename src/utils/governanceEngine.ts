@@ -48,10 +48,21 @@ export interface RolePermissions {
   allowedTabs: NavTab[];
 }
 
+export const AC_MONTELEC_ADMIN_EMAILS = [
+  'acmontelec@gmail.com',
+  'vjha71@gmail.com',
+] as const;
+
 export function isPermanentCreatorEmail(email?: string | null): boolean {
   if (!email) return false;
   const normalized = email.trim().toLowerCase();
   return (PERMANENT_CREATOR_EMAILS as readonly string[]).includes(normalized);
+}
+
+export function isAcMontelecAdminEmail(email?: string | null): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  return (AC_MONTELEC_ADMIN_EMAILS as readonly string[]).includes(normalized);
 }
 
 export function normalizeInviteId(email: string): string {
@@ -93,6 +104,12 @@ export function canAccessCompany(
     return { allowed: false, reason: 'suspended_user' };
   }
   if (user.role === 'superadmin' || user.isPermanentCreator || isPermanentCreatorEmail(user.email)) {
+    return { allowed: true };
+  }
+  if (isAcMontelecAdminEmail(user.email) && company.id === AC_MONTELEC_COMPANY_ID) {
+    if (company.status !== 'activa') {
+      return { allowed: false, reason: 'suspended_company' };
+    }
     return { allowed: true };
   }
   // Public DEMO workspace is open to any signed-in non-suspended user
@@ -138,6 +155,9 @@ export function getAccessibleCompaniesForUser(
   return allCompanies
     .filter((company) => {
       if (isPublicDemoCompany(company)) {
+        return company.status === 'activa';
+      }
+      if (isAcMontelecAdminEmail(user.email) && company.id === AC_MONTELEC_COMPANY_ID) {
         return company.status === 'activa';
       }
       return user.status === 'activo' && user.companyId === company.id;
