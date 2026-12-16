@@ -106,36 +106,49 @@ export function canAccessCompany(
   if (user.role === 'superadmin' || user.isPermanentCreator || isPermanentCreatorEmail(user.email)) {
     return { allowed: true };
   }
-  if (isAcMontelecAdminEmail(user.email) && company.id === AC_MONTELEC_COMPANY_ID) {
+  if (isAcMontelecAdminEmail(user.email)) {
+    if (company.id !== AC_MONTELEC_COMPANY_ID) {
+      return { allowed: false, reason: 'wrong_company' };
+    }
     if (company.status !== 'activa') {
       return { allowed: false, reason: 'suspended_company' };
     }
     return { allowed: true };
   }
-  // Public DEMO workspace is open to any signed-in non-suspended user
+  const userCompany = user.companyId ?? '';
+  const hasPrivateCompanyBinding =
+    user.status === 'activo' && userCompany.length > 0 && userCompany !== DEMO_COMPANY_ID;
+
+  // Private company members are strictly isolated to their assigned company (cannot hop to DEMO or other tenants)
+  if (hasPrivateCompanyBinding) {
+    if (userCompany !== company.id) {
+      return { allowed: false, reason: 'wrong_company' };
+    }
+    if (company.status !== 'activa') {
+      return { allowed: false, reason: 'suspended_company' };
+    }
+    return { allowed: true };
+  }
+
+  // Uninvited / pending users (without a private company) can only access public DEMO
   if (isPublicDemoCompany(company)) {
     if (company.status !== 'activa') {
       return { allowed: false, reason: 'suspended_company' };
     }
     return { allowed: true };
   }
-  // Private companies require an active membership specifically bound to that company
-  if (user.status !== 'activo') {
-    return { allowed: false, reason: 'wrong_company' };
+  if (user.status === 'activo' && userCompany === company.id) {
+    if (company.status !== 'activa') {
+      return { allowed: false, reason: 'suspended_company' };
+    }
+    return { allowed: true };
   }
-  const userCompany = user.companyId ?? '';
-  if (userCompany !== company.id) {
-    return { allowed: false, reason: 'wrong_company' };
-  }
-  if (company.status !== 'activa') {
-    return { allowed: false, reason: 'suspended_company' };
-  }
-  return { allowed: true };
+  return { allowed: false, reason: 'wrong_company' };
 }
 
 /**
- * Returns only the companies a signed-in user is permitted to see on the Welcome Filter.
- * Private companies are completely hidden from users who do not belong to them.
+ * Returns only the companies a signed-in user is permitted to access.
+ * Active members of a private company see exclusively their own company.
  */
 export function getAccessibleCompaniesForUser(
   user: UserProfile,
@@ -153,23 +166,38 @@ export function getAccessibleCompaniesForUser(
   }
 
   return allCompanies
-    .filter((company) => {
-      if (isPublicDemoCompany(company)) {
-        return company.status === 'activa';
-      }
-      if (isAcMontelecAdminEmail(user.email) && company.id === AC_MONTELEC_COMPANY_ID) {
-        return company.status === 'activa';
-      }
-      return user.status === 'activo' && user.companyId === company.id;
-    })
-    .sort((a, b) => {
-      // Active assigned private company comes first, public DEMO second
-      const aPrivate = !isPublicDemoCompany(a);
-      const bPrivate = !isPublicDemoCompany(b);
-      if (aPrivate && !bPrivate) return -1;
-      if (!aPrivate && bPrivate) return 1;
-      return a.name.localeCompare(b.name);
-    });
+    .filter((company) => canAccessCompany(user, company).allowed)
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Determines whether an authenticated user should enter their associated company workspace automatically.
+ * Suspended or uninvited pending visitors are held at the security gate instead of silently entering a workspace.
+ */
+export function shouldAutoEnterCompanyWorkspace(user: UserProfile | null): boolean {
+  if (!user) return false;
+  if (user.status === 'suspendido') return false;
+  if (user.role === 'superadmin' || user.isPermanentCreator || isPermanentCreatorEmail(user.email)) {
+    return true;
+  }
+  return user.status === 'activo' && Boolean(user.companyId);
+}
+
+/**
+ * Only platform Superadmins (or uninvited DEMO visitors returning to the access notice) can leave the active workspace.
+ */
+export function canSwitchCompanyWorkspace(
+  user: UserProfile | null,
+  effectiveRole: UserRole
+): boolean {
+  if (!user || user.status === 'suspendido') return false;
+  if (
+    effectiveRole === 'superadmin' &&
+    (user.role === 'superadmin' || user.isPermanentCreator || isPermanentCreatorEmail(user.email))
+  ) {
+    return true;
+  }
+  return user.status === 'pendiente';
 }
 
 export function createEmptyOperationsState(companyId = 'default'): OperationsState {

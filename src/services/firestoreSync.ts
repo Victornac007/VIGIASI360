@@ -108,6 +108,12 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
   const founder = isPermanentCreatorEmail(email);
   const isAcAdmin = isAcMontelecAdminEmail(email);
 
+  if (!fbUser.emailVerified && !founder) {
+    throw new Error(
+      'Debes verificar tu correo electrónico (revisa el enlace enviado a tu bandeja de entrada) o iniciar sesión con Google para ingresar a tu empresa.'
+    );
+  }
+
   const userRef = doc(db, 'users', uid);
   const privateRef = doc(db, 'users', uid, 'private', 'contact');
 
@@ -119,7 +125,7 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
   }
 
   if (existingSnap.exists()) {
-    const data = existingSnap.data();
+    let data = existingSnap.data();
     if (founder && (data.role !== 'superadmin' || data.status !== 'activo' || !data.isPermanentCreator)) {
       try {
         await updateDoc(userRef, {
@@ -141,6 +147,51 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
         });
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+      }
+    } else if (
+      !founder &&
+      !isAcAdmin &&
+      email &&
+      (data.orgId === DEMO_COMPANY_ID || data.status === 'pendiente')
+    ) {
+      const inviteId = normalizeInviteId(email);
+      try {
+        const invSnap = await getDoc(doc(db, 'invitations', inviteId));
+        if (
+          invSnap.exists() &&
+          invSnap.data().status === 'pendiente' &&
+          typeof invSnap.data().orgId === 'string' &&
+          invSnap.data().orgId.length >= 2 &&
+          invSnap.data().orgId !== DEMO_COMPANY_ID
+        ) {
+          const invData = invSnap.data();
+          const promotedPayload = {
+            orgId: invData.orgId,
+            displayName: clampStr(String(invData.displayName ?? data.displayName ?? displayName), 120),
+            role: invData.role as UserProfile['role'],
+            status: 'activo' as const,
+            crewId: clampStr(String(invData.crewId ?? ''), 128),
+            specialties: Array.isArray(invData.specialties) ? invData.specialties.slice(0, 10) : [],
+            shiftStart: String(invData.shiftStart ?? '08:00'),
+            shiftEnd: String(invData.shiftEnd ?? '18:00'),
+            inviteId,
+          };
+          await updateDoc(userRef, {
+            ...promotedPayload,
+            updatedAt: serverTimestamp(),
+          });
+          data = { ...data, ...promotedPayload };
+          try {
+            await updateDoc(doc(db, 'invitations', inviteId), {
+              status: 'aceptada',
+              updatedAt: serverTimestamp(),
+            });
+          } catch {
+            // Non-fatal if invite status update fails
+          }
+        }
+      } catch {
+        // No pending invitation found for this email; keep existing profile
       }
     }
 
@@ -407,40 +458,45 @@ export function subscribeAllCompanies(
 }
 
 /**
- * Subscribes only to the specific company documents a non-superadmin user is allowed to see:
- * the public DEMO company (always readable by verified users) plus their own assigned private company (if active).
+ * Subscribes only to the specific company document a non-superadmin user is allowed to see:
+ * active members bound to a private company see ONLY their assigned company;
+ * uninvited pending visitors see ONLY the public DEMO company.
  * Never runs a collection list query on /companies.
  */
 export function subscribeAccessibleCompaniesForMember(
   profile: UserProfile,
   onCompanies: (companies: CompanyProfile[]) => void
 ): Unsubscribe {
-  const targetIds = new Set<string>([DEMO_COMPANY_ID]);
-  if (
+  const hasPrivateBinding =
     profile.status === 'activo' &&
-    profile.companyId &&
+    Boolean(profile.companyId) &&
     profile.companyId !== DEMO_COMPANY_ID &&
-    profile.companyId !== 'vigiaops_main'
-  ) {
-    targetIds.add(profile.companyId);
-  }
+    profile.companyId !== 'vigiaops_main';
+
+  const targetIds = new Set<string>(
+    hasPrivateBinding ? [profile.companyId!] : [DEMO_COMPANY_ID]
+  );
 
   const byId = new Map<string, CompanyProfile>();
   const demoFallback = INITIAL_COMPANIES.find((c) => c.id === DEMO_COMPANY_ID)!;
-  byId.set(DEMO_COMPANY_ID, demoFallback);
+  const acFallback = INITIAL_COMPANIES.find((c) => c.id === AC_MONTELEC_COMPANY_ID);
+
+  if (hasPrivateBinding) {
+    if (profile.companyId === AC_MONTELEC_COMPANY_ID && acFallback) {
+      byId.set(AC_MONTELEC_COMPANY_ID, acFallback);
+    }
+  } else {
+    byId.set(DEMO_COMPANY_ID, demoFallback);
+  }
 
   const emit = () => {
-    const list = Array.from(byId.values()).sort((a, b) => {
-      if (a.id === profile.companyId && a.id !== DEMO_COMPANY_ID) return -1;
-      if (b.id === profile.companyId && b.id !== DEMO_COMPANY_ID) return 1;
-      if (a.id === DEMO_COMPANY_ID) return 1;
-      if (b.id === DEMO_COMPANY_ID) return -1;
-      return a.name.localeCompare(b.name);
-    });
+    const list = Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name));
     onCompanies(list);
   };
 
-  emit();
+  if (byId.size > 0) {
+    emit();
+  }
 
   const unsubs: Unsubscribe[] = [];
   for (const companyId of targetIds) {
@@ -451,6 +507,8 @@ export function subscribeAccessibleCompaniesForMember(
           byId.set(companyId, mapCompanyDoc(snap.id, snap.data() as Record<string, unknown>));
         } else if (companyId === DEMO_COMPANY_ID) {
           byId.set(DEMO_COMPANY_ID, demoFallback);
+        } else if (companyId === AC_MONTELEC_COMPANY_ID && acFallback) {
+          byId.set(AC_MONTELEC_COMPANY_ID, acFallback);
         } else {
           byId.delete(companyId);
         }
@@ -459,6 +517,11 @@ export function subscribeAccessibleCompaniesForMember(
       (error) => {
         if (companyId === DEMO_COMPANY_ID) {
           byId.set(DEMO_COMPANY_ID, demoFallback);
+          emit();
+          return;
+        }
+        if (companyId === AC_MONTELEC_COMPANY_ID && acFallback) {
+          byId.set(AC_MONTELEC_COMPANY_ID, acFallback);
           emit();
           return;
         }
@@ -473,6 +536,59 @@ export function subscribeAccessibleCompaniesForMember(
       unsub();
     }
   };
+}
+
+/**
+ * Ensures an active staff member with a verified email has a matching /invitations/{inviteId}
+ * entry so signing in via Google automatically routes their account to the right company and role.
+ */
+export async function ensureUserEmailInvitation(
+  companyId: string,
+  staff: UserProfile,
+  actorUid: string,
+  actorRole: UserProfile['role']
+): Promise<void> {
+  const email = (staff.email ?? '').trim().toLowerCase();
+  if (!email || staff.isPermanentCreator || staff.role === 'superadmin') return;
+  if (actorRole !== 'superadmin' && staff.role === 'admin') return;
+
+  const inviteId = normalizeInviteId(email);
+  const ref = doc(db, 'invitations', inviteId);
+  const desiredStatus: UserInvitation['status'] =
+    staff.status === 'activo' ? 'pendiente' : 'revocada';
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        orgId: companyId,
+        email: clampStr(email, 200),
+        displayName: clampStr(staff.displayName, 120),
+        role: staff.role,
+        crewId: clampStr(staff.crewId, 128),
+        specialties: staff.specialties.slice(0, 10),
+        shiftStart: clampStr(staff.shiftStart || '08:00', 5),
+        shiftEnd: clampStr(staff.shiftEnd || '18:00', 5),
+        status: desiredStatus,
+        invitedByUid: clampStr(actorUid, 128),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else if (snap.data().orgId === companyId && snap.data().status !== 'aceptada') {
+      await updateDoc(ref, {
+        displayName: clampStr(staff.displayName, 120),
+        role: staff.role,
+        crewId: clampStr(staff.crewId, 128),
+        specialties: staff.specialties.slice(0, 10),
+        shiftStart: clampStr(staff.shiftStart || '08:00', 5),
+        shiftEnd: clampStr(staff.shiftEnd || '18:00', 5),
+        status: desiredStatus,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // Non-fatal if invite cannot be written (e.g. non-superadmin updating admin user)
+  }
 }
 
 export async function createCompanyWorkspace(
@@ -588,6 +704,11 @@ export async function seedInitialCatalogIfEmpty(
     seed.invitations.map((inv) =>
       upsertInvitationDoc(companyId, { ...inv, invitedByUid: actor.uid }, true)
     )
+  );
+  await Promise.all(
+    seed.users
+      .filter((u) => Boolean(u.email) && !u.isPermanentCreator)
+      .map((u) => ensureUserEmailInvitation(companyId, u, actor.uid, actor.role))
   );
   await Promise.all(seed.attendanceLogs.map((att) => upsertAttendanceDoc(companyId, att, true)));
   await Promise.all(

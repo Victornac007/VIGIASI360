@@ -7,6 +7,15 @@
 }
 
 @layer base {
+  html {
+    font-size: 100%;
+    transition: font-size 150ms ease;
+  }
+
+  html.comfort-text {
+    font-size: 112.5%;
+  }
+
   body {
     font-family: var(--font-sans);
     background-color: #f6f7f9;
@@ -35,7 +44,9 @@
   }
 
   html,
+  html.comfort-text,
   body {
+    font-size: 100% !important;
     background: #ffffff !important;
     color: #0f172a !important;
     -webkit-print-color-adjust: exact !important;

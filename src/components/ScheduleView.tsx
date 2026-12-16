@@ -22,6 +22,7 @@ import type {
   CrewTeam,
   FieldExecutionRecord,
   ServiceType,
+  SiteAsset,
   SiteLocation,
   UserProfile,
   WorkOrder,
@@ -40,7 +41,9 @@ import {
 } from '../utils/governanceEngine';
 import { allocateNextOtFolio } from '../utils/fieldExecutionEngine';
 import { SERVICE_TYPE_LABELS } from '../utils/montelecConfigEngine';
+import { suggestPrimaryCategoryForSite } from '../utils/siteSearchEngine';
 import { AccessRosterModal } from './AccessRosterModal';
+import { SmartSiteSelector } from './SmartSiteSelector';
 
 interface ScheduleViewProps {
   companyName: string;
@@ -53,6 +56,7 @@ interface ScheduleViewProps {
   fieldReports?: FieldExecutionRecord[];
   crews: CrewTeam[];
   sites: SiteLocation[];
+  assets?: SiteAsset[];
   attendanceLogs: AttendanceLog[];
   canManageSchedule: boolean;
   onRescheduleOrder: (
@@ -92,6 +96,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   fieldReports = [],
   crews,
   sites,
+  assets = [],
   attendanceLogs,
   canManageSchedule,
   onRescheduleOrder,
@@ -1163,7 +1168,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         >
           <form
             onSubmit={handleCreateSubmit}
-            className="w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-4"
+            className="w-full sm:max-w-xl bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-4 max-h-[92vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900">Programar trabajo en agenda</h3>
@@ -1189,22 +1194,20 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               />
             </label>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="block space-y-1 text-xs font-medium text-slate-700">
-                <span>Sede / Local</span>
-                <select
-                  value={newSiteId}
-                  onChange={(e) => setNewSiteId(e.target.value)}
-                  className="w-full min-h-[42px] px-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-900"
-                >
-                  {sites.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+            <SmartSiteSelector
+              inputId="schedule-create-site-search"
+              label="Sede / Local (busca por código o nombre)"
+              sites={sites}
+              clients={clients}
+              assets={assets}
+              value={newSiteId}
+              onChange={(siteId) => {
+                setNewSiteId(siteId);
+                setNewCategory(suggestPrimaryCategoryForSite(siteId, assets, newCategory));
+              }}
+            />
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="block space-y-1 text-xs font-medium text-slate-700">
                 <span>Especialidad</span>
                 <select

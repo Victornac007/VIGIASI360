@@ -8,6 +8,7 @@ import {
   canAccessCompany,
   canCreateCompany,
   canModifyUserRole,
+  canSwitchCompanyWorkspace,
   computeDelayMinutes,
   computeWorkedMinutes,
   createEmptyOperationsState,
@@ -25,6 +26,7 @@ import {
   isPublicDemoCompany,
   normalizeInviteId,
   shiftIsoDateDays,
+  shouldAutoEnterCompanyWorkspace,
   slugifyCompanyId,
   summarizeAttendanceForDate,
 } from './governanceEngine';
@@ -266,7 +268,7 @@ test('multi-tenant isolation: public DEMO vs private AC MONTELEC access and comp
     status: 'suspendido',
   };
 
-  // Uninvited signed-in visitor: CAN enter public DEMO, CANNOT enter AC MONTELEC
+  // Uninvited signed-in visitor: CAN enter public DEMO, CANNOT enter AC MONTELEC, does NOT auto-enter private workspace
   assert.equal(canAccessCompany(pendingVisitor, demoCompany).allowed, true);
   assert.deepEqual(canAccessCompany(pendingVisitor, acMontelec), {
     allowed: false,
@@ -276,10 +278,15 @@ test('multi-tenant isolation: public DEMO vs private AC MONTELEC access and comp
     getAccessibleCompaniesForUser(pendingVisitor, allCompanies).map((c) => c.id),
     [DEMO_COMPANY_ID]
   );
+  assert.equal(shouldAutoEnterCompanyWorkspace(pendingVisitor), false);
+  assert.equal(canSwitchCompanyWorkspace(pendingVisitor, 'operario'), true);
 
-  // Active AC MONTELEC admin: CAN enter AC MONTELEC & public DEMO, CANNOT enter third private company or suspended AC
+  // Active AC MONTELEC admin: strictly bound to AC MONTELEC (cannot hop to DEMO or third private company)
   assert.equal(canAccessCompany(acAdmin, acMontelec).allowed, true);
-  assert.equal(canAccessCompany(acAdmin, demoCompany).allowed, true);
+  assert.deepEqual(canAccessCompany(acAdmin, demoCompany), {
+    allowed: false,
+    reason: 'wrong_company',
+  });
   assert.deepEqual(canAccessCompany(acAdmin, thirdPrivateCompany), {
     allowed: false,
     reason: 'wrong_company',
@@ -290,19 +297,26 @@ test('multi-tenant isolation: public DEMO vs private AC MONTELEC access and comp
   });
   assert.deepEqual(
     getAccessibleCompaniesForUser(acAdmin, allCompanies).map((c) => c.id),
-    [AC_MONTELEC_COMPANY_ID, DEMO_COMPANY_ID]
+    [AC_MONTELEC_COMPANY_ID]
   );
+  assert.equal(shouldAutoEnterCompanyWorkspace(acAdmin), true);
+  assert.equal(canSwitchCompanyWorkspace(acAdmin, 'admin'), false);
 
   // Suspended user: blocked from ALL companies including public DEMO
   assert.equal(canAccessCompany(suspendedUser, demoCompany).allowed, false);
   assert.equal(canAccessCompany(suspendedUser, acMontelec).allowed, false);
   assert.deepEqual(getAccessibleCompaniesForUser(suspendedUser, allCompanies), []);
+  assert.equal(shouldAutoEnterCompanyWorkspace(suspendedUser), false);
+  assert.equal(canSwitchCompanyWorkspace(suspendedUser, 'admin'), false);
 
-  // Platform Superadmin: can access all companies including suspended ones
+  // Platform Superadmin: auto-enters primary company, can access & switch across all companies
   assert.equal(canAccessCompany(founder, acMontelec).allowed, true);
   assert.equal(canAccessCompany(founder, demoCompany).allowed, true);
   assert.equal(canAccessCompany(founder, suspendedAc).allowed, true);
   assert.equal(getAccessibleCompaniesForUser(founder, allCompanies).length, 3);
+  assert.equal(shouldAutoEnterCompanyWorkspace(founder), true);
+  assert.equal(canSwitchCompanyWorkspace(founder, 'superadmin'), true);
+  assert.equal(canSwitchCompanyWorkspace(founder, 'operario'), false);
 
   const slug = slugifyCompanyId('Tecno-Puertas Élite & Cía. S.L.', '99');
   assert.match(slug, /^[a-zA-Z0-9_\-]+$/);

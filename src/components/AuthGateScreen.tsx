@@ -83,7 +83,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
               <div className="h-3 w-2/3 bg-slate-200 rounded animate-pulse" />
               <div className="h-3 w-1/2 bg-slate-100 rounded animate-pulse" />
               <p className="text-xs text-slate-500 pt-2">
-                Validando sesión de Google y empresas autorizadas...
+                Analizando tu correo y conectando con tu empresa autorizada...
               </p>
             </div>
           )}
@@ -186,7 +186,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                   Inicia sesión para ingresar a tu espacio operativo
                 </h1>
                 <p className="text-sm sm:text-base text-slate-600 leading-relaxed max-w-xl">
-                  Cada empresa trabaja en un entorno completamente aislado de obras, cuadrillas, activos QR, asistencia GPS y finanzas. Verifica tu cuenta de Google para acceder a los espacios autorizados.
+                  Cada empresa trabaja en un entorno completamente aislado de obras, cuadrillas, activos QR, asistencia GPS y finanzas. Al iniciar sesión, el sistema identifica automáticamente la empresa vinculada a tu correo e ingresa directamente.
                 </p>
               </div>
 
@@ -239,10 +239,10 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                 <div className="space-y-4">
                   <div className="space-y-1.5">
                     <h2 className="text-lg font-bold text-slate-900">
-                      Filtro de bienvenida
+                      Acceso directo por empresa
                     </h2>
                     <p className="text-sm text-slate-600 leading-relaxed">
-                      Identifícate con tu cuenta de Google para desbloquear el selector de empresas disponibles según tu rol.
+                      Inicia sesión con tu correo autorizado para ingresar automáticamente al espacio operativo que corresponde a tu organización.
                     </p>
                   </div>
 
@@ -353,8 +353,8 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                   <div className="flex items-start gap-2.5">
                     <Globe className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" aria-hidden="true" />
                     <p className="leading-snug">
-                      <strong className="font-semibold text-slate-700">Sin invitación previa:</strong>{' '}
-                      al iniciar sesión podrás entrar inmediatamente a la empresa pública DEMO.
+                      <strong className="font-semibold text-slate-700">Enrutamiento automático:</strong>{' '}
+                      tu correo verificado determina automáticamente tu empresa y rol sin exponer espacios de otras organizaciones.
                     </p>
                   </div>
                 </div>

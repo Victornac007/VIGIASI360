@@ -1,9 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  CalendarDays,
   Camera,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   ClipboardCheck,
   Download,
   FileCheck2,
@@ -16,6 +19,7 @@ import {
   Printer,
   Search,
   Sparkles,
+  Type,
   Upload,
   Wrench,
   X,
@@ -50,12 +54,17 @@ import {
   downloadPdfDocument,
 } from '../utils/reportingExportEngine';
 import { detectOperationalHomeAlerts } from '../utils/clientConsolidationEngine';
+import { suggestPrimaryCategoryForSite } from '../utils/siteSearchEngine';
 import { PHOTO_ASSETS, REFERENCE_DATE_ISO } from '../data/seedData';
 import { SafeImage } from './SafeImage';
 import { PrintableDocumentModal } from './PrintableDocumentModal';
+import { SmartSiteSelector } from './SmartSiteSelector';
 
 interface OperationsViewProps {
   company: CompanyProfile | null;
+  currentUser?: UserProfile | null;
+  comfortTextMode?: boolean;
+  onToggleComfortTextMode?: () => void;
   clients: ClientAccount[];
   templateConfig: CompanyTemplateConfig;
   fieldReports: FieldExecutionRecord[];
@@ -81,6 +90,17 @@ interface OperationsViewProps {
   onGenerateCorrectiveOrder?: (order: WorkOrder, report: FieldExecutionRecord) => WorkOrder | null;
 }
 
+type OrderStatusFilter =
+  | 'Todas'
+  | 'Urgentes'
+  | 'Sin asignar'
+  | 'Permisos'
+  | 'En Curso'
+  | 'Cierres / PDF'
+  | 'Completadas';
+
+type AttentionTab = 'urgentes' | 'preventivas' | 'herramientas';
+
 const CATEGORIES: AssetCategory[] = [
   'Puerta de Emergencia',
   'Cortina Metálica',
@@ -99,8 +119,29 @@ const DEFAULT_PHOTO_BY_CATEGORY: Record<AssetCategory, string> = {
   Iluminación: PHOTO_ASSETS.electricalPanel,
 };
 
+function formatReadableSpanishDate(isoDate: string): string {
+  const parsed = new Date(`${isoDate}T12:00:00`);
+  if (Number.isNaN(parsed.getTime())) return isoDate;
+  const formatted = new Intl.DateTimeFormat('es-CL', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(parsed);
+  return formatted.charAt(0).toUpperCase() + formatted.slice(1);
+}
+
+function extractFirstName(displayName?: string | null): string {
+  const clean = (displayName ?? '').trim();
+  if (!clean) return '';
+  return clean.split(/\s+/)[0] ?? '';
+}
+
 export const OperationsView: React.FC<OperationsViewProps> = ({
   company,
+  currentUser = null,
+  comfortTextMode = false,
+  onToggleComfortTextMode,
   clients,
   templateConfig,
   fieldReports,
@@ -125,13 +166,21 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   onOpenTechnicalClosure,
   onGenerateCorrectiveOrder,
 }) => {
-  const [statusFilter, setStatusFilter] = useState<'Todas' | 'Urgentes' | 'En Curso' | 'Pendientes' | 'Completadas'>('Todas');
+  const [statusFilter, setStatusFilter] = useState<OrderStatusFilter>('Todas');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<'resumen' | 'fotos' | 'permiso'>('resumen');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [createAsUrgent, setCreateAsUrgent] = useState(false);
   const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
+  const [attentionTab, setAttentionTab] = useState<AttentionTab>('urgentes');
+  const [attentionExpanded, setAttentionExpanded] = useState<boolean>(
+    () => workOrders.some((wo) => wo.priority === 'Urgente' && wo.status !== 'Completada')
+  );
+  const [showAllAttentionItems, setShowAllAttentionItems] = useState<boolean>(false);
+
+  const ordersSectionRef = useRef<HTMLElement | null>(null);
+  const attentionSectionRef = useRef<HTMLElement | null>(null);
 
   // Create form state
   const [newTitle, setNewTitle] = useState('');
@@ -215,13 +264,85 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     [assets, sites, tools, workOrders, users, crews]
   );
 
+  const activeOrdersCount = useMemo(
+    () => workOrders.filter((wo) => wo.status !== 'Completada').length,
+    [workOrders]
+  );
+
+  const completedOrdersCount = useMemo(
+    () => workOrders.filter((wo) => wo.status === 'Completada').length,
+    [workOrders]
+  );
+
+  const closureReadyCount = useMemo(
+    () =>
+      workOrders.filter((wo) => {
+        const fr = reportByOrderId.get(wo.id);
+        const stage = deriveTechnicalClosureStage(wo, fr, invoices);
+        return Boolean(fr) || wo.status === 'Completada' || stage === 'esperando_oc_emergencia';
+      }).length,
+    [workOrders, reportByOrderId, invoices]
+  );
+
+  const toolsAndKitsAlertCount =
+    homeAlerts.overdueToolAlerts.length + homeAlerts.fixedKitReplacementAlerts.length;
+  const totalAttentionCount = urgentActiveOrders.length + homeAlerts.totalAlerts;
+
+  const effectiveAttentionTab: AttentionTab = useMemo(() => {
+    if (attentionTab === 'urgentes' && urgentActiveOrders.length > 0) return 'urgentes';
+    if (attentionTab === 'preventivas' && homeAlerts.preventiveAlerts.length > 0)
+      return 'preventivas';
+    if (attentionTab === 'herramientas' && toolsAndKitsAlertCount > 0) return 'herramientas';
+    if (urgentActiveOrders.length > 0) return 'urgentes';
+    if (homeAlerts.preventiveAlerts.length > 0) return 'preventivas';
+    return 'herramientas';
+  }, [
+    attentionTab,
+    urgentActiveOrders.length,
+    homeAlerts.preventiveAlerts.length,
+    toolsAndKitsAlertCount,
+  ]);
+
+  const scrollToSection = (ref: React.RefObject<HTMLElement | null>) => {
+    ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const jumpToOrdersWithFilter = (nextFilter: OrderStatusFilter) => {
+    setStatusFilter(nextFilter);
+    setSearchTerm('');
+    scrollToSection(ordersSectionRef);
+  };
+
+  const openAttentionPanel = (tab?: AttentionTab) => {
+    if (tab) setAttentionTab(tab);
+    setAttentionExpanded(true);
+    scrollToSection(attentionSectionRef);
+  };
+
+  const readableDate = useMemo(() => formatReadableSpanishDate(REFERENCE_DATE_ISO), []);
+  const greetingFirstName = useMemo(
+    () => extractFirstName(currentUser?.displayName),
+    [currentUser?.displayName]
+  );
+
   const filteredOrders = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return workOrders.filter((wo) => {
       if (statusFilter === 'Urgentes' && wo.priority !== 'Urgente') return false;
+      if (statusFilter === 'Sin asignar' && (Boolean(wo.assignedCrewId) || wo.status === 'Completada'))
+        return false;
+      if (
+        statusFilter === 'Permisos' &&
+        (wo.status === 'Completada' || wo.permit.status === 'Aprobado')
+      )
+        return false;
       if (statusFilter === 'En Curso' && wo.status !== 'En Camino' && wo.status !== 'En Sitio')
         return false;
-      if (statusFilter === 'Pendientes' && wo.status !== 'Pendiente') return false;
+      if (statusFilter === 'Cierres / PDF') {
+        const fr = reportByOrderId.get(wo.id);
+        const stage = deriveTechnicalClosureStage(wo, fr, invoices);
+        if (!fr && wo.status !== 'Completada' && stage !== 'esperando_oc_emergencia') return false;
+      }
       if (statusFilter === 'Completadas' && wo.status !== 'Completada') return false;
       if (!q) return true;
       const site = siteMap[wo.siteId];
@@ -229,12 +350,14 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
       return (
         wo.title.toLowerCase().includes(q) ||
         wo.code.toLowerCase().includes(q) ||
+        (wo.otFolio?.toLowerCase().includes(q) ?? false) ||
         wo.category.toLowerCase().includes(q) ||
         (site?.name.toLowerCase().includes(q) ?? false) ||
+        (site?.code?.toLowerCase().includes(q) ?? false) ||
         (crew?.name.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [workOrders, statusFilter, searchTerm, siteMap, crewMap]);
+  }, [workOrders, statusFilter, searchTerm, siteMap, crewMap, reportByOrderId, invoices]);
 
   const selectedOrder = useMemo(
     () => workOrders.find((wo) => wo.id === selectedOrderId) ?? null,
@@ -263,18 +386,28 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   };
 
   const openCreateModal = (urgent: boolean) => {
+    const defaultSiteId = sites[0]?.id ?? '';
     setCreateAsUrgent(urgent);
     setNewPriority(urgent ? 'Urgente' : 'Normal');
     setNewServiceType(urgent ? 'correctiva_emergencia' : 'preventiva_cortinas');
     setNewPurchaseOrder('');
     setNewTitle('');
     setNewDescription('');
-    setNewSiteId(sites[0]?.id ?? '');
-    setNewCategory('Cortina Metálica');
+    setNewSiteId(defaultSiteId);
+    setNewCategory(
+      defaultSiteId
+        ? suggestPrimaryCategoryForSite(defaultSiteId, assets, 'Cortina Metálica')
+        : 'Cortina Metálica'
+    );
     setNewCrewId('');
     setNewTime(urgent ? '17:15' : '07:00');
     setFormError(null);
     setShowCreateModal(true);
+  };
+
+  const handleSelectCreateSite = (siteId: string) => {
+    setNewSiteId(siteId);
+    setNewCategory(suggestPrimaryCategoryForSite(siteId, assets, newCategory));
   };
 
   const handleCreateSubmit = (e: React.FormEvent) => {
@@ -403,416 +536,759 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
       {feedbackBanner && (
         <div
           role="status"
-          className="flex items-center justify-between gap-4 bg-slate-900 text-white px-4 py-3 rounded-xl text-sm"
+          className="flex items-center justify-between gap-4 bg-slate-900 text-white px-5 py-3.5 rounded-2xl text-sm font-medium"
         >
           <span className="leading-snug">{feedbackBanner}</span>
           <button
             type="button"
             onClick={() => setFeedbackBanner(null)}
             aria-label="Cerrar aviso"
-            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg hover:bg-slate-800 shrink-0"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl hover:bg-slate-800 shrink-0 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
-      {/* Urgent Breakdowns / Priority Action Banner */}
-      {urgentActiveOrders.length > 0 && (
-        <section
-          aria-label="Averías urgentes y llamadas a la acción"
-          className="bg-white border border-red-200 rounded-2xl p-4 sm:p-5"
-        >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
-            <div>
-              <div className="flex items-center gap-2 text-red-700 font-semibold text-sm">
-                <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>
-                  Averías urgentes activas ({urgentActiveOrders.length}) — Servicio prioritario
-                </span>
-              </div>
-              <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-                Incidencias críticas en accesos de emergencia y cortinas motorizadas que requieren respuesta inmediata.
-              </p>
-            </div>
+      {/* ZONE 1: Executive Welcome Header + 1-Click Quick Actions */}
+      <section
+        aria-label="Bienvenida y acciones rápidas"
+        className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5"
+      >
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+          <div className="min-w-0">
+            <p className="text-xs sm:text-sm font-medium text-slate-600">
+              {company?.name ?? 'Consola Operativa'}
+              <span aria-hidden="true"> · </span>
+              <span>{readableDate}</span>
+            </p>
+            <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight mt-1">
+              {greetingFirstName ? `Hola, ${greetingFirstName}` : 'Panel principal de operaciones'}
+            </h1>
+            <p className="text-sm sm:text-base text-slate-600 mt-1">
+              Elige una acción rápida para crear órdenes, despachar cuadrillas o revisar informes en un clic.
+            </p>
+          </div>
+
+          {onToggleComfortTextMode && (
             <button
               type="button"
-              onClick={() => openCreateModal(true)}
-              className="min-h-[44px] px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-sm font-medium rounded-xl transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
+              onClick={onToggleComfortTextMode}
+              aria-pressed={comfortTextMode}
+              className={`min-h-[46px] px-4 py-2.5 rounded-xl text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 self-start md:self-center cursor-pointer border ${
+                comfortTextMode
+                  ? 'bg-slate-900 text-white border-slate-900 hover:bg-slate-800'
+                  : 'bg-slate-50 text-slate-800 border-slate-300 hover:bg-slate-100'
+              }`}
             >
-              Registrar avería urgente
+              <Type className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{comfortTextMode ? 'Texto grande: Activado' : 'Agrandar texto'}</span>
             </button>
-          </div>
-
-          <div className="divide-y divide-slate-100 mt-1">
-            {urgentActiveOrders.map((wo) => {
-              const site = siteMap[wo.siteId];
-              const crew = wo.assignedCrewId ? crewMap[wo.assignedCrewId] : undefined;
-              return (
-                <div
-                  key={wo.id}
-                  className="py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
-                      <span className="font-mono font-semibold text-red-700">{wo.code}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-medium text-slate-800">{site?.name}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{wo.category}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="tabular-nums">Hora {wo.scheduledTime}</span>
-                    </div>
-                    <p className="text-sm sm:text-base font-semibold text-slate-900 mt-1">
-                      {wo.title}
-                    </p>
-                    <p className="text-xs text-slate-600 mt-0.5">
-                      {crew
-                        ? `Asignada a ${crew.name} (${crew.leadName}) · Estado: ${wo.status}${wo.estimatedArrivalMin ? ` · ETA ${wo.estimatedArrivalMin} min` : ''}`
-                        : 'Sin cuadrilla asignada — requiere despacho inmediato'}
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onOpenFieldExecution(wo)}
-                      className="min-h-[44px] px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs font-medium rounded-xl inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                    >
-                      <ClipboardCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                      Planilla / OT
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onOpenRouteOnMap(wo.assignedCrewId, wo.siteId)}
-                      className="min-h-[44px] px-3.5 py-2 border border-slate-200 hover:border-slate-300 bg-white text-slate-800 text-xs font-medium rounded-xl inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                    >
-                      <Navigation className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
-                      Ruta en mapa
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openOrderDetail(wo, 'resumen')}
-                      className="min-h-[44px] px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-xl inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                    >
-                      Gestionar incidencia
-                      <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* Automatic Operational Alerts: Preventive Cycles, Overdue Tools & Fixed Kit Replacements */}
-      {homeAlerts.totalAlerts > 0 && (
-        <section
-          aria-label="Alertas automáticas de mantención preventiva y custodia"
-          className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3.5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
-            <div className="min-w-0">
-              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
-                Alertas automáticas de prevención y custodia ({homeAlerts.totalAlerts})
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Ciclos de mantención preventiva próximos/vencidos, herramientas temporales fuera de plazo y kits fijos por reponer.
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-            {/* 1. Preventive Maintenance Cycles */}
-            <div className="border border-slate-200 rounded-xl p-3.5 bg-slate-50/60 flex flex-col justify-between gap-3">
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-bold text-slate-900">Mantención preventiva</span>
-                  <span
-                    className={`font-mono font-bold tabular-nums ${
-                      homeAlerts.preventiveAlerts.length > 0 ? 'text-amber-700' : 'text-emerald-700'
-                    }`}
-                  >
-                    {homeAlerts.preventiveAlerts.length}
-                  </span>
-                </div>
-                {homeAlerts.preventiveAlerts.length === 0 ? (
-                  <p className="text-xs text-slate-500">Todos los equipos al día en los próximos 15 días.</p>
-                ) : (
-                  <ul className="space-y-1.5 text-xs">
-                    {homeAlerts.preventiveAlerts.slice(0, 3).map((item) => (
-                      <li key={item.assetId} className="flex items-baseline justify-between gap-2">
-                        <span className="text-slate-800 truncate">
-                          <span className="font-mono text-[11px] text-slate-500">{item.qrCode}</span> · {item.siteName}
-                        </span>
-                        <span
-                          className={`font-mono text-[11px] font-semibold tabular-nums whitespace-nowrap shrink-0 ${
-                            item.severity === 'vencido' ? 'text-red-700' : 'text-amber-700'
-                          }`}
-                        >
-                          {item.daysUntilDue < 0
-                            ? `Vencida ${Math.abs(item.daysUntilDue)}d`
-                            : item.daysUntilDue === 0
-                            ? 'Hoy'
-                            : `En ${item.daysUntilDue}d`}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-              {onNavigateTab && (
-                <button
-                  type="button"
-                  onClick={() => onNavigateTab('activos')}
-                  className="min-h-[36px] px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-800 text-xs font-semibold rounded-lg inline-flex items-center justify-between gap-2 cursor-pointer"
-                >
-                  <span>Revisar activos y cortinas</span>
-                  <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
-              )}
-            </div>
-
-            {/* 2. Overdue Temporary Tools */}
-            <div className="border border-slate-200 rounded-xl p-3.5 bg-slate-50/60 flex flex-col justify-between gap-3">
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-bold text-slate-900">Herramientas vencidas</span>
-                  <span
-                    className={`font-mono font-bold tabular-nums ${
-                      homeAlerts.overdueToolAlerts.length > 0 ? 'text-red-700' : 'text-emerald-700'
-                    }`}
-                  >
-                    {homeAlerts.overdueToolAlerts.length}
-                  </span>
-                </div>
-                {homeAlerts.overdueToolAlerts.length === 0 ? (
-                  <p className="text-xs text-slate-500">Sin herramientas temporales fuera de plazo.</p>
-                ) : (
-                  <ul className="space-y-1.5 text-xs">
-                    {homeAlerts.overdueToolAlerts.slice(0, 3).map((item) => (
-                      <li key={item.toolId} className="flex items-baseline justify-between gap-2">
-                        <span className="text-slate-800 truncate">
-                          <span className="font-mono text-[11px] text-slate-500">{item.qrCode}</span> · {item.crewName}
-                        </span>
-                        <span className="font-mono text-[11px] font-semibold text-red-700 tabular-nums whitespace-nowrap shrink-0">
-                          +{item.hoursOverdue}h
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-              {onNavigateTab && (
-                <button
-                  type="button"
-                  onClick={() => onNavigateTab('herramientas')}
-                  className="min-h-[36px] px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-800 text-xs font-semibold rounded-lg inline-flex items-center justify-between gap-2 cursor-pointer"
-                >
-                  <span>Gestionar retorno QR</span>
-                  <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
-              )}
-            </div>
-
-            {/* 3. Technician Fixed-Kit Replacements */}
-            <div className="border border-slate-200 rounded-xl p-3.5 bg-slate-50/60 flex flex-col justify-between gap-3">
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-bold text-slate-900">Kit fijo · Reposición</span>
-                  <span
-                    className={`font-mono font-bold tabular-nums ${
-                      homeAlerts.fixedKitReplacementAlerts.length > 0
-                        ? 'text-red-700'
-                        : 'text-emerald-700'
-                    }`}
-                  >
-                    {homeAlerts.fixedKitReplacementAlerts.length}
-                  </span>
-                </div>
-                {homeAlerts.fixedKitReplacementAlerts.length === 0 ? (
-                  <p className="text-xs text-slate-500">Dotación permanente de técnicos operativa.</p>
-                ) : (
-                  <ul className="space-y-1.5 text-xs">
-                    {homeAlerts.fixedKitReplacementAlerts.slice(0, 3).map((item) => (
-                      <li key={`${item.userId}-${item.itemId}`} className="flex items-baseline justify-between gap-2">
-                        <span className="text-slate-800 truncate">
-                          {item.userName} · {item.itemName}
-                        </span>
-                        <span className="text-[11px] font-semibold text-red-700 whitespace-nowrap shrink-0">
-                          Reponer
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-              {onNavigateTab && (
-                <button
-                  type="button"
-                  onClick={() => onNavigateTab('gestion')}
-                  className="min-h-[36px] px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-800 text-xs font-semibold rounded-lg inline-flex items-center justify-between gap-2 cursor-pointer"
-                >
-                  <span>Revisar planilla y kits</span>
-                  <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
-              )}
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Key Operational Metrics Row */}
-      <section aria-label="Indicadores operativos" className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
-          <p className="text-xs font-medium text-slate-500">Órdenes activas hoy</p>
-          <p className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1 tabular-nums">
-            {workOrders.filter((w) => w.status !== 'Completada').length}
-          </p>
-          <p className="text-xs text-slate-500 mt-1 tabular-nums">
-            {(() => {
-              const doneCount = workOrders.filter((w) => w.status === 'Completada').length;
-              return `${doneCount} ${doneCount === 1 ? 'finalizada' : 'finalizadas'}`;
-            })()}
-          </p>
+          )}
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
-          <p className="text-xs font-medium text-slate-500">Por asignar a cuadrilla</p>
-          <p
-            className={`text-2xl sm:text-3xl font-bold mt-1 tabular-nums ${
+        {/* 1-Click Quick Action Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+          {/* 1. Primary Action: Nueva Orden de Trabajo */}
+          <button
+            type="button"
+            onClick={() => openCreateModal(false)}
+            className="min-h-[82px] p-4 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-left flex items-center gap-3.5 transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2"
+          >
+            <span className="w-12 h-12 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+              <Plus className="w-6 h-6" aria-hidden="true" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-base font-bold leading-snug">Nueva Orden de Trabajo</span>
+              <span className="block text-xs sm:text-sm text-blue-100 mt-0.5 leading-snug">
+                Crear OT con buscador de local
+              </span>
+            </span>
+            <ChevronRight className="w-5 h-5 text-blue-200 shrink-0" aria-hidden="true" />
+          </button>
+
+          {/* 2. Urgent Action: Registrar Emergencia */}
+          <button
+            type="button"
+            onClick={() => openCreateModal(true)}
+            className="min-h-[82px] p-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-left flex items-center gap-3.5 transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-red-600 focus:ring-offset-2"
+          >
+            <span className="w-12 h-12 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+              <AlertTriangle className="w-6 h-6" aria-hidden="true" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-base font-bold leading-snug">Registrar Emergencia</span>
+              <span className="block text-xs sm:text-sm text-red-100 mt-0.5 leading-snug">
+                Avería crítica y despacho inmediato
+              </span>
+            </span>
+            <ChevronRight className="w-5 h-5 text-red-200 shrink-0" aria-hidden="true" />
+          </button>
+
+          {/* 3. Auto-assign crews */}
+          <button
+            type="button"
+            onClick={handleAutoAssignClick}
+            className="min-h-[82px] p-4 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-slate-900 text-left flex items-center gap-3.5 transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2"
+          >
+            <span className="w-12 h-12 rounded-xl bg-blue-700 text-white flex items-center justify-center shrink-0">
+              <Sparkles className="w-6 h-6" aria-hidden="true" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-base font-bold text-slate-900 leading-snug">
+                Asignar Cuadrillas
+              </span>
+              <span className="block text-xs sm:text-sm text-slate-700 mt-0.5 leading-snug tabular-nums">
+                {unassignedCount > 0
+                  ? `${unassignedCount} ${unassignedCount === 1 ? 'obra sin asignar' : 'obras sin asignar'} · Automático`
+                  : 'Todas las obras tienen cuadrilla'}
+              </span>
+            </span>
+            <ChevronRight className="w-5 h-5 text-blue-700 shrink-0" aria-hidden="true" />
+          </button>
+
+          {/* 4. Today's Schedule */}
+          <button
+            type="button"
+            onClick={() => onNavigateTab?.('agenda')}
+            className="min-h-[82px] p-4 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 hover:border-slate-300 text-slate-900 text-left flex items-center gap-3.5 transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2"
+          >
+            <span className="w-12 h-12 rounded-xl bg-slate-100 text-slate-800 flex items-center justify-center shrink-0">
+              <CalendarDays className="w-6 h-6" aria-hidden="true" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-base font-bold text-slate-900 leading-snug">
+                Agenda de Hoy
+              </span>
+              <span className="block text-xs sm:text-sm text-slate-600 mt-0.5 leading-snug">
+                Turnos, horarios y programación
+              </span>
+            </span>
+            <ChevronRight className="w-5 h-5 text-slate-400 shrink-0" aria-hidden="true" />
+          </button>
+
+          {/* 5. Crews GPS Map */}
+          <button
+            type="button"
+            onClick={() => onNavigateTab?.('mapa')}
+            className="min-h-[82px] p-4 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 hover:border-slate-300 text-slate-900 text-left flex items-center gap-3.5 transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2"
+          >
+            <span className="w-12 h-12 rounded-xl bg-slate-100 text-slate-800 flex items-center justify-center shrink-0">
+              <MapPin className="w-6 h-6" aria-hidden="true" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-base font-bold text-slate-900 leading-snug">
+                Mapa de Cuadrillas
+              </span>
+              <span className="block text-xs sm:text-sm text-slate-600 mt-0.5 leading-snug tabular-nums">
+                {crews.filter((c) => c.status !== 'Descanso').length} de {crews.length} equipos en ruta
+              </span>
+            </span>
+            <ChevronRight className="w-5 h-5 text-slate-400 shrink-0" aria-hidden="true" />
+          </button>
+
+          {/* 6. Reports & Technical Closures */}
+          <button
+            type="button"
+            onClick={() => jumpToOrdersWithFilter('Cierres / PDF')}
+            className="min-h-[82px] p-4 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 hover:border-slate-300 text-slate-900 text-left flex items-center gap-3.5 transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2"
+          >
+            <span className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-800 flex items-center justify-center shrink-0">
+              <FileText className="w-6 h-6" aria-hidden="true" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-base font-bold text-slate-900 leading-snug">
+                Informes y Cierres
+              </span>
+              <span className="block text-xs sm:text-sm text-slate-600 mt-0.5 leading-snug tabular-nums">
+                {closureReadyCount}{' '}
+                {closureReadyCount === 1 ? 'orden con informe o PDF' : 'órdenes con informe o PDF'}
+              </span>
+            </span>
+            <ChevronRight className="w-5 h-5 text-slate-400 shrink-0" aria-hidden="true" />
+          </button>
+        </div>
+      </section>
+
+      {/* ZONE 2: 4 Large Clickable Interactive KPI Cards */}
+      <section
+        aria-label="Resumen rápido del día"
+        className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4"
+      >
+        <button
+          type="button"
+          onClick={() => jumpToOrdersWithFilter('Todas')}
+          className={`bg-white rounded-2xl p-5 text-left transition-colors cursor-pointer border focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+            statusFilter === 'Todas'
+              ? 'border-blue-600 ring-1 ring-blue-600'
+              : 'border-slate-200 hover:border-slate-300'
+          }`}
+        >
+          <span className="block text-sm font-semibold text-slate-700">Obras activas hoy</span>
+          <span className="block text-3xl sm:text-4xl font-bold text-slate-900 mt-1.5 tabular-nums">
+            {activeOrdersCount}
+          </span>
+          <span className="block text-xs sm:text-sm text-slate-600 mt-1.5 tabular-nums">
+            {completedOrdersCount}{' '}
+            {completedOrdersCount === 1 ? 'finalizada' : 'finalizadas'} · Ver todas
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => jumpToOrdersWithFilter('Sin asignar')}
+          className={`bg-white rounded-2xl p-5 text-left transition-colors cursor-pointer border focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+            statusFilter === 'Sin asignar'
+              ? 'border-blue-600 ring-1 ring-blue-600'
+              : 'border-slate-200 hover:border-slate-300'
+          }`}
+        >
+          <span className="block text-sm font-semibold text-slate-700">Faltan asignar</span>
+          <span
+            className={`block text-3xl sm:text-4xl font-bold mt-1.5 tabular-nums ${
               unassignedCount > 0 ? 'text-amber-700' : 'text-emerald-700'
             }`}
           >
             {unassignedCount}
-          </p>
-          <p className="text-xs text-slate-500 mt-1">
-            {unassignedCount > 0 ? 'Listas para despacho' : 'Cobertura completa'}
-          </p>
-        </div>
+          </span>
+          <span className="block text-xs sm:text-sm text-slate-600 mt-1.5">
+            {unassignedCount > 0 ? 'Clic para asignar cuadrilla' : 'Cobertura completa hoy'}
+          </span>
+        </button>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
-          <p className="text-xs font-medium text-slate-500">Cuadrillas operativas</p>
-          <p className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1 tabular-nums">
-            {crews.filter((c) => c.status !== 'Descanso').length}/{crews.length}
-          </p>
-          <p className="text-xs text-slate-500 mt-1 tabular-nums">
-            {crews.filter((c) => c.status === 'Disponible').length} disponibles ahora
-          </p>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
-          <p className="text-xs font-medium text-slate-500">Permisos por aprobar</p>
-          <p
-            className={`text-2xl sm:text-3xl font-bold mt-1 tabular-nums ${
-              pendingPermitsCount > 0 ? 'text-amber-700' : 'text-slate-900'
+        <button
+          type="button"
+          onClick={() => jumpToOrdersWithFilter('Permisos')}
+          className={`bg-white rounded-2xl p-5 text-left transition-colors cursor-pointer border focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+            statusFilter === 'Permisos'
+              ? 'border-blue-600 ring-1 ring-blue-600'
+              : 'border-slate-200 hover:border-slate-300'
+          }`}
+        >
+          <span className="block text-sm font-semibold text-slate-700">Permisos pendientes</span>
+          <span
+            className={`block text-3xl sm:text-4xl font-bold mt-1.5 tabular-nums ${
+              pendingPermitsCount > 0 ? 'text-amber-700' : 'text-emerald-700'
             }`}
           >
             {pendingPermitsCount}
-          </p>
-          <p className="text-xs text-slate-500 mt-1">Centros comerciales y bancos</p>
-        </div>
+          </span>
+          <span className="block text-xs sm:text-sm text-slate-600 mt-1.5">
+            {pendingPermitsCount > 0 ? 'Clic para aprobar accesos' : 'Todos los permisos listos'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            totalAttentionCount > 0
+              ? openAttentionPanel()
+              : jumpToOrdersWithFilter('Urgentes')
+          }
+          className={`bg-white rounded-2xl p-5 text-left transition-colors cursor-pointer border focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+            urgentActiveOrders.length > 0
+              ? 'border-red-300 hover:border-red-400'
+              : 'border-slate-200 hover:border-slate-300'
+          }`}
+        >
+          <span className="block text-sm font-semibold text-slate-700">Alertas del día</span>
+          <span
+            className={`block text-3xl sm:text-4xl font-bold mt-1.5 tabular-nums ${
+              urgentActiveOrders.length > 0
+                ? 'text-red-700'
+                : totalAttentionCount > 0
+                ? 'text-amber-700'
+                : 'text-emerald-700'
+            }`}
+          >
+            {totalAttentionCount}
+          </span>
+          <span className="block text-xs sm:text-sm text-slate-600 mt-1.5 tabular-nums">
+            {urgentActiveOrders.length > 0
+              ? `${urgentActiveOrders.length} ${urgentActiveOrders.length === 1 ? 'urgencia activa' : 'urgencias activas'} · Ver`
+              : totalAttentionCount > 0
+              ? 'Mantención y taller · Ver'
+              : 'Todo al día sin alertas'}
+          </span>
+        </button>
       </section>
 
-      {/* Main Split: Work Orders (2 cols) + Active Crews & Schedules (1 col) */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-        {/* Work Orders Column */}
-        <section className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl overflow-hidden">
-          <div className="p-4 sm:p-5 border-b border-slate-200 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-bold text-slate-900">
-                  Órdenes de trabajo y horarios
-                </h2>
-                <p className="text-xs sm:text-sm text-slate-500">
-                  Asigna cuadrillas automática o manualmente, valida permisos y carga reportes fotográficos.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={handleAutoAssignClick}
-                  className="min-h-[44px] px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                >
-                  <Sparkles className="w-4 h-4" aria-hidden="true" />
-                  Asignación automática
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openCreateModal(false)}
-                  className="min-h-[44px] px-3.5 py-2 border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                >
-                  <Plus className="w-4 h-4" aria-hidden="true" />
-                  Nueva orden
-                </button>
-              </div>
-            </div>
-
-            {/* Search & Segmented Status Filter */}
-            <div className="flex flex-col sm:flex-row gap-3">
-              <div className="relative flex-1">
-                <Search
-                  className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+      {/* ZONE 3: Unified, Collapsible "Requiere tu atención hoy" Panel */}
+      {totalAttentionCount > 0 && (
+        <section
+          ref={attentionSectionRef}
+          aria-label="Avisos que requieren tu atención"
+          className={`bg-white rounded-2xl overflow-hidden border ${
+            urgentActiveOrders.length > 0 ? 'border-red-200' : 'border-slate-200'
+          }`}
+        >
+          {/* Compact Summary Header Bar */}
+          <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <AlertTriangle
+                  className={`w-5 h-5 shrink-0 ${
+                    urgentActiveOrders.length > 0 ? 'text-red-600' : 'text-amber-600'
+                  }`}
                   aria-hidden="true"
                 />
-                <input
-                  type="search"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder="Buscar por código OT, local, cuadrilla o equipo..."
-                  aria-label="Buscar órdenes de trabajo"
-                  className="w-full min-h-[44px] pl-10 pr-4 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white"
-                />
+                <h2 className="text-base sm:text-lg font-bold text-slate-900">
+                  Requiere tu atención hoy ({totalAttentionCount})
+                </h2>
               </div>
+              <p className="text-xs sm:text-sm text-slate-600 mt-1 tabular-nums">
+                <span className={urgentActiveOrders.length > 0 ? 'font-semibold text-red-700' : ''}>
+                  {urgentActiveOrders.length}{' '}
+                  {urgentActiveOrders.length === 1 ? 'urgencia' : 'urgencias'}
+                </span>
+                <span aria-hidden="true"> · </span>
+                <span>
+                  {homeAlerts.preventiveAlerts.length}{' '}
+                  {homeAlerts.preventiveAlerts.length === 1
+                    ? 'mantención próxima'
+                    : 'mantenciones próximas'}
+                </span>
+                <span aria-hidden="true"> · </span>
+                <span>
+                  {toolsAndKitsAlertCount}{' '}
+                  {toolsAndKitsAlertCount === 1
+                    ? 'aviso de taller o kit'
+                    : 'avisos de taller o kits'}
+                </span>
+              </p>
+            </div>
 
-              <div
-                role="tablist"
-                aria-label="Filtrar órdenes por estado"
-                className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl overflow-x-auto"
-              >
-                {(['Todas', 'Urgentes', 'En Curso', 'Pendientes', 'Completadas'] as const).map(
-                  (tab) => (
+            <button
+              type="button"
+              onClick={() => setAttentionExpanded((prev) => !prev)}
+              aria-expanded={attentionExpanded}
+              className="min-h-[44px] px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-900 text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 self-start sm:self-center cursor-pointer"
+            >
+              <span>{attentionExpanded ? 'Ocultar avisos' : 'Revisar avisos'}</span>
+              {attentionExpanded ? (
+                <ChevronUp className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="w-4 h-4" aria-hidden="true" />
+              )}
+            </button>
+          </div>
+
+          {attentionExpanded && (
+            <div className="border-t border-slate-200">
+              {/* Segmented Attention Tabs */}
+              <div className="px-4 sm:px-5 pt-3.5 pb-3 bg-slate-50/70 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+                <div
+                  role="tablist"
+                  aria-label="Categorías de avisos"
+                  className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl overflow-x-auto"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveAttentionTab === 'urgentes'}
+                    onClick={() => {
+                      setAttentionTab('urgentes');
+                      setShowAllAttentionItems(false);
+                    }}
+                    className={`min-h-[40px] px-3.5 py-1.5 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+                      effectiveAttentionTab === 'urgentes'
+                        ? 'bg-white text-red-700 shadow-xs'
+                        : 'text-slate-700 hover:text-slate-900'
+                    }`}
+                  >
+                    Urgencias ({urgentActiveOrders.length})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveAttentionTab === 'preventivas'}
+                    onClick={() => {
+                      setAttentionTab('preventivas');
+                      setShowAllAttentionItems(false);
+                    }}
+                    className={`min-h-[40px] px-3.5 py-1.5 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+                      effectiveAttentionTab === 'preventivas'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-700 hover:text-slate-900'
+                    }`}
+                  >
+                    Mantenciones ({homeAlerts.preventiveAlerts.length})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveAttentionTab === 'herramientas'}
+                    onClick={() => {
+                      setAttentionTab('herramientas');
+                      setShowAllAttentionItems(false);
+                    }}
+                    className={`min-h-[40px] px-3.5 py-1.5 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+                      effectiveAttentionTab === 'herramientas'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-700 hover:text-slate-900'
+                    }`}
+                  >
+                    Herramientas y kits ({toolsAndKitsAlertCount})
+                  </button>
+                </div>
+
+                {effectiveAttentionTab === 'urgentes' && (
+                  <button
+                    type="button"
+                    onClick={() => openCreateModal(true)}
+                    className="min-h-[40px] px-3.5 py-1.5 bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-semibold rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Nueva emergencia
+                  </button>
+                )}
+                {effectiveAttentionTab === 'preventivas' && onNavigateTab && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('activos')}
+                    className="min-h-[40px] px-3.5 py-1.5 bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <span>Ir a Activos y Cortinas</span>
+                    <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                )}
+                {effectiveAttentionTab === 'herramientas' && onNavigateTab && (
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
-                      key={tab}
                       type="button"
-                      role="tab"
-                      aria-selected={statusFilter === tab}
-                      onClick={() => setStatusFilter(tab)}
-                      className={`min-h-[36px] px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                        statusFilter === tab
-                          ? 'bg-white text-slate-900 shadow-sm'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
+                      onClick={() => onNavigateTab('herramientas')}
+                      className="min-h-[40px] px-3.5 py-1.5 bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      {tab}
+                      <span>Retorno QR taller</span>
+                      <ChevronRight className="w-4 h-4" aria-hidden="true" />
                     </button>
-                  )
+                    <button
+                      type="button"
+                      onClick={() => onNavigateTab('gestion')}
+                      className="min-h-[40px] px-3.5 py-1.5 bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <span>Revisar kits fijos</span>
+                      <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </div>
                 )}
               </div>
+
+              {/* Tab 1: Urgent Active Orders */}
+              {effectiveAttentionTab === 'urgentes' && (
+                <div className="divide-y divide-slate-100">
+                  {urgentActiveOrders.length === 0 ? (
+                    <p className="p-5 text-sm text-slate-600">
+                      No hay averías urgentes pendientes en este momento.
+                    </p>
+                  ) : (
+                    <>
+                      {(showAllAttentionItems
+                        ? urgentActiveOrders
+                        : urgentActiveOrders.slice(0, 3)
+                      ).map((wo) => {
+                        const site = siteMap[wo.siteId];
+                        const crew = wo.assignedCrewId ? crewMap[wo.assignedCrewId] : undefined;
+                        return (
+                          <div
+                            key={wo.id}
+                            className="p-4 sm:px-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs sm:text-sm text-slate-600">
+                                <span className="font-mono font-bold text-red-700">{wo.code}</span>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-semibold text-slate-900">{site?.name}</span>
+                                <span aria-hidden="true">·</span>
+                                <span>{wo.category}</span>
+                                <span aria-hidden="true">·</span>
+                                <span className="tabular-nums">Hora {wo.scheduledTime}</span>
+                              </div>
+                              <p className="text-base font-bold text-slate-900 mt-1">{wo.title}</p>
+                              <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+                                {crew
+                                  ? `Cuadrilla: ${crew.name} (${crew.leadName}) · Estado: ${wo.status}${
+                                      wo.estimatedArrivalMin ? ` · Llegada ${wo.estimatedArrivalMin} min` : ''
+                                    }`
+                                  : 'Sin cuadrilla asignada — requiere despacho inmediato'}
+                              </p>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => onOpenFieldExecution(wo)}
+                                className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                              >
+                                <ClipboardCheck className="w-4 h-4" aria-hidden="true" />
+                                Planilla / OT
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onOpenRouteOnMap(wo.assignedCrewId, wo.siteId)}
+                                className="min-h-[44px] px-3.5 py-2 border border-slate-300 hover:bg-slate-50 bg-white text-slate-800 text-sm font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                              >
+                                <Navigation className="w-4 h-4 text-blue-700" aria-hidden="true" />
+                                Ver ruta
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openOrderDetail(wo, 'resumen')}
+                                className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                              >
+                                Ver detalle
+                                <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                      {urgentActiveOrders.length > 3 && (
+                        <div className="px-5 py-3 bg-slate-50/60">
+                          <button
+                            type="button"
+                            onClick={() => setShowAllAttentionItems((prev) => !prev)}
+                            className="text-sm font-semibold text-blue-700 hover:underline cursor-pointer"
+                          >
+                            {showAllAttentionItems
+                              ? 'Mostrar menos urgencias'
+                              : `Ver las ${urgentActiveOrders.length} urgencias activas`}
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* Tab 2: Preventive Maintenance Cycles */}
+              {effectiveAttentionTab === 'preventivas' && (
+                <div className="divide-y divide-slate-100">
+                  {homeAlerts.preventiveAlerts.length === 0 ? (
+                    <p className="p-5 text-sm text-slate-600">
+                      Todos los equipos y cortinas están al día en los próximos 15 días.
+                    </p>
+                  ) : (
+                    <>
+                      {(showAllAttentionItems
+                        ? homeAlerts.preventiveAlerts
+                        : homeAlerts.preventiveAlerts.slice(0, 4)
+                      ).map((item) => (
+                        <div
+                          key={item.assetId}
+                          className="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm sm:text-base font-semibold text-slate-900">
+                              {item.siteName}
+                              <span className="font-normal text-slate-600">
+                                {' '}
+                                · {item.assetName}
+                              </span>
+                            </p>
+                            <p className="text-xs sm:text-sm text-slate-600 font-mono">
+                              Código QR {item.qrCode} · Próxima fecha: {item.nextInspectionDate}
+                            </p>
+                          </div>
+                          <span
+                            className={`text-sm font-bold tabular-nums whitespace-nowrap shrink-0 ${
+                              item.severity === 'vencido' ? 'text-red-700' : 'text-amber-700'
+                            }`}
+                          >
+                            {item.daysUntilDue < 0
+                              ? `Vencida hace ${Math.abs(item.daysUntilDue)} días`
+                              : item.daysUntilDue === 0
+                              ? 'Corresponde hoy'
+                              : `En ${item.daysUntilDue} días`}
+                          </span>
+                        </div>
+                      ))}
+                      {homeAlerts.preventiveAlerts.length > 4 && (
+                        <div className="px-5 py-3 bg-slate-50/60">
+                          <button
+                            type="button"
+                            onClick={() => setShowAllAttentionItems((prev) => !prev)}
+                            className="text-sm font-semibold text-blue-700 hover:underline cursor-pointer"
+                          >
+                            {showAllAttentionItems
+                              ? 'Mostrar menos'
+                              : `Ver las ${homeAlerts.preventiveAlerts.length} mantenciones próximas`}
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* Tab 3: Overdue Tools & Fixed Kits */}
+              {effectiveAttentionTab === 'herramientas' && (
+                <div className="divide-y divide-slate-100">
+                  {toolsAndKitsAlertCount === 0 ? (
+                    <p className="p-5 text-sm text-slate-600">
+                      Todas las herramientas temporales y kits fijos se encuentran al día.
+                    </p>
+                  ) : (
+                    <>
+                      {homeAlerts.overdueToolAlerts.map((item) => (
+                        <div
+                          key={item.toolId}
+                          className="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm sm:text-base font-semibold text-slate-900">
+                              Herramienta vencida · {item.toolName}
+                            </p>
+                            <p className="text-xs sm:text-sm text-slate-600">
+                              <span className="font-mono">{item.qrCode}</span> · En poder de{' '}
+                              {item.crewName}
+                            </p>
+                          </div>
+                          <span className="text-sm font-bold text-red-700 tabular-nums whitespace-nowrap shrink-0">
+                            +{item.hoursOverdue} horas fuera de plazo
+                          </span>
+                        </div>
+                      ))}
+                      {homeAlerts.fixedKitReplacementAlerts.map((item) => (
+                        <div
+                          key={`${item.userId}-${item.itemId}`}
+                          className="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm sm:text-base font-semibold text-slate-900">
+                              Kit fijo · {item.itemName}
+                            </p>
+                            <p className="text-xs sm:text-sm text-slate-600">
+                              Técnico asignado: {item.userName}
+                            </p>
+                          </div>
+                          <span className="text-sm font-bold text-red-700 whitespace-nowrap shrink-0">
+                            Reposición requerida
+                          </span>
+                        </div>
+                      ))}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ZONE 4: Main Split — Cleaner Work Orders List (2 cols) + Active Crews (1 col) */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+        {/* Work Orders Column */}
+        <section
+          ref={ordersSectionRef}
+          className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl overflow-hidden scroll-mt-6"
+        >
+          <div className="p-5 border-b border-slate-200 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg sm:text-xl font-bold text-slate-900">
+                  Órdenes de trabajo del día
+                </h2>
+                <p className="text-sm text-slate-600 mt-0.5">
+                  Mostrando{' '}
+                  <strong className="font-semibold text-slate-900 tabular-nums">
+                    {filteredOrders.length}
+                  </strong>{' '}
+                  {filteredOrders.length === 1 ? 'orden' : 'órdenes'}
+                  {statusFilter !== 'Todas' ? ` en filtro "${statusFilter}"` : ''}.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => openCreateModal(false)}
+                className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 self-start sm:self-center cursor-pointer"
+              >
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                Nueva orden
+              </button>
+            </div>
+
+            {/* Search Input */}
+            <div className="relative">
+              <Search
+                className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Buscar por código OT, nombre o código de local, cuadrilla o equipo..."
+                aria-label="Buscar órdenes de trabajo"
+                className="w-full min-h-[46px] pl-10 pr-4 py-2.5 text-sm sm:text-base bg-slate-50 border border-slate-300 rounded-xl text-slate-900 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white"
+              />
+            </div>
+
+            {/* Segmented Status Filter */}
+            <div
+              role="tablist"
+              aria-label="Filtrar órdenes por estado"
+              className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl overflow-x-auto"
+            >
+              {(
+                [
+                  'Todas',
+                  'Urgentes',
+                  'Sin asignar',
+                  'Permisos',
+                  'En Curso',
+                  'Cierres / PDF',
+                  'Completadas',
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  role="tab"
+                  aria-selected={statusFilter === tab}
+                  onClick={() => setStatusFilter(tab)}
+                  className={`min-h-[40px] px-3.5 py-1.5 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    statusFilter === tab
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-700 hover:text-slate-900'
+                  }`}
+                >
+                  {tab}
+                </button>
+              ))}
             </div>
           </div>
 
           {/* Orders List */}
           {filteredOrders.length === 0 ? (
-            <div className="p-8 text-center">
-              <p className="text-sm font-medium text-slate-700">
+            <div className="p-8 text-center space-y-3">
+              <p className="text-base font-semibold text-slate-800">
                 No hay órdenes que coincidan con este filtro.
               </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setStatusFilter('Todas');
-                  setSearchTerm('');
-                }}
-                className="mt-3 min-h-[44px] px-4 py-2 text-xs font-medium text-blue-700 hover:underline"
-              >
-                Restablecer filtros
-              </button>
+              <p className="text-sm text-slate-600">
+                Puedes volver a ver todas las órdenes o registrar una nueva orden de trabajo.
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter('Todas');
+                    setSearchTerm('');
+                  }}
+                  className="min-h-[44px] px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-900 text-sm font-semibold rounded-xl cursor-pointer"
+                >
+                  Mostrar todas las órdenes
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openCreateModal(false)}
+                  className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-xl cursor-pointer"
+                >
+                  Nueva orden
+                </button>
+              </div>
             </div>
           ) : (
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-slate-200">
               {filteredOrders.map((wo) => {
                 const site = siteMap[wo.siteId];
                 const client = site?.clientId ? clientMap[site.clientId] : undefined;
@@ -836,14 +1312,15 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                     ? 'text-emerald-700'
                     : wo.status === 'En Sitio' || wo.status === 'En Camino'
                     ? 'text-blue-700'
-                    : 'text-amber-700';
+                    : 'text-amber-800';
 
                 return (
-                  <article key={wo.id} className="p-4 sm:p-5 hover:bg-slate-50/70 transition-colors">
-                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                  <article key={wo.id} className="p-5 hover:bg-slate-50/70 transition-colors">
+                    <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-4">
                       <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
-                          <span className="font-mono font-semibold text-slate-800">{wo.code}</span>
+                        {/* Primary Metadata Line — unboxed, high contrast */}
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs sm:text-sm text-slate-600">
+                          <span className="font-mono font-bold text-slate-900">{wo.code}</span>
                           {wo.otFolio && (
                             <>
                               <span aria-hidden="true">·</span>
@@ -852,30 +1329,30 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                           )}
                           <span aria-hidden="true">·</span>
                           <span
-                            className={`font-semibold ${
+                            className={`font-bold ${
                               wo.priority === 'Urgente'
                                 ? 'text-red-700'
                                 : wo.priority === 'Alta'
-                                ? 'text-amber-700'
-                                : 'text-slate-600'
+                                ? 'text-amber-800'
+                                : 'text-slate-700'
                             }`}
                           >
-                            Prioridad {wo.priority}
+                            {wo.priority === 'Urgente' ? 'Urgente' : `Prioridad ${wo.priority}`}
                           </span>
                           <span aria-hidden="true">·</span>
-                          <span className={`font-semibold ${statusColor}`}>{wo.status}</span>
+                          <span className={`font-bold ${statusColor}`}>{wo.status}</span>
                           <span aria-hidden="true">·</span>
-                          <span className="tabular-nums">
+                          <span className="tabular-nums font-medium text-slate-700">
                             {wo.scheduledDate} {wo.scheduledTime}
                           </span>
                         </div>
 
-                        <h3 className="text-base font-semibold text-slate-900 mt-1">
+                        <h3 className="text-base sm:text-lg font-bold text-slate-900 mt-1.5 leading-snug">
                           {wo.title}
                         </h3>
 
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600 mt-1">
-                          <span className="font-medium text-slate-800">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-700 mt-1">
+                          <span className="font-semibold text-slate-900">
                             {site?.name ?? 'Local'}
                           </span>
                           {client && (
@@ -889,7 +1366,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                           {wo.purchaseOrderNumber ? (
                             <>
                               <span aria-hidden="true">·</span>
-                              <span className="font-mono text-slate-700">
+                              <span className="font-mono font-medium text-slate-800">
                                 {wo.purchaseOrderNumber.toUpperCase().startsWith('OC')
                                   ? wo.purchaseOrderNumber
                                   : `OC ${wo.purchaseOrderNumber}`}
@@ -898,34 +1375,36 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                           ) : closureStage === 'esperando_oc_emergencia' ? (
                             <>
                               <span aria-hidden="true">·</span>
-                              <span className="font-semibold text-amber-800">Sin OC previa (Emergencia)</span>
+                              <span className="font-semibold text-amber-800">
+                                Sin OC previa (Emergencia)
+                              </span>
                             </>
                           ) : null}
                         </div>
 
                         {/* Secondary operational metadata row */}
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 mt-2.5">
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:text-sm text-slate-600 mt-2.5">
                           <span>
-                            Permiso{' '}
+                            Permiso:{' '}
                             <strong
                               className={
                                 wo.permit.status === 'Aprobado'
-                                  ? 'text-emerald-700 font-medium'
-                                  : 'text-amber-700 font-medium'
+                                  ? 'text-emerald-700 font-semibold'
+                                  : 'text-amber-800 font-semibold'
                               }
                             >
                               {wo.permit.status}
                             </strong>
                           </span>
                           <span>
-                            Planilla/OT:{' '}
+                            Planilla:{' '}
                             <strong
                               className={
                                 fieldReport?.status === 'Cerrado Técnico'
-                                  ? 'text-emerald-700 font-medium'
+                                  ? 'text-emerald-700 font-semibold'
                                   : fieldReport
-                                  ? 'text-blue-700 font-medium'
-                                  : 'text-slate-600 font-medium'
+                                  ? 'text-blue-700 font-semibold'
+                                  : 'text-slate-700 font-medium'
                               }
                             >
                               {fieldReport ? fieldReport.status : 'Sin iniciar'}
@@ -939,25 +1418,16 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                                   fieldReport.officeReview.status === 'Aprobado Oficina'
                                     ? 'text-emerald-700 font-semibold'
                                     : fieldReport.officeReview.status === 'Observado'
-                                    ? 'text-amber-700 font-semibold'
-                                    : 'text-slate-600 font-medium'
+                                    ? 'text-amber-800 font-semibold'
+                                    : 'text-slate-700 font-medium'
                                 }
                               >
                                 {fieldReport.officeReview.status === 'Aprobado Oficina'
-                                  ? 'Visado Oficina'
+                                  ? 'Visado'
                                   : fieldReport.officeReview.status}
                               </strong>
                             </span>
                           )}
-                          {fieldReport?.selectedCollagePhotoIds &&
-                            fieldReport.selectedCollagePhotoIds.length > 0 && (
-                              <span className="tabular-nums">
-                                Collage:{' '}
-                                <strong className="text-slate-700 font-medium">
-                                  {fieldReport.selectedCollagePhotoIds.length} fotos
-                                </strong>
-                              </span>
-                            )}
                           {closureStage !== 'en_terreno' && (
                             <span>
                               Cierre:{' '}
@@ -977,25 +1447,25 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                             </span>
                           )}
                           <span className="tabular-nums">
-                            Fotos: <strong className="text-slate-700">{wo.photos.length}</strong>
+                            Fotos: <strong className="text-slate-800">{wo.photos.length}</strong>
                           </span>
                           {wo.estimatedArrivalMin && wo.status !== 'Completada' && (
                             <span className="tabular-nums">
-                              ETA:{' '}
+                              Llegada:{' '}
                               <strong className="text-blue-700">{wo.estimatedArrivalMin} min</strong>
                             </span>
                           )}
                         </div>
                       </div>
 
-                      {/* Manual crew selector + action triggers */}
-                      <div className="flex flex-col sm:items-end gap-2 shrink-0 sm:w-72">
+                      {/* Cleaner Crew Selector + Organized Primary & Secondary Action Buttons */}
+                      <div className="flex flex-col gap-2.5 shrink-0 xl:w-80">
                         <label className="w-full">
                           <span className="sr-only">Asignar cuadrilla a {wo.code}</span>
                           <select
                             value={wo.assignedCrewId ?? ''}
                             onChange={(e) => onAssignCrew(wo.id, e.target.value || null)}
-                            className="w-full min-h-[44px] px-3 py-2 text-xs font-medium bg-white border border-slate-200 rounded-xl text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                            className="w-full min-h-[44px] px-3.5 py-2 text-sm font-medium bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                           >
                             <option value="">Sin cuadrilla asignada</option>
                             {crews.map((c) => (
@@ -1006,27 +1476,69 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                           </select>
                         </label>
 
-                        <div className="flex flex-wrap items-center gap-1.5 w-full sm:justify-end">
+                        {/* Primary 2-button row: big, obvious, easy to tap */}
+                        <div className="grid grid-cols-2 gap-2">
                           <button
                             type="button"
                             onClick={() => onOpenFieldExecution(wo)}
                             aria-label={`Planilla y OT de ${wo.code}`}
-                            className="min-h-[40px] px-2.5 py-1.5 text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-lg inline-flex items-center gap-1 whitespace-nowrap"
+                            className="min-h-[44px] px-3 py-2 text-sm font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
                           >
-                            <ClipboardCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                            <ClipboardCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
                             Planilla / OT
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openOrderDetail(wo, 'resumen')}
+                            aria-label={`Abrir detalle de ${wo.code}`}
+                            className="min-h-[44px] px-3 py-2 text-sm font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                          >
+                            Ver detalle
+                          </button>
+                        </div>
+
+                        {/* Secondary contextual documents & follow-up row */}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openOrderDetail(wo, 'permiso')}
+                            aria-label={`Permiso de ${wo.code}`}
+                            className="min-h-[40px] px-3 py-1.5 text-xs sm:text-sm font-semibold text-slate-800 hover:bg-slate-100 border border-slate-300 rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                          >
+                            <FileCheck2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            Permiso
                           </button>
                           {fieldReport && (
                             <button
                               type="button"
                               onClick={() => onOpenFieldReportPrint(wo, fieldReport)}
                               aria-label={`Ver PDF de ${wo.code}`}
-                              className="min-h-[40px] px-2.5 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg inline-flex items-center gap-1 whitespace-nowrap"
+                              className="min-h-[40px] px-3 py-1.5 text-xs sm:text-sm font-semibold text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                             >
-                              <FileText className="w-3.5 h-3.5" aria-hidden="true" />
-                              PDF
+                              <FileText className="w-4 h-4 shrink-0" aria-hidden="true" />
+                              Ver PDF
                             </button>
                           )}
+                          {onOpenTechnicalClosure &&
+                            (fieldReport ||
+                              closureStage === 'esperando_oc_emergencia' ||
+                              wo.status === 'Completada') && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenTechnicalClosure(wo)}
+                                aria-label={`Cierre técnico Gmail de ${wo.code}`}
+                                className={`min-h-[40px] px-3 py-1.5 text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                                  closureStage === 'esperando_oc_emergencia'
+                                    ? 'bg-amber-800 hover:bg-amber-900 text-white'
+                                    : 'bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-300'
+                                }`}
+                              >
+                                <Mail className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                {closureStage === 'esperando_oc_emergencia'
+                                  ? 'Pedir OC'
+                                  : 'Cierre / Gmail'}
+                              </button>
+                            )}
                           {fieldReport &&
                             reportFindingsCount > 0 &&
                             !linkedCorrectiveOrder &&
@@ -1042,49 +1554,12 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                                   }
                                 }}
                                 aria-label={`Generar OT correctiva desde ${wo.code}`}
-                                className="min-h-[40px] px-2.5 py-1.5 text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-lg inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                                className="min-h-[40px] px-3 py-1.5 text-xs sm:text-sm font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                               >
-                                <Wrench className="w-3.5 h-3.5" aria-hidden="true" />
+                                <Wrench className="w-4 h-4 shrink-0" aria-hidden="true" />
                                 OT Correctiva ({reportFindingsCount})
                               </button>
                             )}
-                          {onOpenTechnicalClosure &&
-                            (fieldReport ||
-                              closureStage === 'esperando_oc_emergencia' ||
-                              wo.status === 'Completada') && (
-                              <button
-                                type="button"
-                                onClick={() => onOpenTechnicalClosure(wo)}
-                                aria-label={`Cierre técnico Gmail de ${wo.code}`}
-                                className={`min-h-[40px] px-2.5 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1 whitespace-nowrap ${
-                                  closureStage === 'esperando_oc_emergencia'
-                                    ? 'bg-amber-800 hover:bg-amber-900 text-white'
-                                    : 'bg-slate-900 hover:bg-slate-800 text-white'
-                                }`}
-                              >
-                                <Mail className="w-3.5 h-3.5" aria-hidden="true" />
-                                {closureStage === 'esperando_oc_emergencia'
-                                  ? 'Pedir OC'
-                                  : 'Cierre / Gmail'}
-                              </button>
-                            )}
-                          <button
-                            type="button"
-                            onClick={() => openOrderDetail(wo, 'permiso')}
-                            aria-label={`Permiso de ${wo.code}`}
-                            className="min-h-[40px] px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 border border-slate-200 rounded-lg inline-flex items-center gap-1 whitespace-nowrap"
-                          >
-                            <FileCheck2 className="w-3.5 h-3.5" aria-hidden="true" />
-                            Permiso
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openOrderDetail(wo, 'resumen')}
-                            aria-label={`Abrir detalle de ${wo.code}`}
-                            className="min-h-[40px] px-3 py-1.5 text-xs font-medium bg-slate-900 hover:bg-slate-800 text-white rounded-lg inline-flex items-center gap-1 whitespace-nowrap"
-                          >
-                            Detalle
-                          </button>
                         </div>
                       </div>
                     </div>
@@ -1097,48 +1572,49 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
 
         {/* Active Crews & Shift Schedules Column */}
         <aside className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-          <div className="p-4 sm:p-5 border-b border-slate-200">
-            <h2 className="text-base font-bold text-slate-900">Cuadrillas y turnos activos</h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Disponibilidad en campo, especialidades y enlace directo a GPS.
+          <div className="p-5 border-b border-slate-200">
+            <h2 className="text-lg font-bold text-slate-900">Cuadrillas en terreno</h2>
+            <p className="text-sm text-slate-600 mt-0.5 tabular-nums">
+              {crews.filter((c) => c.status === 'Disponible').length} disponibles ahora ·{' '}
+              {crews.filter((c) => c.status !== 'Descanso').length}/{crews.length} activas
             </p>
           </div>
-          <div className="divide-y divide-slate-100">
+          <div className="divide-y divide-slate-200">
             {crews.map((crew) => {
               const activeJobs = workOrders.filter(
                 (w) => w.assignedCrewId === crew.id && w.status !== 'Completada'
               );
               const firstJobSiteId = activeJobs[0]?.siteId ?? sites[0]?.id;
               return (
-                <div key={crew.id} className="p-4 space-y-2">
+                <div key={crew.id} className="p-5 space-y-2.5">
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <h3 className="text-sm font-semibold text-slate-900">{crew.name}</h3>
-                      <p className="text-xs text-slate-500">
-                        Líder: {crew.leadName} · Vehículo {crew.vehiclePlate}
+                      <h3 className="text-base font-bold text-slate-900">{crew.name}</h3>
+                      <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+                        Líder: {crew.leadName} · Patente {crew.vehiclePlate}
                       </p>
                     </div>
                     <span
-                      className={`text-xs font-semibold whitespace-nowrap ${
+                      className={`text-xs sm:text-sm font-bold whitespace-nowrap ${
                         crew.status === 'Disponible'
                           ? 'text-emerald-700'
                           : crew.status === 'En Ruta'
                           ? 'text-blue-700'
-                          : 'text-amber-700'
+                          : 'text-amber-800'
                       }`}
                     >
                       {crew.status}
                     </span>
                   </div>
 
-                  <div className="text-xs text-slate-600 space-y-1">
+                  <div className="text-xs sm:text-sm text-slate-700 space-y-1">
                     <p className="tabular-nums">
                       Turno: {crew.shiftStart} – {crew.shiftEnd} · {activeJobs.length}{' '}
                       {activeJobs.length === 1 ? 'obra activa' : 'obras activas'}
                     </p>
-                    <p className="text-slate-500">{crew.currentZoneLabel}</p>
-                    <p className="text-slate-500">
-                      Especialidades: {crew.specialties.join(' · ')}
+                    <p className="text-slate-600">{crew.currentZoneLabel}</p>
+                    <p className="text-slate-600">
+                      Especialidad: {crew.specialties.join(' · ')}
                     </p>
                   </div>
 
@@ -1146,15 +1622,15 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenRouteOnMap(crew.id, firstJobSiteId)}
-                      className="flex-1 min-h-[40px] px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-xl inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                      className="flex-1 min-h-[44px] px-3.5 py-2 text-sm font-semibold text-blue-800 bg-blue-50 hover:bg-blue-100 rounded-xl inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
                     >
-                      <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
+                      <MapPin className="w-4 h-4 shrink-0" aria-hidden="true" />
                       Ubicar en mapa
                     </button>
                     <a
                       href={`tel:${crew.phone.replace(/\s+/g, '')}`}
                       aria-label={`Llamar a ${crew.name}`}
-                      className="min-h-[40px] min-w-[40px] border border-slate-200 hover:bg-slate-50 rounded-xl inline-flex items-center justify-center text-slate-700"
+                      className="min-h-[44px] min-w-[44px] border border-slate-300 hover:bg-slate-50 rounded-xl inline-flex items-center justify-center text-slate-800"
                     >
                       <Phone className="w-4 h-4" aria-hidden="true" />
                     </a>
@@ -1600,22 +2076,16 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                 />
               </label>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="block">
-                  <span className="text-xs font-semibold text-slate-700">Local / Obra *</span>
-                  <select
-                    value={newSiteId}
-                    onChange={(e) => setNewSiteId(e.target.value)}
-                    className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
-                  >
-                    {sites.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+              <SmartSiteSelector
+                inputId="ops-create-site-search"
+                sites={sites}
+                clients={clients}
+                assets={assets}
+                value={newSiteId}
+                onChange={(siteId) => handleSelectCreateSite(siteId)}
+              />
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="block">
                   <span className="text-xs font-semibold text-slate-700">Tipo de servicio / Planilla</span>
                   <select
@@ -1630,9 +2100,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                     ))}
                   </select>
                 </label>
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="block">
                   <span className="text-xs font-semibold text-slate-700">Tipo de equipo</span>
                   <select
@@ -1647,8 +2115,10 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                     ))}
                   </select>
                 </label>
+              </div>
 
-                <label className="block">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block sm:col-span-2">
                   <span className="text-xs font-semibold text-slate-700">
                     N° Orden de Compra (opcional en emergencias)
                   </span>

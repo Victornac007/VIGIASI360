@@ -34,6 +34,8 @@ import {
   appendSparePartMovementDoc,
   createCompanyWorkspace,
   ensureDefaultCompaniesExist,
+  ensureUserEmailInvitation,
+  fetchCompanyById,
   resolveAuthenticatedProfile,
   seedInitialCatalogIfEmpty,
   subscribeAccessibleCompaniesForMember,
@@ -111,6 +113,7 @@ import {
   canAccessCompany,
   canCreateCompany,
   canModifyUserRole,
+  canSwitchCompanyWorkspace,
   computeWorkedMinutes,
   createEmptyOperationsState,
   DEFAULT_COMPANY_ID,
@@ -123,6 +126,7 @@ import {
   isPublicDemoCompany,
   normalizeInviteId,
   ROLE_LABELS,
+  shouldAutoEnterCompanyWorkspace,
   slugifyCompanyId,
 } from './utils/governanceEngine';
 import { AuthGateScreen } from './components/AuthGateScreen';
@@ -374,6 +378,24 @@ export default function App() {
     orderId: string;
     report: FieldExecutionRecord;
   } | null>(null);
+  const [comfortTextMode, setComfortTextMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem('vigiaops_comfort_text_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.classList.toggle('comfort-text', comfortTextMode);
+    try {
+      window.localStorage.setItem('vigiaops_comfort_text_v1', comfortTextMode ? '1' : '0');
+    } catch {
+      // Ignore storage quota / private mode errors
+    }
+  }, [comfortTextMode]);
 
   const accessibleCompanies = useMemo(
     () => (currentUser ? getAccessibleCompaniesForUser(currentUser, companies) : []),
@@ -608,18 +630,31 @@ export default function App() {
               );
             });
           } else {
+            try {
+              const directCompany = await fetchCompanyById(homeCompanyId);
+              if (directCompany) {
+                setCompanies([directCompany]);
+              } else {
+                const seedFallback = INITIAL_COMPANIES.find((c) => c.id === homeCompanyId);
+                if (seedFallback) setCompanies([seedFallback]);
+              }
+            } catch {
+              const seedFallback = INITIAL_COMPANIES.find((c) => c.id === homeCompanyId);
+              if (seedFallback) setCompanies([seedFallback]);
+            }
             unsubCompanies = subscribeAccessibleCompaniesForMember(profile, (list) => {
               setCompanies(list);
               setActiveCompanyId((prev) =>
-                list.some((c) => c.id === prev) ? prev : (list[0]?.id ?? DEMO_COMPANY_ID)
+                list.some((c) => c.id === prev) ? prev : (list[0]?.id ?? homeCompanyId)
               );
             });
           }
         }
 
+        const autoEnter = shouldAutoEnterCompanyWorkspace(profile);
         setCurrentUser(profile);
         setActiveCompanyId(homeCompanyId);
-        setHasEnteredWorkspace(false);
+        setHasEnteredWorkspace(autoEnter);
         setIsCloudSession(true);
         setAuthReady(true);
       } catch (err) {
@@ -652,11 +687,7 @@ export default function App() {
     }
 
     const userHomeCompany = currentUser.companyId || DEMO_COMPANY_ID;
-    if (
-      currentUser.role !== 'superadmin' &&
-      activeCompanyId !== userHomeCompany &&
-      activeCompanyId !== DEMO_COMPANY_ID
-    ) {
+    if (currentUser.role !== 'superadmin' && activeCompanyId !== userHomeCompany) {
       setActiveCompanyId(userHomeCompany);
       return;
     }
@@ -838,6 +869,7 @@ export default function App() {
   };
 
   const handleReturnToWelcomeFilter = () => {
+    if (!canSwitchCompanyWorkspace(currentUser, effectiveRole)) return;
     setPreviewRole(null);
     setMobileMoreOpen(false);
     setMapFocusCrewId(null);
@@ -1857,6 +1889,7 @@ export default function App() {
       void upsertUserProfileDoc(activeCompanyId, newUser, true);
       if (newUser.email) {
         void upsertStaffPrivateContactDoc(newUser.uid, newUser.email, newUser.phone);
+        void ensureUserEmailInvitation(activeCompanyId, newUser, currentUser.uid, currentUser.role);
       }
       if (updatedCrew) {
         void upsertCrewDoc(activeCompanyId, updatedCrew);
@@ -1951,6 +1984,9 @@ export default function App() {
       void upsertUserProfileDoc(activeCompanyId, updatedUser, false);
       if (updatedUser.email && (updates.email !== undefined || updates.phone !== undefined)) {
         void upsertStaffPrivateContactDoc(updatedUser.uid, updatedUser.email, updatedUser.phone);
+      }
+      if (updatedUser.email && currentUser) {
+        void ensureUserEmailInvitation(activeCompanyId, updatedUser, currentUser.uid, currentUser.role);
       }
     }
     recordAudit(
@@ -3116,7 +3152,9 @@ export default function App() {
             companyName={activeCompany.name}
             onGoogleLogin={handleGoogleLogin}
             onSignOut={handleSignOut}
-            onReturnToSelector={handleReturnToWelcomeFilter}
+            onReturnToSelector={
+              currentUser.role === 'superadmin' ? handleReturnToWelcomeFilter : undefined
+            }
           />
         );
       }
@@ -3341,14 +3379,16 @@ export default function App() {
 
           <PWAInstallButton variant="sidebar" />
 
-          <button
-            type="button"
-            onClick={handleReturnToWelcomeFilter}
-            className="w-full min-h-[40px] px-3 py-1.5 text-xs font-medium text-slate-700 hover:text-slate-900 hover:bg-slate-100 rounded-lg inline-flex items-center gap-2 transition-colors cursor-pointer"
-          >
-            <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
-            Cambiar empresa
-          </button>
+          {canSwitchCompanyWorkspace(currentUser, effectiveRole) && (
+            <button
+              type="button"
+              onClick={handleReturnToWelcomeFilter}
+              className="w-full min-h-[40px] px-3 py-1.5 text-xs font-medium text-slate-700 hover:text-slate-900 hover:bg-slate-100 rounded-lg inline-flex items-center gap-2 transition-colors cursor-pointer"
+            >
+              <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
+              Cambiar empresa
+            </button>
+          )}
 
           {isCloudSession ? (
             <button
@@ -3545,6 +3585,9 @@ export default function App() {
             ) : (
               <OperationsView
                 company={activeCompany}
+                currentUser={currentUser}
+                comfortTextMode={comfortTextMode}
+                onToggleComfortTextMode={() => setComfortTextMode((prev) => !prev)}
                 clients={state.clients}
                 templateConfig={state.templateConfig}
                 fieldReports={state.fieldReports}
@@ -3593,6 +3636,7 @@ export default function App() {
               fieldReports={state.fieldReports}
               crews={state.crews}
               sites={state.sites}
+              assets={state.assets}
               attendanceLogs={state.attendanceLogs}
               canManageSchedule={perms.canManageSchedule}
               onRescheduleOrder={handleRescheduleOrder}
@@ -3865,14 +3909,16 @@ export default function App() {
             </div>
 
             <div className="pt-2 border-t border-slate-100 space-y-2">
-              <button
-                type="button"
-                onClick={handleReturnToWelcomeFilter}
-                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-2"
-              >
-                <Building2 className="w-4 h-4" aria-hidden="true" />
-                Cambiar empresa
-              </button>
+              {canSwitchCompanyWorkspace(currentUser, effectiveRole) && (
+                <button
+                  type="button"
+                  onClick={handleReturnToWelcomeFilter}
+                  className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-2"
+                >
+                  <Building2 className="w-4 h-4" aria-hidden="true" />
+                  Cambiar empresa
+                </button>
+              )}
 
               {isCloudSession && (
                 <button
