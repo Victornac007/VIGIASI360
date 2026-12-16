@@ -34,10 +34,12 @@ import {
   appendAuditLogDoc,
   appendSparePartMovementDoc,
   createCompanyWorkspace,
+  deleteWorkOrderEmergencyMedia,
   deleteWorkOrderPdfDocument,
   ensureDefaultCompaniesExist,
   ensureUserEmailInvitation,
   fetchCompanyById,
+  fetchWorkOrderEmergencyMediaDataUrl,
   fetchWorkOrderPdfDataUrl,
   resolveAuthenticatedProfile,
   seedInitialCatalogIfEmpty,
@@ -45,6 +47,7 @@ import {
   subscribeAllCompanies,
   subscribeCompanyState,
   updateCompanyDoc,
+  uploadWorkOrderEmergencyMedia,
   uploadWorkOrderPdfDocument,
   upsertApprovalDoc,
   upsertAssetDoc,
@@ -75,6 +78,7 @@ import type {
   CompanyProfile,
   CompanyTemplateConfig,
   CrewTeam,
+  EmergencyMediaAttachment,
   ExpenseCategory,
   ExpenseRecord,
   FieldExecutionRecord,
@@ -1457,6 +1461,31 @@ export default function App() {
   };
 
   const pdfDataUrlCacheRef = useRef<Record<string, string>>({});
+  const emergencyMediaDataUrlCacheRef = useRef<Record<string, string>>({});
+
+  const handleResolveEmergencyMediaDataUrl = useCallback(
+    async (order: WorkOrder, media: EmergencyMediaAttachment): Promise<string | null> => {
+      if (media.dataUrl) return media.dataUrl;
+      const mediaKey = media.mediaDocId || media.id;
+      const cacheKey = `${activeCompanyId}:${order.id}:${mediaKey}`;
+      if (emergencyMediaDataUrlCacheRef.current[cacheKey]) {
+        return emergencyMediaDataUrlCacheRef.current[cacheKey];
+      }
+      if (!useCloudData || !media.mediaDocId) {
+        return media.thumbnailDataUrl ?? null;
+      }
+      const fetched = await fetchWorkOrderEmergencyMediaDataUrl(
+        activeCompanyId,
+        order.id,
+        media.mediaDocId
+      );
+      if (fetched) {
+        emergencyMediaDataUrlCacheRef.current[cacheKey] = fetched;
+      }
+      return fetched;
+    },
+    [activeCompanyId, useCloudData]
+  );
 
   const handleResolveOrderPdfDataUrl = useCallback(
     async (order: WorkOrder, attachment: ClosureAttachmentRef): Promise<string | null> => {
@@ -1542,6 +1571,24 @@ export default function App() {
   };
 
   const handleUpdateWorkOrder = (updatedOrder: WorkOrder) => {
+    const previousOrder = state.workOrders.find((wo) => wo.id === updatedOrder.id);
+    const prevMedia = previousOrder?.emergencyBriefing?.media ?? [];
+    const nextMedia = updatedOrder.emergencyBriefing?.media ?? [];
+    const nextMediaDocIds = new Set(
+      nextMedia.map((m) => m.mediaDocId || m.id)
+    );
+    const prevMediaDocIds = new Set(
+      prevMedia.map((m) => m.mediaDocId || m.id)
+    );
+
+    for (const item of nextMedia) {
+      if (item.dataUrl) {
+        const key = item.mediaDocId || item.id;
+        emergencyMediaDataUrlCacheRef.current[`${activeCompanyId}:${updatedOrder.id}:${key}`] =
+          item.dataUrl;
+      }
+    }
+
     setState((prev) => ({
       ...prev,
       workOrders: prev.workOrders.map((wo) => (wo.id === updatedOrder.id ? updatedOrder : wo)),
@@ -1556,16 +1603,44 @@ export default function App() {
         payload: updatedOrder,
       });
     } else if (useCloudData) {
-      void upsertWorkOrderDoc(activeCompanyId, updatedOrder).catch(() => {
-        enqueueAndPersistOfflineTask({
-          companyId: activeCompanyId,
-          kind: 'work_order',
-          entityId: updatedOrder.id,
-          workOrderId: updatedOrder.id,
-          label: `Actualizar OT ${updatedOrder.code}`,
-          payload: updatedOrder,
-        });
-      });
+      const uploaderUid = currentUser?.uid || auth.currentUser?.uid || 'admin';
+      const uploaderName = currentUser?.displayName || auth.currentUser?.displayName || 'Administrador';
+      void (async () => {
+        try {
+          await upsertWorkOrderDoc(activeCompanyId, updatedOrder);
+          for (const item of nextMedia) {
+            const docId = item.mediaDocId || item.id;
+            if (item.mediaDocId && item.dataUrl && !prevMediaDocIds.has(docId)) {
+              await uploadWorkOrderEmergencyMedia(
+                activeCompanyId,
+                updatedOrder.id,
+                item,
+                uploaderUid,
+                uploaderName
+              );
+            }
+          }
+          for (const oldItem of prevMedia) {
+            const oldDocId = oldItem.mediaDocId || oldItem.id;
+            if (oldItem.mediaDocId && !nextMediaDocIds.has(oldDocId)) {
+              await deleteWorkOrderEmergencyMedia(
+                activeCompanyId,
+                updatedOrder.id,
+                oldItem.mediaDocId
+              );
+            }
+          }
+        } catch {
+          enqueueAndPersistOfflineTask({
+            companyId: activeCompanyId,
+            kind: 'work_order',
+            entityId: updatedOrder.id,
+            workOrderId: updatedOrder.id,
+            label: `Actualizar OT ${updatedOrder.code}`,
+            payload: updatedOrder,
+          });
+        }
+      })();
     }
     recordAudit('operaciones', 'Actualización de orden', updatedOrder.id, `Orden ${updatedOrder.code} actualizada.`);
   };
@@ -1616,6 +1691,15 @@ export default function App() {
       }
     }
 
+    const initialEmergencyMedia = enriched.emergencyBriefing?.media ?? [];
+    for (const media of initialEmergencyMedia) {
+      if (media.dataUrl) {
+        const mediaKey = media.mediaDocId || media.id;
+        emergencyMediaDataUrlCacheRef.current[`${activeCompanyId}:${enriched.id}:${mediaKey}`] =
+          media.dataUrl;
+      }
+    }
+
     setState((prev) => ({
       ...prev,
       workOrders: [enriched, ...prev.workOrders],
@@ -1632,6 +1716,17 @@ export default function App() {
               activeCompanyId,
               enriched.id,
               att,
+              uploaderUid,
+              uploaderName
+            );
+          }
+        }
+        for (const media of initialEmergencyMedia) {
+          if (media.mediaDocId && media.dataUrl) {
+            await uploadWorkOrderEmergencyMedia(
+              activeCompanyId,
+              enriched.id,
+              media,
               uploaderUid,
               uploaderName
             );
@@ -3831,6 +3926,7 @@ export default function App() {
                 onAddPhoto={handleAddPhoto}
                 onTogglePermitCheck={handleTogglePermitCheck}
                 onSubmitFieldExpense={handleSubmitFieldExpense}
+                onResolveEmergencyMediaDataUrl={handleResolveEmergencyMediaDataUrl}
               />
             ) : (
               <OperationsView
@@ -3877,6 +3973,7 @@ export default function App() {
                 onOpenCreateActivity={() => setQuickCreateActivityOpen(true)}
                 onAttachOrderPdf={handleAttachOrderPdf}
                 onResolveOrderPdfDataUrl={handleResolveOrderPdfDataUrl}
+                onResolveEmergencyMediaDataUrl={handleResolveEmergencyMediaDataUrl}
                 onOpenPermitsControl={() => setPermitsModalOpen(true)}
                 onUpdateWorkOrder={handleUpdateWorkOrder}
               />
@@ -3913,6 +4010,7 @@ export default function App() {
               onOpenRouteOnMap={handleOpenRouteOnMap}
               onAttachOrderPdf={handleAttachOrderPdf}
               onResolveOrderPdfDataUrl={handleResolveOrderPdfDataUrl}
+              onResolveEmergencyMediaDataUrl={handleResolveEmergencyMediaDataUrl}
               onOpenPermitsControl={() => setPermitsModalOpen(true)}
               onUpdateWorkOrder={handleUpdateWorkOrder}
             />
@@ -4274,6 +4372,7 @@ export default function App() {
                 setFieldExecutionFocusAssetId(null);
                 setPrintPreviewState({ orderId: targetOrder.id, report: rep });
               }}
+              onResolveEmergencyMediaDataUrl={handleResolveEmergencyMediaDataUrl}
               onClose={() => {
                 setFieldExecutionOrderId(null);
                 setFieldExecutionFocusAssetId(null);

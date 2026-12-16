@@ -27,6 +27,7 @@ import type {
   CompanyTemplateConfig,
   CrewTeam,
   CurtainInspectionSheet,
+  EmergencyMediaAttachment,
   FieldExecutionRecord,
   OtLineItem,
   SiteAsset,
@@ -55,6 +56,8 @@ import { REFERENCE_DATE_ISO } from '../data/seedData';
 import { ClientLogoBadge } from './ClientLogoBadge';
 import { SignaturePadCanvas } from './SignaturePadCanvas';
 import { QrCameraScanner } from './QrCameraScanner';
+import { EmergencyBriefingViewer } from './EmergencyBriefingViewer';
+import { hasEmergencyBriefing } from '../utils/emergencyBriefingEngine';
 import {
   deleteLocalFieldDraft,
   loadLocalFieldDraft,
@@ -85,6 +88,10 @@ interface FieldExecutionModalProps {
   ) => { ok: boolean; message: string };
   onQuickRegisterAsset: (asset: Omit<SiteAsset, 'id' | 'qrCode' | 'barcode' | 'history'>) => SiteAsset;
   onOpenPrintPreview: (report: FieldExecutionRecord) => void;
+  onResolveEmergencyMediaDataUrl?: (
+    order: WorkOrder,
+    media: EmergencyMediaAttachment
+  ) => Promise<string | null>;
   onClose: () => void;
 }
 
@@ -110,6 +117,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
   onReturnToolToWorkshop,
   onQuickRegisterAsset,
   onOpenPrintPreview,
+  onResolveEmergencyMediaDataUrl,
   onClose,
 }) => {
   const [record, setRecord] = useState<FieldExecutionRecord>(() =>
@@ -885,6 +893,22 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
 
         {/* Scrollable Content Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 bg-slate-50/50">
+          {/* Emergency Preparation Briefing (photos, videos & admin suggestions) */}
+          {hasEmergencyBriefing(order) && (
+            <EmergencyBriefingViewer
+              orderCode={order.code}
+              orderTitle={order.title}
+              briefing={order.emergencyBriefing}
+              variant="light"
+              compact
+              onResolveMediaDataUrl={
+                onResolveEmergencyMediaDataUrl
+                  ? (media) => onResolveEmergencyMediaDataUrl(order, media)
+                  : undefined
+              }
+            />
+          )}
+
           {/* ═══════════════ TAB 1: PLANILLA 22 PUNTOS ═══════════════ */}
           {activeTab === 'planilla' && (
             <>

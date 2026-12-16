@@ -413,6 +413,36 @@ export interface TechnicalClosureInfo {
   notes?: string;
 }
 
+export type EmergencyMediaKind = 'photo' | 'video';
+
+export interface EmergencyMediaAttachment {
+  id: string;
+  kind: EmergencyMediaKind;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  caption?: string;
+  /** Document ID under /companies/{companyId}/workOrders/{workOrderId}/emergencyMedia/{mediaDocId} */
+  mediaDocId?: string;
+  /** Local data URL or cached resolved media data URL (image/* or video/*) */
+  dataUrl?: string;
+  /** Optional lightweight JPEG poster frame for video attachments */
+  thumbnailDataUrl?: string;
+  /** Optional duration in seconds for video attachments */
+  durationSec?: number;
+  uploadedAt: string;
+  uploadedByName?: string;
+}
+
+export interface EmergencyBriefingInfo {
+  /** Administrator's comments / suggestions on what technicians should bring or watch out for */
+  adminSuggestions: string;
+  /** Attached reference photos and videos of the emergency work to be carried out */
+  media: EmergencyMediaAttachment[];
+  updatedAt?: string;
+  updatedByName?: string;
+}
+
 export interface WorkOrder {
   id: string;
   code: string;
@@ -445,6 +475,7 @@ export interface WorkOrder {
   laborCost: number;
   partsCost: number;
   technicalClosure?: TechnicalClosureInfo;
+  emergencyBriefing?: EmergencyBriefingInfo;
 }
 
 export interface MaintenanceHistoryEntry {

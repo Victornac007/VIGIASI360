@@ -21,6 +21,7 @@ import type {
   CompanyCurrency,
   CompanyTemplateConfig,
   CrewTeam,
+  EmergencyMediaAttachment,
   ExpenseCategory,
   FieldExecutionRecord,
   FixedInventoryItem,
@@ -59,6 +60,8 @@ import {
 } from '../utils/qrAssetEngine';
 import { PWAInstallButton } from './PWAInstallButton';
 import { QrCameraScanner } from './QrCameraScanner';
+import { EmergencyBriefingViewer } from './EmergencyBriefingViewer';
+import { hasEmergencyBriefing } from '../utils/emergencyBriefingEngine';
 
 interface OperarioHomeViewProps {
   companyId: string;
@@ -110,6 +113,10 @@ interface OperarioHomeViewProps {
     siteId?: string;
     workOrderId?: string;
   }) => void;
+  onResolveEmergencyMediaDataUrl?: (
+    order: WorkOrder,
+    media: EmergencyMediaAttachment
+  ) => Promise<string | null>;
 }
 
 export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
@@ -138,6 +145,7 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
   onAddPhoto,
   onTogglePermitCheck,
   onSubmitFieldExpense,
+  onResolveEmergencyMediaDataUrl,
 }) => {
   const [locatingOrderId, setLocatingOrderId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -536,6 +544,22 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
                   </div>
                 </div>
 
+                {/* Emergency Pre-Dispatch Briefing (Photos, Videos & Admin Suggestions) */}
+                {hasEmergencyBriefing(nextActiveOrder) && (
+                  <EmergencyBriefingViewer
+                    orderCode={nextActiveOrder.code}
+                    orderTitle={nextActiveOrder.title}
+                    briefing={nextActiveOrder.emergencyBriefing}
+                    variant="dark"
+                    compact
+                    onResolveMediaDataUrl={
+                      onResolveEmergencyMediaDataUrl
+                        ? (media) => onResolveEmergencyMediaDataUrl(nextActiveOrder, media)
+                        : undefined
+                    }
+                  />
+                )}
+
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <button
                     type="button"
@@ -649,6 +673,22 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
                       {order.status}
                     </span>
                   </div>
+
+                  {/* Emergency Pre-Dispatch Briefing (Photos, Videos & Admin Suggestions) */}
+                  {hasEmergencyBriefing(order) && (
+                    <EmergencyBriefingViewer
+                      orderCode={order.code}
+                      orderTitle={order.title}
+                      briefing={order.emergencyBriefing}
+                      variant="light"
+                      compact
+                      onResolveMediaDataUrl={
+                        onResolveEmergencyMediaDataUrl
+                          ? (media) => onResolveEmergencyMediaDataUrl(order, media)
+                          : undefined
+                      }
+                    />
+                  )}
 
                   {/* Planilla / OT Progress + Offline Draft Status */}
                   <div className="pt-2 border-t border-slate-100 space-y-1.5">

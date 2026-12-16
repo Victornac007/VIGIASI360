@@ -226,6 +226,7 @@
         "photos": { "type": "array" },
         "permit": { "type": "object" },
         "technicalClosure": { "type": "object" },
+        "emergencyBriefing": { "type": "object" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "orgId", "code", "title", "siteId", "category", "priority", "status", "assignedMemberUids", "scheduledDate", "scheduledTime", "estimatedDurationMin", "updatedAt"]
@@ -489,6 +490,29 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "orgId", "workOrderId", "kind", "fileName", "mimeType", "sizeBytes", "dataUrl", "uploadedByUid", "uploadedByName", "createdAt", "updatedAt"]
+    },
+    "WorkOrderEmergencyMedia": {
+      "title": "WorkOrderEmergencyMedia",
+      "description": "Company-scoped emergency reference photo or short video stored in a dedicated subcollection per work order so assigned technicians can prepare before arriving on site.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orgId": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workOrderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["photo", "video"] },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm", "video/quicktime"] },
+        "sizeBytes": { "type": "number" },
+        "caption": { "type": "string", "maxLength": 240 },
+        "dataUrl": { "type": "string", "minLength": 20, "maxLength": 960000, "pattern": "^data:(image/(jpeg|png|webp)|video/(mp4|webm|quicktime));base64,[A-Za-z0-9+/=]+$" },
+        "thumbnailDataUrl": { "type": "string", "maxLength": 120000, "pattern": "^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$" },
+        "durationSec": { "type": "number" },
+        "uploadedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uploadedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orgId", "workOrderId", "kind", "fileName", "mimeType", "sizeBytes", "dataUrl", "uploadedByUid", "uploadedByName", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -519,6 +543,10 @@
     "/companies/{companyId}/workOrders/{workOrderId}/documents/{docId}": {
       "schema": { "$ref": "#/entities/WorkOrderDocument" },
       "description": "Company-isolated PDF documents (OT and OC) attached to a specific work order."
+    },
+    "/companies/{companyId}/workOrders/{workOrderId}/emergencyMedia/{mediaId}": {
+      "schema": { "$ref": "#/entities/WorkOrderEmergencyMedia" },
+      "description": "Company-isolated emergency reference photos and videos readable by admins, supervisors, and assigned technicians."
     },
     "/companies/{companyId}/assets/{assetId}": {
       "schema": { "$ref": "#/entities/SiteAsset" },

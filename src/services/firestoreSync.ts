@@ -25,6 +25,7 @@ import type {
   CompanyProfile,
   CompanyTemplateConfig,
   CrewTeam,
+  EmergencyMediaAttachment,
   ExpenseRecord,
   FieldExecutionRecord,
   FixedInventoryItem,
@@ -52,6 +53,12 @@ import {
   normalizeInviteId,
 } from '../utils/governanceEngine';
 import { sanitizeFixedInventoryItems } from '../utils/logisticsEngine';
+import {
+  MAX_EMERGENCY_MEDIA_BYTES,
+  MAX_EMERGENCY_MEDIA_DATAURL_CHARS,
+  MAX_EMERGENCY_THUMBNAIL_DATAURL_CHARS,
+  sanitizeEmergencyBriefing,
+} from '../utils/emergencyBriefingEngine';
 import { createDefaultCompanyTemplateConfig } from '../utils/montelecConfigEngine';
 import { INITIAL_COMPANIES, INITIAL_COMPANY_STATES } from '../data/seedData';
 
@@ -1250,6 +1257,14 @@ export async function upsertWorkOrderDoc(companyId: string, order: WorkOrder): P
     }
     payload.technicalClosure = cleanTc;
   }
+  if (order.emergencyBriefing) {
+    const cleanBriefing = sanitizeEmergencyBriefing(order.emergencyBriefing, {
+      stripInlineBinaryWhenDocIdPresent: true,
+    });
+    if (cleanBriefing) {
+      payload.emergencyBriefing = cleanBriefing;
+    }
+  }
 
   try {
     await setDoc(companyDocRef(companyId, 'workOrders', order.id), payload);
@@ -1336,6 +1351,104 @@ export async function deleteWorkOrderPdfDocument(
       error,
       OperationType.DELETE,
       `companies/${companyId}/workOrders/${workOrderId}/documents/${cleanDocId}`
+    );
+  }
+}
+
+export async function uploadWorkOrderEmergencyMedia(
+  companyId: string,
+  workOrderId: string,
+  media: EmergencyMediaAttachment,
+  uploadedByUid: string,
+  uploadedByName: string
+): Promise<void> {
+  const mediaId = clampStr(media.mediaDocId || media.id, 128);
+  const dataUrl = (media.dataUrl ?? '').trim();
+  const isValidDataUrl = /^data:(image\/(jpeg|png|webp)|video\/(mp4|webm|quicktime));base64,[A-Za-z0-9+/=]+$/.test(
+    dataUrl
+  );
+  if (!mediaId || !isValidDataUrl || dataUrl.length > MAX_EMERGENCY_MEDIA_DATAURL_CHARS) return;
+
+  const ref = doc(db, 'companies', companyId, 'workOrders', workOrderId, 'emergencyMedia', mediaId);
+  const payload: Record<string, unknown> = {
+    id: mediaId,
+    orgId: companyId,
+    workOrderId: clampStr(workOrderId, 128),
+    kind: media.kind,
+    fileName: clampStr(media.fileName, 180) || (media.kind === 'video' ? 'video-emergencia.mp4' : 'foto-emergencia.jpg'),
+    mimeType: clampStr(media.mimeType, 100),
+    sizeBytes: Math.max(1, Math.min(MAX_EMERGENCY_MEDIA_BYTES, Math.round(media.sizeBytes || 1))),
+    dataUrl: dataUrl.slice(0, MAX_EMERGENCY_MEDIA_DATAURL_CHARS),
+    uploadedByUid: clampStr(uploadedByUid, 128),
+    uploadedByName: clampStr(uploadedByName, 120) || 'Administrador',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (media.caption && media.caption.trim()) {
+    payload.caption = clampStr(media.caption, 240);
+  }
+  if (
+    media.thumbnailDataUrl &&
+    media.thumbnailDataUrl.length <= MAX_EMERGENCY_THUMBNAIL_DATAURL_CHARS &&
+    /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(media.thumbnailDataUrl)
+  ) {
+    payload.thumbnailDataUrl = media.thumbnailDataUrl;
+  }
+  if (typeof media.durationSec === 'number' && Number.isFinite(media.durationSec) && media.durationSec >= 0) {
+    payload.durationSec = Math.min(3600, Math.round(media.durationSec));
+  }
+
+  try {
+    await setDoc(ref, payload);
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.CREATE,
+      `companies/${companyId}/workOrders/${workOrderId}/emergencyMedia/${mediaId}`
+    );
+  }
+}
+
+export async function fetchWorkOrderEmergencyMediaDataUrl(
+  companyId: string,
+  workOrderId: string,
+  mediaDocId: string
+): Promise<string | null> {
+  const cleanId = clampStr(mediaDocId, 128);
+  if (!cleanId) return null;
+  const ref = doc(db, 'companies', companyId, 'workOrders', workOrderId, 'emergencyMedia', cleanId);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return null;
+    const data = snap.data() as Record<string, unknown>;
+    return typeof data.dataUrl === 'string' && data.dataUrl.startsWith('data:')
+      ? data.dataUrl
+      : null;
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.GET,
+      `companies/${companyId}/workOrders/${workOrderId}/emergencyMedia/${cleanId}`
+    );
+    return null;
+  }
+}
+
+export async function deleteWorkOrderEmergencyMedia(
+  companyId: string,
+  workOrderId: string,
+  mediaDocId: string
+): Promise<void> {
+  const cleanId = clampStr(mediaDocId, 128);
+  if (!cleanId) return;
+  const ref = doc(db, 'companies', companyId, 'workOrders', workOrderId, 'emergencyMedia', cleanId);
+  try {
+    await deleteDoc(ref);
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      `companies/${companyId}/workOrders/${workOrderId}/emergencyMedia/${cleanId}`
     );
   }
 }

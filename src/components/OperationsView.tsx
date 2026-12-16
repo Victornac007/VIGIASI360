@@ -35,6 +35,8 @@ import type {
   CompanyProfile,
   CompanyTemplateConfig,
   CrewTeam,
+  EmergencyBriefingInfo,
+  EmergencyMediaAttachment,
   FieldExecutionRecord,
   InvoiceRecord,
   NavTab,
@@ -78,6 +80,14 @@ import { SmartSiteSelector } from './SmartSiteSelector';
 import { ActivitiesCommandBoard } from './ActivitiesCommandBoard';
 import { ActivityPdfAttachmentsInput } from './ActivityPdfAttachmentsInput';
 import { PdfAttachmentPreviewModal } from './PdfAttachmentPreviewModal';
+import { EmergencyBriefingEditor } from './EmergencyBriefingEditor';
+import { EmergencyBriefingViewer } from './EmergencyBriefingViewer';
+import {
+  hasEmergencyBriefing,
+  isEmergencyOrder,
+  sanitizeEmergencyBriefing,
+  summarizeEmergencyBriefing,
+} from '../utils/emergencyBriefingEngine';
 import { isWorkOrderScheduled } from '../utils/schedulingAvailabilityEngine';
 
 interface OperationsViewProps {
@@ -116,6 +126,10 @@ interface OperationsViewProps {
   onResolveOrderPdfDataUrl?: (
     order: WorkOrder,
     attachment: ClosureAttachmentRef
+  ) => Promise<string | null>;
+  onResolveEmergencyMediaDataUrl?: (
+    order: WorkOrder,
+    media: EmergencyMediaAttachment
   ) => Promise<string | null>;
   onOpenPermitsControl?: () => void;
   onUpdateWorkOrder?: (order: WorkOrder) => void;
@@ -202,13 +216,14 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   onOpenCreateActivity,
   onAttachOrderPdf,
   onResolveOrderPdfDataUrl,
+  onResolveEmergencyMediaDataUrl,
   onOpenPermitsControl,
   onUpdateWorkOrder,
 }) => {
   const [statusFilter, setStatusFilter] = useState<OrderStatusFilter>('Todas');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
-  const [detailTab, setDetailTab] = useState<'resumen' | 'fotos' | 'permiso'>('resumen');
+  const [detailTab, setDetailTab] = useState<'resumen' | 'emergencia' | 'fotos' | 'permiso'>('resumen');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [createAsUrgent, setCreateAsUrgent] = useState(false);
   const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
@@ -234,6 +249,15 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   const [newLeaveUnscheduled, setNewLeaveUnscheduled] = useState<boolean>(true);
   const [newOtPdf, setNewOtPdf] = useState<ClosureAttachmentRef | null>(null);
   const [newOcPdf, setNewOcPdf] = useState<ClosureAttachmentRef | null>(null);
+  const [newEmergencyBriefing, setNewEmergencyBriefing] = useState<EmergencyBriefingInfo>({
+    adminSuggestions: '',
+    media: [],
+  });
+  const [editEmergencyBriefingDraft, setEditEmergencyBriefingDraft] =
+    useState<EmergencyBriefingInfo>({
+      adminSuggestions: '',
+      media: [],
+    });
   const [previewCreatePdf, setPreviewCreatePdf] = useState<ClosureAttachmentRef | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -416,9 +440,22 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     [workOrders, selectedOrderId]
   );
 
-  const openOrderDetail = (order: WorkOrder, initialTab: 'resumen' | 'fotos' | 'permiso' = 'resumen') => {
+  const openOrderDetail = (
+    order: WorkOrder,
+    initialTab: 'resumen' | 'emergencia' | 'fotos' | 'permiso' = 'resumen'
+  ) => {
     setSelectedOrderId(order.id);
     setDetailTab(initialTab);
+    setEditEmergencyBriefingDraft(
+      order.emergencyBriefing
+        ? {
+            adminSuggestions: order.emergencyBriefing.adminSuggestions ?? '',
+            media: [...(order.emergencyBriefing.media ?? [])],
+            updatedAt: order.emergencyBriefing.updatedAt,
+            updatedByName: order.emergencyBriefing.updatedByName,
+          }
+        : { adminSuggestions: '', media: [] }
+    );
     setPermitNotesDraft(order.permit.notes);
     setPermitSupervisorDraft(order.permit.siteSupervisor);
     const resolved = resolvePermitValidityDates(order.permit, order.scheduledDate, order.permit.approvedAt, REFERENCE_DATE_ISO);
@@ -461,6 +498,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     setNewLeaveUnscheduled(defaultUnscheduled !== undefined ? defaultUnscheduled : !urgent);
     setNewOtPdf(null);
     setNewOcPdf(null);
+    setNewEmergencyBriefing({ adminSuggestions: '', media: [] });
     setPreviewCreatePdf(null);
     setFormError(null);
     setShowCreateModal(true);
@@ -544,6 +582,13 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
               },
             }
           : {};
+      })(),
+      ...(() => {
+        if (!isEmergencyOrder({ serviceType: newServiceType, priority: newPriority })) {
+          return {};
+        }
+        const sanitized = sanitizeEmergencyBriefing(newEmergencyBriefing);
+        return sanitized ? { emergencyBriefing: sanitized } : {};
       })(),
     };
 
@@ -1361,6 +1406,9 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
         onOpenRouteOnMap={onOpenRouteOnMap}
         onAttachOrderPdf={onAttachOrderPdf}
         onResolveOrderPdfDataUrl={onResolveOrderPdfDataUrl}
+        onResolveEmergencyMediaDataUrl={onResolveEmergencyMediaDataUrl}
+        onOpenPermitsControl={onOpenPermitsControl}
+        onUpdateWorkOrder={onUpdateWorkOrder}
       />
 
       {/* ZONE 4: Main Split — Cleaner Work Orders List (2 cols) + Active Crews (1 col) */}
@@ -1643,6 +1691,15 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                           <span className="tabular-nums">
                             Fotos: <strong className="text-slate-800">{wo.photos.length}</strong>
                           </span>
+                          {hasEmergencyBriefing(wo) && (
+                            <button
+                              type="button"
+                              onClick={() => openOrderDetail(wo, 'emergencia')}
+                              className="inline-flex items-center gap-1 text-xs font-bold text-rose-800 bg-rose-50 hover:bg-rose-100 border border-rose-200 px-2 py-0.5 rounded-lg cursor-pointer"
+                            >
+                              {summarizeEmergencyBriefing(wo.emergencyBriefing).badgeText}
+                            </button>
+                          )}
                           {wo.estimatedArrivalMin && wo.status !== 'Completada' && (
                             <span className="tabular-nums">
                               Llegada:{' '}
@@ -1877,18 +1934,30 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
             <div className="px-5 pt-3 pb-2 border-b border-slate-100 flex items-center gap-1 overflow-x-auto">
               {(
                 [
-                  { id: 'resumen', label: 'Seguimiento' },
-                  { id: 'fotos', label: `Reporte fotográfico (${selectedOrder.photos.length})` },
-                  { id: 'permiso', label: `Permiso de trabajo (${selectedOrder.permit.status})` },
-                ] as const
+                  { id: 'resumen' as const, label: 'Seguimiento' },
+                  ...(isEmergencyOrder(selectedOrder) || hasEmergencyBriefing(selectedOrder)
+                    ? [
+                        {
+                          id: 'emergencia' as const,
+                          label: `Emergencia / Evidencia (${selectedOrder.emergencyBriefing?.media.length ?? 0})`,
+                        },
+                      ]
+                    : []),
+                  { id: 'fotos' as const, label: `Reporte fotográfico (${selectedOrder.photos.length})` },
+                  { id: 'permiso' as const, label: `Permiso de trabajo (${selectedOrder.permit.status})` },
+                ]
               ).map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
                   onClick={() => setDetailTab(tab.id)}
-                  className={`min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-medium rounded-xl transition-colors whitespace-nowrap shrink-0 ${
+                  className={`min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-medium rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     detailTab === tab.id
-                      ? 'bg-slate-900 text-white'
+                      ? tab.id === 'emergencia'
+                        ? 'bg-rose-700 text-white'
+                        : 'bg-slate-900 text-white'
+                      : tab.id === 'emergencia'
+                      ? 'text-rose-800 bg-rose-50 hover:bg-rose-100'
                       : 'text-slate-600 hover:bg-slate-100'
                   }`}
                 >
@@ -1903,6 +1972,21 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                   <p className="text-sm text-slate-700 leading-relaxed">
                     {selectedOrder.description}
                   </p>
+
+                  {hasEmergencyBriefing(selectedOrder) && (
+                    <EmergencyBriefingViewer
+                      orderCode={selectedOrder.code}
+                      orderTitle={selectedOrder.title}
+                      briefing={selectedOrder.emergencyBriefing}
+                      variant="light"
+                      compact
+                      onResolveMediaDataUrl={
+                        onResolveEmergencyMediaDataUrl
+                          ? (media) => onResolveEmergencyMediaDataUrl(selectedOrder, media)
+                          : undefined
+                      }
+                    />
+                  )}
 
                   {/* Status workflow buttons */}
                   <div>
@@ -2022,6 +2106,35 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                     </button>
                   </div>
                 </>
+              )}
+
+              {detailTab === 'emergencia' && (
+                <div className="space-y-4">
+                  <EmergencyBriefingEditor
+                    value={editEmergencyBriefingDraft}
+                    onChange={setEditEmergencyBriefingDraft}
+                    uploaderName={currentUser?.displayName || company?.adminName || 'Administrador'}
+                    onResolveMediaDataUrl={
+                      onResolveEmergencyMediaDataUrl
+                        ? (media) => onResolveEmergencyMediaDataUrl(selectedOrder, media)
+                        : undefined
+                    }
+                    onSave={
+                      onUpdateWorkOrder
+                        ? (briefing) => {
+                            const sanitized = sanitizeEmergencyBriefing(briefing);
+                            onUpdateWorkOrder({
+                              ...selectedOrder,
+                              emergencyBriefing: sanitized,
+                            });
+                            setFeedbackBanner(
+                              `Evidencia de emergencia y sugerencias actualizadas para ${selectedOrder.code}. Los técnicos asignados ya pueden verlas.`
+                            );
+                          }
+                        : undefined
+                    }
+                  />
+                </div>
               )}
 
               {detailTab === 'fotos' && (
@@ -2486,7 +2599,13 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                   <span className="text-xs font-semibold text-slate-700">Tipo de servicio / Planilla</span>
                   <select
                     value={newServiceType}
-                    onChange={(e) => setNewServiceType(e.target.value as ServiceType)}
+                    onChange={(e) => {
+                      const next = e.target.value as ServiceType;
+                      setNewServiceType(next);
+                      if (next === 'correctiva_emergencia' && newPriority === 'Normal') {
+                        setNewPriority('Urgente');
+                      }
+                    }}
                     className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
                   >
                     {(Object.keys(SERVICE_TYPE_LABELS) as ServiceType[]).map((st) => (
@@ -2622,6 +2741,14 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                   className="mt-1 w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </label>
+
+              {isEmergencyOrder({ serviceType: newServiceType, priority: newPriority }) && (
+                <EmergencyBriefingEditor
+                  value={newEmergencyBriefing}
+                  onChange={setNewEmergencyBriefing}
+                  uploaderName={currentUser?.displayName || company?.adminName || 'Administrador'}
+                />
+              )}
 
               {formError && <p className="text-xs text-red-700">{formError}</p>}
 

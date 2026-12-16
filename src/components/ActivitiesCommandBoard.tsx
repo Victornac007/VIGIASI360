@@ -26,6 +26,8 @@ import type {
   ClientAccount,
   ClosureAttachmentRef,
   CrewTeam,
+  EmergencyBriefingInfo,
+  EmergencyMediaAttachment,
   FieldExecutionRecord,
   InvoiceRecord,
   ServiceType,
@@ -59,6 +61,14 @@ import {
   type ActivityPdfKind,
 } from '../utils/activityPdfAttachments';
 import { PdfAttachmentPreviewModal } from './PdfAttachmentPreviewModal';
+import { EmergencyBriefingEditor } from './EmergencyBriefingEditor';
+import { EmergencyBriefingViewer } from './EmergencyBriefingViewer';
+import {
+  hasEmergencyBriefing,
+  isEmergencyOrder,
+  sanitizeEmergencyBriefing,
+  summarizeEmergencyBriefing,
+} from '../utils/emergencyBriefingEngine';
 
 export type CommandBoardFilter =
   | 'por_programar'
@@ -83,7 +93,7 @@ interface ActivitiesCommandBoardProps {
   onCreateNewOrder?: (defaultUnscheduled?: boolean) => void;
   onOpenFullScreenBoard?: () => void;
   onOpenCalendarView?: () => void;
-  onOpenOrderDetail?: (order: WorkOrder, tab?: 'resumen' | 'fotos' | 'permiso') => void;
+  onOpenOrderDetail?: (order: WorkOrder, tab?: 'resumen' | 'emergencia' | 'fotos' | 'permiso') => void;
   onOpenFieldExecution?: (order: WorkOrder) => void;
   onOpenFieldReportPrint?: (order: WorkOrder, report: FieldExecutionRecord) => void;
   onOpenTechnicalClosure?: (order: WorkOrder) => void;
@@ -93,6 +103,10 @@ interface ActivitiesCommandBoardProps {
   onResolveOrderPdfDataUrl?: (
     order: WorkOrder,
     attachment: ClosureAttachmentRef
+  ) => Promise<string | null>;
+  onResolveEmergencyMediaDataUrl?: (
+    order: WorkOrder,
+    media: EmergencyMediaAttachment
   ) => Promise<string | null>;
   onOpenPermitsControl?: () => void;
   onUpdateWorkOrder?: (order: WorkOrder) => void;
@@ -169,6 +183,7 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
   onOpenRouteOnMap,
   onAttachOrderPdf,
   onResolveOrderPdfDataUrl,
+  onResolveEmergencyMediaDataUrl,
   onOpenPermitsControl,
   onUpdateWorkOrder,
 }) => {
@@ -176,6 +191,11 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
   const [serviceTypeFilter, setServiceTypeFilter] = useState<'all' | ServiceType>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [expandedOrderIds, setExpandedOrderIds] = useState<Record<string, boolean>>({});
+  const [editingBriefingOrderId, setEditingBriefingOrderId] = useState<string | null>(null);
+  const [briefingDraft, setBriefingDraft] = useState<EmergencyBriefingInfo>({
+    adminSuggestions: '',
+    media: [],
+  });
   const [pdfFeedbackError, setPdfFeedbackError] = useState<string | null>(null);
   const [previewState, setPreviewState] = useState<{
     title: string;
@@ -777,6 +797,11 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
                       <p className="text-xs text-slate-600 truncate">
                         {wo.title}
                       </p>
+                      {hasEmergencyBriefing(wo) && (
+                        <p className="text-[11px] font-bold text-rose-700 truncate">
+                          {summarizeEmergencyBriefing(wo.emergencyBriefing).badgeText}
+                        </p>
+                      )}
                     </button>
 
                     {/* Column 2: OC */}
@@ -1109,6 +1134,83 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
                           )}
                         </div>
                       </div>
+
+                      {/* Emergency Evidence (Photos/Videos) & Admin Suggestions */}
+                      {(isEmergencyOrder(wo) || hasEmergencyBriefing(wo)) && (
+                        <div className="pt-3 border-t border-slate-200/80 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-xs font-bold text-rose-800">
+                              Evidencia de emergencia (fotos/videos) y sugerencias para técnicos
+                            </p>
+                            {onUpdateWorkOrder && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (editingBriefingOrderId === wo.id) {
+                                    setEditingBriefingOrderId(null);
+                                  } else {
+                                    setBriefingDraft(
+                                      wo.emergencyBriefing
+                                        ? {
+                                            adminSuggestions:
+                                              wo.emergencyBriefing.adminSuggestions ?? '',
+                                            media: [...(wo.emergencyBriefing.media ?? [])],
+                                            updatedAt: wo.emergencyBriefing.updatedAt,
+                                            updatedByName: wo.emergencyBriefing.updatedByName,
+                                          }
+                                        : { adminSuggestions: '', media: [] }
+                                    );
+                                    setEditingBriefingOrderId(wo.id);
+                                  }
+                                }}
+                                className="min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-900 cursor-pointer"
+                              >
+                                {editingBriefingOrderId === wo.id
+                                  ? 'Cerrar editor'
+                                  : hasEmergencyBriefing(wo)
+                                  ? 'Editar evidencia / sugerencias'
+                                  : 'Adjuntar fotos, videos y sugerencias'}
+                              </button>
+                            )}
+                          </div>
+
+                          {editingBriefingOrderId === wo.id ? (
+                            <EmergencyBriefingEditor
+                              value={briefingDraft}
+                              onChange={setBriefingDraft}
+                              onResolveMediaDataUrl={
+                                onResolveEmergencyMediaDataUrl
+                                  ? (media) => onResolveEmergencyMediaDataUrl(wo, media)
+                                  : undefined
+                              }
+                              onSave={(briefing) => {
+                                const sanitized = sanitizeEmergencyBriefing(briefing);
+                                onUpdateWorkOrder?.({
+                                  ...wo,
+                                  emergencyBriefing: sanitized,
+                                });
+                                setEditingBriefingOrderId(null);
+                              }}
+                            />
+                          ) : hasEmergencyBriefing(wo) ? (
+                            <EmergencyBriefingViewer
+                              orderCode={wo.code}
+                              orderTitle={wo.title}
+                              briefing={wo.emergencyBriefing}
+                              variant="light"
+                              onResolveMediaDataUrl={
+                                onResolveEmergencyMediaDataUrl
+                                  ? (media) => onResolveEmergencyMediaDataUrl(wo, media)
+                                  : undefined
+                              }
+                            />
+                          ) : (
+                            <p className="text-xs text-slate-600 bg-white border border-dashed border-rose-200 rounded-xl p-3">
+                              Aún no se han adjuntado fotos, videos ni sugerencias del administrador para esta emergencia.
+                            </p>
+                          )}
+                        </div>
+                      )}
 
                       {/* Attached OT & OC PDF Documents Strip */}
                       <div className="pt-3 border-t border-slate-200/80 space-y-2.5">

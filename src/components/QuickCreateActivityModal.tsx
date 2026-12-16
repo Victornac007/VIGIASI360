@@ -7,6 +7,7 @@ import type {
   CompanyProfile,
   CompanyTemplateConfig,
   CrewTeam,
+  EmergencyBriefingInfo,
   FieldExecutionRecord,
   ServiceType,
   SiteAsset,
@@ -19,9 +20,11 @@ import { allocateNextOtFolio } from '../utils/fieldExecutionEngine';
 import { SERVICE_TYPE_LABELS } from '../utils/montelecConfigEngine';
 import { suggestPrimaryCategoryForSite } from '../utils/siteSearchEngine';
 import { mergeActivityPdfAttachments } from '../utils/activityPdfAttachments';
+import { isEmergencyOrder, sanitizeEmergencyBriefing } from '../utils/emergencyBriefingEngine';
 import { SmartSiteSelector } from './SmartSiteSelector';
 import { ActivityPdfAttachmentsInput } from './ActivityPdfAttachmentsInput';
 import { PdfAttachmentPreviewModal } from './PdfAttachmentPreviewModal';
+import { EmergencyBriefingEditor } from './EmergencyBriefingEditor';
 
 interface QuickCreateActivityModalProps {
   company: CompanyProfile | null;
@@ -88,7 +91,12 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
   const [scheduledTime, setScheduledTime] = useState<string>('09:00');
   const [crewId, setCrewId] = useState<string>('');
   const [description, setDescription] = useState('');
+  const [emergencyBriefing, setEmergencyBriefing] = useState<EmergencyBriefingInfo>({
+    adminSuggestions: '',
+    media: [],
+  });
   const [formError, setFormError] = useState<string | null>(null);
+  const showEmergencySection = isEmergencyOrder({ serviceType, priority });
 
   const buildOrder = (): WorkOrder | null => {
     if (!title.trim() || !siteId) {
@@ -157,6 +165,10 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
             },
           }
         : {}),
+      ...(() => {
+        const cleanBriefing = sanitizeEmergencyBriefing(emergencyBriefing);
+        return cleanBriefing ? { emergencyBriefing: cleanBriefing } : {};
+      })(),
     };
   };
 
@@ -202,7 +214,13 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
                 <span className="text-xs font-bold text-slate-700">1. Tipo de actividad *</span>
                 <select
                   value={serviceType}
-                  onChange={(e) => setServiceType(e.target.value as ServiceType)}
+                  onChange={(e) => {
+                    const nextType = e.target.value as ServiceType;
+                    setServiceType(nextType);
+                    if (nextType === 'correctiva_emergencia' && priority === 'Normal') {
+                      setPriority('Urgente');
+                    }
+                  }}
                   className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white text-slate-900"
                 >
                   {(Object.keys(SERVICE_TYPE_LABELS) as ServiceType[]).map((st) => (
@@ -368,6 +386,14 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
                   </select>
                 </label>
               </div>
+            )}
+
+            {showEmergencySection && (
+              <EmergencyBriefingEditor
+                value={emergencyBriefing}
+                onChange={setEmergencyBriefing}
+                uploaderName={company?.adminName || 'Administrador'}
+              />
             )}
 
             <label className="block">

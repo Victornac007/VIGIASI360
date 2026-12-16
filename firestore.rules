@@ -338,7 +338,7 @@ service cloud.firestore {
           && request.resource.data.createdAt == resource.data.createdAt
           && request.resource.data.updatedAt == request.time
           && (
-            (hasTenantRole(companyId, ['admin', 'supervisor']) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'description', 'siteId', 'assetId', 'sourceReportId', 'sourceOtFolio', 'category', 'serviceType', 'otFolio', 'purchaseOrderNumber', 'quoteNumber', 'accessRosterSentAt', 'accessRosterSentBy', 'priority', 'status', 'assignedCrewId', 'assignedMemberUids', 'assignmentMode', 'scheduledDate', 'scheduledTime', 'estimatedDurationMin', 'estimatedArrivalMin', 'completedAt', 'photos', 'permit', 'laborCost', 'partsCost', 'technicalClosure', 'updatedAt']))
+            (hasTenantRole(companyId, ['admin', 'supervisor']) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'description', 'siteId', 'assetId', 'sourceReportId', 'sourceOtFolio', 'category', 'serviceType', 'otFolio', 'purchaseOrderNumber', 'quoteNumber', 'accessRosterSentAt', 'accessRosterSentBy', 'priority', 'status', 'assignedCrewId', 'assignedMemberUids', 'assignmentMode', 'scheduledDate', 'scheduledTime', 'estimatedDurationMin', 'estimatedArrivalMin', 'completedAt', 'photos', 'permit', 'laborCost', 'partsCost', 'technicalClosure', 'emergencyBriefing', 'updatedAt']) && (!('emergencyBriefing' in request.resource.data) || (request.resource.data.emergencyBriefing is map && request.resource.data.emergencyBriefing.media is list && request.resource.data.emergencyBriefing.media.size() <= 8)))
             || (hasTenantRole(companyId, ['operario']) && resource.data.status != 'Completada' && request.auth.uid in resource.data.assignedMemberUids && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'completedAt', 'photos', 'permit', 'partsCost', 'updatedAt']) && (!('partsCost' in request.resource.data) || (request.resource.data.partsCost is number && request.resource.data.partsCost >= 0)))
           );
         allow delete: if hasTenantRole(companyId, ['admin']) && isValidId(workOrderId);
@@ -387,6 +387,57 @@ service cloud.firestore {
             && exists(/databases/$(database)/documents/companies/$(companyId)/workOrders/$(workOrderId));
           allow update: if false;
           allow delete: if isValidId(workOrderId) && isValidId(docId)
+            && hasTenantRole(companyId, ['admin', 'supervisor']);
+        }
+
+        // Work order emergency briefing photos & short videos (visible to admins, supervisors, and assigned technicians)
+        match /emergencyMedia/{mediaId} {
+          function isValidEmergencyMedia(data) {
+            return data.keys().hasAll([
+                'id', 'orgId', 'workOrderId', 'kind', 'fileName', 'mimeType',
+                'sizeBytes', 'dataUrl', 'uploadedByUid', 'uploadedByName', 'createdAt', 'updatedAt'
+              ])
+              && data.keys().hasOnly([
+                'id', 'orgId', 'workOrderId', 'kind', 'fileName', 'mimeType',
+                'sizeBytes', 'caption', 'dataUrl', 'thumbnailDataUrl', 'durationSec',
+                'uploadedByUid', 'uploadedByName', 'createdAt', 'updatedAt'
+              ])
+              && isValidId(data.id)
+              && data.id == mediaId
+              && data.orgId == companyId
+              && data.workOrderId == workOrderId
+              && data.kind in ['photo', 'video']
+              && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180
+              && data.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/webm', 'video/quicktime']
+              && data.sizeBytes is number && data.sizeBytes >= 1 && data.sizeBytes <= 700000
+              && (!('caption' in data) || (data.caption is string && data.caption.size() <= 240))
+              && data.dataUrl is string && data.dataUrl.size() >= 20 && data.dataUrl.size() <= 960000
+              && data.dataUrl.matches('^data:(image/(jpeg|png|webp)|video/(mp4|webm|quicktime));base64,[A-Za-z0-9+/=]+$')
+              && (!('thumbnailDataUrl' in data) || (data.thumbnailDataUrl is string && data.thumbnailDataUrl.size() <= 120000 && data.thumbnailDataUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')))
+              && (!('durationSec' in data) || (data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 3600))
+              && data.uploadedByUid == request.auth.uid
+              && data.uploadedByName is string && data.uploadedByName.size() >= 1 && data.uploadedByName.size() <= 120
+              && data.createdAt is timestamp
+              && data.updatedAt is timestamp;
+          }
+
+          allow get: if isValidId(workOrderId) && isValidId(mediaId) && (
+            hasTenantRole(companyId, ['admin', 'supervisor'])
+            || (
+              hasTenantRole(companyId, ['operario'])
+              && exists(/databases/$(database)/documents/companies/$(companyId)/workOrders/$(workOrderId))
+              && request.auth.uid in get(/databases/$(database)/documents/companies/$(companyId)/workOrders/$(workOrderId)).data.assignedMemberUids
+            )
+          );
+          allow list: if false;
+          allow create: if isValidId(workOrderId) && isValidId(mediaId)
+            && isValidEmergencyMedia(request.resource.data)
+            && request.resource.data.createdAt == request.time
+            && request.resource.data.updatedAt == request.time
+            && hasTenantRole(companyId, ['admin', 'supervisor'])
+            && exists(/databases/$(database)/documents/companies/$(companyId)/workOrders/$(workOrderId));
+          allow update: if false;
+          allow delete: if isValidId(workOrderId) && isValidId(mediaId)
             && hasTenantRole(companyId, ['admin', 'supervisor']);
         }
       }
