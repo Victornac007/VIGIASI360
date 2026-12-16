@@ -975,6 +975,18 @@ export function createWorkPermitPdfDocument({
     head: [['Antecedentes Operativos y de Seguridad', 'Detalle Autorizado']],
     body: [
       ['Permiso N° / Estado', pdfSafeText(`${order.permit.permitNumber} · ${order.permit.status}`)],
+      [
+        'Vigencia y Vencimiento',
+        pdfSafeText(
+          `Válido desde: ${order.permit.validFrom || order.scheduledDate || 'Emisión'}  ·  VENCE EL: ${order.permit.validUntil || 'A definir en garita'}`
+        ),
+      ],
+      [
+        'Tipo de Permiso / Riesgo',
+        pdfSafeText(
+          `${order.permit.permitType || 'Ingreso General y Garita'}  ·  Riesgo: ${order.permit.riskLevel || 'Normal'}`
+        ),
+      ],
       ['Orden de Trabajo', pdfSafeText(`${order.code} — ${order.title}`)],
       ['Categoría y Prioridad', pdfSafeText(`${order.category} · Prioridad ${order.priority}`)],
       ['Sucursal / Obra', pdfSafeText(site ? `${site.name} (${site.venueType})` : order.siteId)],

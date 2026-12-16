@@ -23,6 +23,10 @@ import {
   Upload,
   Wrench,
   X,
+  ShieldAlert,
+  Clock,
+  RefreshCw,
+  Zap,
 } from 'lucide-react';
 import type {
   AssetCategory,
@@ -43,7 +47,17 @@ import type {
   WorkOrderPriority,
   WorkOrderStatus,
   WorkshopTool,
+  PermitRiskLevel,
+  WorkPermit,
 } from '../types/logistics';
+import {
+  COMMON_PERMIT_TYPES,
+  evaluatePermitExpiration,
+  renewWorkPermit,
+  resolvePermitValidityDates,
+  summarizePermits,
+  escalateOrderPriorityForPermit,
+} from '../utils/permitManagementEngine';
 import { allocateNextOtFolio } from '../utils/fieldExecutionEngine';
 import { SERVICE_TYPE_LABELS } from '../utils/montelecConfigEngine';
 import {
@@ -103,6 +117,8 @@ interface OperationsViewProps {
     order: WorkOrder,
     attachment: ClosureAttachmentRef
   ) => Promise<string | null>;
+  onOpenPermitsControl?: () => void;
+  onUpdateWorkOrder?: (order: WorkOrder) => void;
 }
 
 type OrderStatusFilter =
@@ -186,6 +202,8 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   onOpenCreateActivity,
   onAttachOrderPdf,
   onResolveOrderPdfDataUrl,
+  onOpenPermitsControl,
+  onUpdateWorkOrder,
 }) => {
   const [statusFilter, setStatusFilter] = useState<OrderStatusFilter>('Todas');
   const [searchTerm, setSearchTerm] = useState('');
@@ -228,7 +246,16 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   // Permit edit & print state
   const [permitNotesDraft, setPermitNotesDraft] = useState('');
   const [permitSupervisorDraft, setPermitSupervisorDraft] = useState('');
+  const [permitValidFromDraft, setPermitValidFromDraft] = useState('');
+  const [permitValidUntilDraft, setPermitValidUntilDraft] = useState('');
+  const [permitTypeDraft, setPermitTypeDraft] = useState('');
+  const [permitRiskLevelDraft, setPermitRiskLevelDraft] = useState<PermitRiskLevel>('Normal');
   const [printPermitOrder, setPrintPermitOrder] = useState<WorkOrder | null>(null);
+
+  const permitsSummary = useMemo(
+    () => summarizePermits(workOrders, REFERENCE_DATE_ISO),
+    [workOrders]
+  );
 
   const siteMap = useMemo(() => {
     const map: Record<string, SiteLocation> = {};
@@ -394,6 +421,11 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     setDetailTab(initialTab);
     setPermitNotesDraft(order.permit.notes);
     setPermitSupervisorDraft(order.permit.siteSupervisor);
+    const resolved = resolvePermitValidityDates(order.permit, order.scheduledDate, order.permit.approvedAt, REFERENCE_DATE_ISO);
+    setPermitValidFromDraft(order.permit.validFrom || resolved.validFrom);
+    setPermitValidUntilDraft(order.permit.validUntil || resolved.validUntil);
+    setPermitTypeDraft(order.permit.permitType || 'Ingreso General y Garita');
+    setPermitRiskLevelDraft(order.permit.riskLevel || 'Normal');
     setPhotoCaption('');
     setPhotoPreviewUrl('');
     setPhotoError(null);
@@ -754,6 +786,49 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
             </span>
             <ChevronRight className="w-5 h-5 text-slate-400 shrink-0" aria-hidden="true" />
           </button>
+
+          {/* 7. Permits Control Button */}
+          <button
+            type="button"
+            onClick={() => {
+              if (onOpenPermitsControl) {
+                onOpenPermitsControl();
+              } else {
+                jumpToOrdersWithFilter('Permisos');
+              }
+            }}
+            className={`min-h-[82px] p-4 rounded-xl border text-left flex items-center gap-3.5 transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2 ${
+              permitsSummary.atRiskCount > 0
+                ? 'bg-rose-50 hover:bg-rose-100 border-rose-300 text-rose-950 shadow-xs'
+                : 'bg-white hover:bg-slate-50 border-slate-200 hover:border-slate-300 text-slate-900'
+            }`}
+          >
+            <span
+              className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 ${
+                permitsSummary.atRiskCount > 0
+                  ? 'bg-rose-600 text-white'
+                  : 'bg-blue-50 text-blue-700'
+              }`}
+            >
+              <ShieldAlert className="w-6 h-6" aria-hidden="true" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-base font-bold leading-snug">
+                Control de Permisos
+              </span>
+              <span className="block text-xs sm:text-sm mt-0.5 leading-snug truncate">
+                {permitsSummary.atRiskCount > 0
+                  ? `🚨 ${permitsSummary.atRiskCount} en riesgo (${permitsSummary.expiredCount} vencidos · ${permitsSummary.expiringSoonCount + permitsSummary.expiringTodayCount} por vencer)`
+                  : `${permitsSummary.validCount} vigentes · Alertas preventivas`}
+              </span>
+            </span>
+            <ChevronRight
+              className={`w-5 h-5 shrink-0 ${
+                permitsSummary.atRiskCount > 0 ? 'text-rose-600' : 'text-slate-400'
+              }`}
+              aria-hidden="true"
+            />
+          </button>
         </div>
       </section>
 
@@ -805,23 +880,50 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
 
         <button
           type="button"
-          onClick={() => jumpToOrdersWithFilter('Permisos')}
+          onClick={() => {
+            if (onOpenPermitsControl) {
+              onOpenPermitsControl();
+            } else {
+              jumpToOrdersWithFilter('Permisos');
+            }
+          }}
           className={`bg-white rounded-2xl p-5 text-left transition-colors cursor-pointer border focus:outline-none focus:ring-2 focus:ring-blue-600 ${
-            statusFilter === 'Permisos'
+            permitsSummary.atRiskCount > 0
+              ? 'border-rose-300 ring-1 ring-rose-300 hover:border-rose-400'
+              : statusFilter === 'Permisos'
               ? 'border-blue-600 ring-1 ring-blue-600'
               : 'border-slate-200 hover:border-slate-300'
           }`}
         >
-          <span className="block text-sm font-semibold text-slate-700">Permisos pendientes</span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="block text-sm font-semibold text-slate-700">Permisos y Vigencias</span>
+            {permitsSummary.atRiskCount > 0 && (
+              <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-800">
+                Riesgo
+              </span>
+            )}
+          </div>
           <span
             className={`block text-3xl sm:text-4xl font-bold mt-1.5 tabular-nums ${
-              pendingPermitsCount > 0 ? 'text-amber-700' : 'text-emerald-700'
+              permitsSummary.expiredCount > 0
+                ? 'text-rose-700'
+                : permitsSummary.atRiskCount > 0
+                ? 'text-amber-800'
+                : pendingPermitsCount > 0
+                ? 'text-amber-700'
+                : 'text-emerald-700'
             }`}
           >
-            {pendingPermitsCount}
+            {permitsSummary.atRiskCount > 0 ? permitsSummary.atRiskCount : pendingPermitsCount}
           </span>
           <span className="block text-xs sm:text-sm text-slate-600 mt-1.5">
-            {pendingPermitsCount > 0 ? 'Clic para aprobar accesos' : 'Todos los permisos listos'}
+            {permitsSummary.expiredCount > 0
+              ? `🚨 ${permitsSummary.expiredCount} vencido${permitsSummary.expiredCount === 1 ? '' : 's'} · Clic para gestionar`
+              : permitsSummary.atRiskCount > 0
+              ? `⚠️ ${permitsSummary.atRiskCount} por vencer · Clic para prorrogar`
+              : pendingPermitsCount > 0
+              ? 'Clic para aprobar accesos'
+              : 'Todos los permisos al día'}
           </span>
         </button>
 
@@ -2022,111 +2124,313 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                 </div>
               )}
 
-              {detailTab === 'permiso' && (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
-                    <div>
-                      <p className="font-mono text-sm font-bold text-slate-900">
-                        {selectedOrder.permit.permitNumber}
-                      </p>
-                      <p className="text-xs text-slate-600">
-                        Ventana autorizada: {selectedOrder.permit.scheduledWindow} · Riesgos:{' '}
-                        {selectedOrder.permit.workTypeTags.join(' / ')}
-                      </p>
-                    </div>
-                    <span
-                      className={`text-xs font-bold ${
-                        selectedOrder.permit.status === 'Aprobado'
-                          ? 'text-emerald-700'
-                          : 'text-amber-700'
+              {detailTab === 'permiso' && (() => {
+                const permitEval = evaluatePermitExpiration(
+                  selectedOrder.permit,
+                  selectedOrder,
+                  REFERENCE_DATE_ISO
+                );
+
+                const handleSavePermit = () => {
+                  const updatedPermit: WorkPermit = {
+                    ...selectedOrder.permit,
+                    siteSupervisor: permitSupervisorDraft.trim() || selectedOrder.permit.siteSupervisor,
+                    notes: permitNotesDraft.trim(),
+                    validFrom: permitValidFromDraft.trim() || selectedOrder.permit.validFrom,
+                    validUntil: permitValidUntilDraft.trim() || selectedOrder.permit.validUntil,
+                    permitType: permitTypeDraft || selectedOrder.permit.permitType,
+                    riskLevel: permitRiskLevelDraft || selectedOrder.permit.riskLevel,
+                  };
+                  const updated: WorkOrder = {
+                    ...selectedOrder,
+                    permit: updatedPermit,
+                  };
+                  if (onUpdateWorkOrder) {
+                    onUpdateWorkOrder(updated);
+                  }
+                  setFeedbackBanner(`Permiso ${selectedOrder.permit.permitNumber} actualizado con éxito.`);
+                };
+
+                const handleQuickExtend = (days: number = 3) => {
+                  const renewed = renewWorkPermit(
+                    selectedOrder.permit,
+                    days,
+                    'Prórroga rápida desde detalle de orden',
+                    currentUser?.displayName || 'Administrador',
+                    REFERENCE_DATE_ISO
+                  );
+                  const updated: WorkOrder = {
+                    ...selectedOrder,
+                    permit: renewed,
+                  };
+                  setPermitValidUntilDraft(renewed.validUntil || '');
+                  setPermitNotesDraft(renewed.notes);
+                  if (onUpdateWorkOrder) {
+                    onUpdateWorkOrder(updated);
+                  }
+                  setFeedbackBanner(`Permiso extendido por +${days} días hasta el ${renewed.validUntil}.`);
+                };
+
+                const handleEscalateToUrgent = () => {
+                  const escalated = escalateOrderPriorityForPermit(
+                    selectedOrder,
+                    'Urgente',
+                    currentUser?.displayName || 'Administración',
+                    REFERENCE_DATE_ISO
+                  );
+                  if (onUpdateWorkOrder) {
+                    onUpdateWorkOrder(escalated);
+                  }
+                  setFeedbackBanner(
+                    `Prioridad de orden ${selectedOrder.code} elevada a "Urgente" por riesgo de permiso.`
+                  );
+                };
+
+                return (
+                  <div className="space-y-4">
+                    {/* Expiration & Alert Status Banner */}
+                    <div
+                      className={`p-4 rounded-2xl border space-y-2 ${
+                        permitEval.status === 'vencido'
+                          ? 'bg-rose-50 border-rose-300 text-rose-950'
+                          : permitEval.status === 'vence_hoy'
+                          ? 'bg-orange-50 border-orange-300 text-orange-950'
+                          : permitEval.status === 'por_vencer_urgente'
+                          ? 'bg-amber-50 border-amber-300 text-amber-950'
+                          : 'bg-emerald-50/60 border-emerald-200 text-emerald-950'
                       }`}
                     >
-                      Estado: {selectedOrder.permit.status}
-                    </span>
-                  </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`p-1.5 rounded-lg ${
+                              permitEval.isExpired || permitEval.status === 'vence_hoy'
+                                ? 'bg-rose-600 text-white'
+                                : 'bg-blue-600 text-white'
+                            }`}
+                          >
+                            <ShieldAlert className="w-4 h-4" />
+                          </span>
+                          <div>
+                            <span className="font-mono text-sm font-bold">
+                              Permiso {selectedOrder.permit.permitNumber}
+                            </span>
+                            <span className="block text-xs text-slate-600">
+                              Ventana: {selectedOrder.permit.scheduledWindow}
+                            </span>
+                          </div>
+                        </div>
 
-                  {/* Checklist */}
-                  <div>
-                    <p className="text-xs font-semibold text-slate-500 mb-2">
-                      Verificación de seguridad obligatoria para ingreso a obra
-                    </p>
-                    <div className="space-y-2">
-                      {selectedOrder.permit.checklist.map((item) => (
-                        <label
-                          key={item.id}
-                          className="flex items-start gap-3 p-3 border border-slate-200 rounded-xl cursor-pointer hover:bg-slate-50 min-h-[48px]"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={item.checked}
-                            onChange={() => onTogglePermitCheck(selectedOrder.id, item.id)}
-                            className="mt-0.5 h-5 w-5 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
-                          />
-                          <span className="text-sm text-slate-800 leading-snug">{item.label}</span>
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`text-xs px-2.5 py-0.5 rounded-full border ${permitEval.badgeClass}`}
+                          >
+                            {permitEval.badgeLabel}
+                          </span>
+                          <span className="text-xs font-bold text-slate-800">
+                            Estado: {selectedOrder.permit.status}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="text-xs space-y-1 pt-1 border-t border-slate-200/60">
+                        <p className="font-medium">{permitEval.recommendation}</p>
+                        <p className="text-[11px] text-slate-600">
+                          Vigencia autorizada:{' '}
+                          <strong className="font-mono text-slate-900">
+                            {permitEval.validFrom}
+                          </strong>{' '}
+                          ➔{' '}
+                          <strong className="font-mono text-slate-900">
+                            {permitEval.validUntil}
+                          </strong>{' '}
+                          ({permitEval.daysRemaining >= 0 ? `${permitEval.daysRemaining} días restantes` : `Expiró hace ${Math.abs(permitEval.daysRemaining)} días`})
+                        </p>
+                      </div>
+
+                      {/* Urgency escalation button inside banner */}
+                      {permitEval.requiresPriorityEscalation && selectedOrder.priority !== 'Urgente' && (
+                        <div className="pt-1.5 flex items-center justify-between gap-2 flex-wrap">
+                          <span className="text-xs text-rose-900 font-semibold">
+                            ⚠️ Prioridad actual "{selectedOrder.priority}" insuficiente para la proximidad de vencimiento.
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleEscalateToUrgent}
+                            className="min-h-[34px] px-3 py-1 bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                          >
+                            <Zap className="w-3.5 h-3.5" />
+                            Elevar OT a Urgente
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Validity and Risk Configuration Inputs */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-50 p-3.5 rounded-2xl border border-slate-200">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Válido desde:
                         </label>
-                      ))}
+                        <input
+                          type="date"
+                          value={permitValidFromDraft}
+                          onChange={(e) => setPermitValidFromDraft(e.target.value)}
+                          className="w-full min-h-[38px] px-2.5 text-xs bg-white border border-slate-200 rounded-xl"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Fecha vencimiento:
+                        </label>
+                        <input
+                          type="date"
+                          value={permitValidUntilDraft}
+                          onChange={(e) => setPermitValidUntilDraft(e.target.value)}
+                          className="w-full min-h-[38px] px-2.5 text-xs bg-white border border-slate-200 rounded-xl font-bold"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Tipo de permiso:
+                        </label>
+                        <select
+                          value={permitTypeDraft}
+                          onChange={(e) => setPermitTypeDraft(e.target.value)}
+                          className="w-full min-h-[38px] px-2 text-xs bg-white border border-slate-200 rounded-xl text-slate-800"
+                        >
+                          {COMMON_PERMIT_TYPES.map((t) => (
+                            <option key={t} value={t}>
+                              {t}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Nivel de riesgo:
+                        </label>
+                        <select
+                          value={permitRiskLevelDraft}
+                          onChange={(e) => setPermitRiskLevelDraft(e.target.value as PermitRiskLevel)}
+                          className="w-full min-h-[38px] px-2 text-xs bg-white border border-slate-200 rounded-xl text-slate-800 font-semibold"
+                        >
+                          <option value="Normal">Normal</option>
+                          <option value="Medio">Medio</option>
+                          <option value="Alto">Alto</option>
+                          <option value="Crítico">Crítico</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {/* Checklist */}
+                    <div>
+                      <p className="text-xs font-semibold text-slate-500 mb-2">
+                        Verificación de seguridad obligatoria para ingreso a obra
+                      </p>
+                      <div className="space-y-2">
+                        {selectedOrder.permit.checklist.map((item) => (
+                          <label
+                            key={item.id}
+                            className="flex items-start gap-3 p-3 border border-slate-200 rounded-xl cursor-pointer hover:bg-slate-50 min-h-[48px]"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={item.checked}
+                              onChange={() => onTogglePermitCheck(selectedOrder.id, item.id)}
+                              className="mt-0.5 h-5 w-5 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                            />
+                            <span className="text-sm text-slate-800 leading-snug">{item.label}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <label className="block">
+                        <span className="text-xs font-medium text-slate-700">
+                          Supervisor del local / cliente
+                        </span>
+                        <input
+                          type="text"
+                          value={permitSupervisorDraft}
+                          onChange={(e) => setPermitSupervisorDraft(e.target.value)}
+                          className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="text-xs font-medium text-slate-700">
+                          Observaciones del permiso
+                        </span>
+                        <input
+                          type="text"
+                          value={permitNotesDraft}
+                          onChange={(e) => setPermitNotesDraft(e.target.value)}
+                          className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={handleSavePermit}
+                        className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-xl inline-flex items-center gap-2 cursor-pointer shadow-xs"
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        Guardar vigencia y datos
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleQuickExtend(3)}
+                        className="min-h-[44px] px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm font-semibold rounded-xl inline-flex items-center gap-2 cursor-pointer"
+                      >
+                        <RefreshCw className="w-4 h-4 text-blue-700" />
+                        +3 días prórroga
+                      </button>
+
+                      {selectedOrder.permit.status !== 'Aprobado' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onApprovePermit(
+                              selectedOrder.id,
+                              permitSupervisorDraft.trim() || selectedOrder.permit.siteSupervisor,
+                              permitNotesDraft.trim()
+                            )
+                          }
+                          className="min-h-[44px] px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium rounded-xl inline-flex items-center gap-2 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                          Aprobar permiso
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setPrintPermitOrder(selectedOrder)}
+                        className="min-h-[44px] px-4 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-sm font-medium rounded-xl inline-flex items-center gap-2 cursor-pointer"
+                      >
+                        <Printer className="w-4 h-4" aria-hidden="true" />
+                        Imprimir / PDF
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadPermitPdf(selectedOrder)}
+                        className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-xl inline-flex items-center gap-2 cursor-pointer"
+                      >
+                        <Download className="w-4 h-4" aria-hidden="true" />
+                        Descargar .PDF
+                      </button>
                     </div>
                   </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <label className="block">
-                      <span className="text-xs font-medium text-slate-700">
-                        Supervisor del local / cliente
-                      </span>
-                      <input
-                        type="text"
-                        value={permitSupervisorDraft}
-                        onChange={(e) => setPermitSupervisorDraft(e.target.value)}
-                        className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm border border-slate-200 rounded-xl"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="text-xs font-medium text-slate-700">
-                        Observaciones del permiso
-                      </span>
-                      <input
-                        type="text"
-                        value={permitNotesDraft}
-                        onChange={(e) => setPermitNotesDraft(e.target.value)}
-                        className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm border border-slate-200 rounded-xl"
-                      />
-                    </label>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onApprovePermit(
-                          selectedOrder.id,
-                          permitSupervisorDraft.trim() || selectedOrder.permit.siteSupervisor,
-                          permitNotesDraft.trim()
-                        )
-                      }
-                      className="min-h-[44px] px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium rounded-xl inline-flex items-center gap-2"
-                    >
-                      <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                      Aprobar permiso de trabajo
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPrintPermitOrder(selectedOrder)}
-                      className="min-h-[44px] px-4 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-sm font-medium rounded-xl inline-flex items-center gap-2 cursor-pointer"
-                    >
-                      <Printer className="w-4 h-4" aria-hidden="true" />
-                      Imprimir / PDF
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadPermitPdf(selectedOrder)}
-                      className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-xl inline-flex items-center gap-2 cursor-pointer"
-                    >
-                      <Download className="w-4 h-4" aria-hidden="true" />
-                      Descargar .PDF
-                    </button>
-                  </div>
-                </div>
-              )}
+                );
+              })()}
             </div>
           </div>
         </div>

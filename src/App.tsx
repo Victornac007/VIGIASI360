@@ -144,6 +144,11 @@ import {
 import { OperationsView } from './components/OperationsView';
 import { ActivitiesCommandBoard } from './components/ActivitiesCommandBoard';
 import { QuickCreateActivityModal } from './components/QuickCreateActivityModal';
+import { PermitsManagementModal } from './components/PermitsManagementModal';
+import {
+  createWorkPermitPdfDocument,
+  downloadPdfDocument,
+} from './utils/reportingExportEngine';
 import { ScheduleView } from './components/ScheduleView';
 import { MapLogisticsView } from './components/MapLogisticsView';
 import { StoreAssetsView } from './components/StoreAssetsView';
@@ -434,6 +439,7 @@ export default function App() {
   } | null>(null);
   const [schedulingOrderId, setSchedulingOrderId] = useState<string | null>(null);
   const [quickCreateActivityOpen, setQuickCreateActivityOpen] = useState<boolean>(false);
+  const [permitsModalOpen, setPermitsModalOpen] = useState<boolean>(false);
   const [comfortTextMode, setComfortTextMode] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     try {
@@ -1533,6 +1539,48 @@ export default function App() {
       order.id,
       `${order.code} · Archivo ${attachment.fileName} adjuntado desde el Cuadro de Mando.`
     );
+  };
+
+  const handleUpdateWorkOrder = (updatedOrder: WorkOrder) => {
+    setState((prev) => ({
+      ...prev,
+      workOrders: prev.workOrders.map((wo) => (wo.id === updatedOrder.id ? updatedOrder : wo)),
+    }));
+    if (!isOnline) {
+      enqueueAndPersistOfflineTask({
+        companyId: activeCompanyId,
+        kind: 'work_order',
+        entityId: updatedOrder.id,
+        workOrderId: updatedOrder.id,
+        label: `Actualizar OT ${updatedOrder.code}`,
+        payload: updatedOrder,
+      });
+    } else if (useCloudData) {
+      void upsertWorkOrderDoc(activeCompanyId, updatedOrder).catch(() => {
+        enqueueAndPersistOfflineTask({
+          companyId: activeCompanyId,
+          kind: 'work_order',
+          entityId: updatedOrder.id,
+          workOrderId: updatedOrder.id,
+          label: `Actualizar OT ${updatedOrder.code}`,
+          payload: updatedOrder,
+        });
+      });
+    }
+    recordAudit('operaciones', 'Actualización de orden', updatedOrder.id, `Orden ${updatedOrder.code} actualizada.`);
+  };
+
+  const handleDownloadPermitPdf = (order: WorkOrder) => {
+    const site = state.sites.find((s) => s.id === order.siteId);
+    const crew = state.crews.find((c) => c.id === order.assignedCrewId);
+    const doc = createWorkPermitPdfDocument({
+      companyName: activeCompany?.name ?? 'AC MONTELEC',
+      order,
+      site,
+      crew,
+    });
+    const safePermit = order.permit.permitNumber.replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase();
+    downloadPdfDocument(`permiso-${safePermit}-${order.code.toLowerCase()}.pdf`, doc);
   };
 
   const handleCreateWorkOrder = (order: WorkOrder) => {
@@ -3829,6 +3877,8 @@ export default function App() {
                 onOpenCreateActivity={() => setQuickCreateActivityOpen(true)}
                 onAttachOrderPdf={handleAttachOrderPdf}
                 onResolveOrderPdfDataUrl={handleResolveOrderPdfDataUrl}
+                onOpenPermitsControl={() => setPermitsModalOpen(true)}
+                onUpdateWorkOrder={handleUpdateWorkOrder}
               />
             ))}
 
@@ -3863,6 +3913,8 @@ export default function App() {
               onOpenRouteOnMap={handleOpenRouteOnMap}
               onAttachOrderPdf={handleAttachOrderPdf}
               onResolveOrderPdfDataUrl={handleResolveOrderPdfDataUrl}
+              onOpenPermitsControl={() => setPermitsModalOpen(true)}
+              onUpdateWorkOrder={handleUpdateWorkOrder}
             />
           )}
 
@@ -4355,6 +4407,21 @@ export default function App() {
           }}
         />
       )}
+
+      <PermitsManagementModal
+        isOpen={permitsModalOpen}
+        onClose={() => setPermitsModalOpen(false)}
+        workOrders={state.workOrders}
+        sites={state.sites}
+        clients={state.clients}
+        referenceDateIso={REFERENCE_DATE_ISO}
+        onUpdateWorkOrder={handleUpdateWorkOrder}
+        onSelectOrderToView={() => {
+          setPermitsModalOpen(false);
+          setActiveTab('operaciones');
+        }}
+        onDownloadPermitPdf={handleDownloadPermitPdf}
+      />
     </div>
   );
 }

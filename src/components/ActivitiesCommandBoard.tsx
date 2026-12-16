@@ -19,6 +19,8 @@ import {
   UserCheck,
   Users,
   Wrench,
+  ShieldAlert,
+  Zap,
 } from 'lucide-react';
 import type {
   ClientAccount,
@@ -44,6 +46,11 @@ import {
 } from '../utils/schedulingAvailabilityEngine';
 import { getOrderTimeWindow } from '../utils/governanceEngine';
 import {
+  evaluatePermitExpiration,
+  summarizePermits,
+} from '../utils/permitManagementEngine';
+import { REFERENCE_DATE_ISO } from '../data/seedData';
+import {
   formatPdfFileSize,
   getOrderOcPdfAttachment,
   getOrderOtPdfAttachment,
@@ -58,6 +65,7 @@ export type CommandBoardFilter =
   | 'activas'
   | 'programadas'
   | 'sin_oc'
+  | 'permisos_riesgo'
   | 'completadas';
 
 interface ActivitiesCommandBoardProps {
@@ -86,6 +94,8 @@ interface ActivitiesCommandBoardProps {
     order: WorkOrder,
     attachment: ClosureAttachmentRef
   ) => Promise<string | null>;
+  onOpenPermitsControl?: () => void;
+  onUpdateWorkOrder?: (order: WorkOrder) => void;
 }
 
 const SHORT_SERVICE_LABELS: Record<ServiceType, string> = {
@@ -159,6 +169,8 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
   onOpenRouteOnMap,
   onAttachOrderPdf,
   onResolveOrderPdfDataUrl,
+  onOpenPermitsControl,
+  onUpdateWorkOrder,
 }) => {
   const [filter, setFilter] = useState<CommandBoardFilter>(initialFilter);
   const [serviceTypeFilter, setServiceTypeFilter] = useState<'all' | ServiceType>('all');
@@ -279,6 +291,11 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
   );
   const directory = useMemo(() => buildTechnicianDirectory(users, crews), [users, crews]);
 
+  const permitSummary = useMemo(
+    () => summarizePermits(workOrders, REFERENCE_DATE_ISO),
+    [workOrders]
+  );
+
   const stats = useMemo(() => {
     let porProgramar = 0;
     let programadasActivas = 0;
@@ -326,6 +343,10 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
       }
       if (filter === 'sin_oc' && (wo.status === 'Completada' || Boolean((wo.purchaseOrderNumber ?? '').trim()))) {
         return false;
+      }
+      if (filter === 'permisos_riesgo') {
+        const pe = evaluatePermitExpiration(wo.permit, wo, REFERENCE_DATE_ISO);
+        if (wo.status === 'Completada' || (!pe.isExpired && !pe.isExpiringSoon)) return false;
       }
       if (filter === 'completadas' && wo.status !== 'Completada') return false;
 
@@ -508,6 +529,26 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
                 </button>
               )}
 
+              {onOpenPermitsControl && (
+                <button
+                  type="button"
+                  onClick={onOpenPermitsControl}
+                  className={`min-h-[44px] px-3.5 py-2 border text-sm font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                    permitSummary.atRiskCount > 0
+                      ? 'bg-rose-50 border-rose-300 text-rose-900 hover:bg-rose-100 shadow-xs'
+                      : 'bg-white border-slate-300 hover:bg-slate-50 text-slate-800'
+                  }`}
+                >
+                  <ShieldAlert className={`w-4 h-4 ${permitSummary.atRiskCount > 0 ? 'text-rose-600' : 'text-slate-600'}`} />
+                  <span>Permisos de Obra</span>
+                  {permitSummary.atRiskCount > 0 && (
+                    <span className="font-mono text-xs font-bold px-1.5 py-0.5 rounded-full bg-rose-600 text-white">
+                      {permitSummary.atRiskCount}
+                    </span>
+                  )}
+                </button>
+              )}
+
               {onCreateNewOrder && (
                 <button
                   type="button"
@@ -569,6 +610,14 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
                 { id: 'por_programar', label: `Por programar (${stats.porProgramar})` },
                 { id: 'programadas', label: `Programadas (${stats.programadasActivas})` },
                 { id: 'sin_oc', label: `Sin OC (${stats.sinOcActivas})` },
+                ...(permitSummary.atRiskCount > 0
+                  ? [
+                      {
+                        id: 'permisos_riesgo' as const,
+                        label: `⚠️ Permisos en riesgo (${permitSummary.atRiskCount})`,
+                      },
+                    ]
+                  : []),
                 { id: 'completadas', label: `Completadas (${stats.completadas})` },
               ] as const
             ).map((tab) => (
@@ -689,6 +738,32 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
                         {wo.priority === 'Urgente' && (
                           <span className="text-xs font-bold text-red-700">· Urgente</span>
                         )}
+                        {(() => {
+                          const pe = evaluatePermitExpiration(wo.permit, wo, REFERENCE_DATE_ISO);
+                          if (wo.status === 'Completada') return null;
+                          if (pe.status === 'vencido') {
+                            return (
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-800">
+                                🚨 Vencido
+                              </span>
+                            );
+                          }
+                          if (pe.status === 'vence_hoy') {
+                            return (
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-orange-100 text-orange-950">
+                                ⚠️ Vence Hoy
+                              </span>
+                            );
+                          }
+                          if (pe.status === 'por_vencer_urgente') {
+                            return (
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">
+                                ⏳ Vence en {pe.daysRemaining}d
+                              </span>
+                            );
+                          }
+                          return null;
+                        })()}
                       </div>
                       <p className="text-sm font-semibold text-slate-900 truncate group-hover:text-blue-800 transition-colors">
                         {site?.name ?? 'Local por confirmar'}
@@ -912,26 +987,70 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
                                 {wo.estimatedDurationMin} min
                               </strong>
                             </p>
-                            <p>
-                              Permiso:{' '}
-                              <strong
-                                className={
-                                  wo.permit.status === 'Aprobado'
-                                    ? 'text-emerald-700'
-                                    : 'text-amber-800'
-                                }
-                              >
-                                {wo.permit.status}
-                              </strong>{' '}
-                              · Nómina acceso:{' '}
-                              <strong
-                                className={
-                                  wo.accessRosterSentAt ? 'text-emerald-700' : 'text-amber-800'
-                                }
-                              >
-                                {wo.accessRosterSentAt ? 'Enviada' : 'Pendiente'}
-                              </strong>
-                            </p>
+                            <div className="space-y-1">
+                              <p>
+                                Permiso:{' '}
+                                <strong
+                                  className={
+                                    wo.permit.status === 'Aprobado'
+                                      ? 'text-emerald-700'
+                                      : 'text-amber-800'
+                                  }
+                                >
+                                  {wo.permit.permitNumber} ({wo.permit.status})
+                                </strong>{' '}
+                                · Nómina acceso:{' '}
+                                <strong
+                                  className={
+                                    wo.accessRosterSentAt ? 'text-emerald-700' : 'text-amber-800'
+                                  }
+                                >
+                                  {wo.accessRosterSentAt ? 'Enviada' : 'Pendiente'}
+                                </strong>
+                              </p>
+                              {(() => {
+                                const pe = evaluatePermitExpiration(wo.permit, wo, REFERENCE_DATE_ISO);
+                                return (
+                                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                    <span
+                                      className={`text-[10px] px-2 py-0.5 rounded-full border ${pe.badgeClass}`}
+                                    >
+                                      {pe.badgeLabel}
+                                    </span>
+                                    <span className="text-[11px] text-slate-600 font-mono">
+                                      (Vence: {pe.validUntil})
+                                    </span>
+                                    {pe.requiresPriorityEscalation &&
+                                      wo.priority !== 'Urgente' &&
+                                      onUpdateWorkOrder && (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            onUpdateWorkOrder({ ...wo, priority: 'Urgente' });
+                                          }}
+                                          className="px-2 py-0.5 text-[10px] font-bold bg-rose-600 text-white rounded hover:bg-rose-700 cursor-pointer inline-flex items-center gap-1"
+                                        >
+                                          <Zap className="w-2.5 h-2.5" />
+                                          Elevar a Urgente
+                                        </button>
+                                      )}
+                                    {onOpenPermitsControl && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onOpenPermitsControl();
+                                        }}
+                                        className="px-2 py-0.5 text-[10px] font-semibold bg-blue-50 text-blue-700 rounded hover:bg-blue-100 border border-blue-200 cursor-pointer"
+                                      >
+                                        Gestionar / Prórroga
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              })()}
+                            </div>
                             <p>
                               Etapa cierre:{' '}
                               <strong className={closureMeta.toneClass}>{closureMeta.label}</strong>

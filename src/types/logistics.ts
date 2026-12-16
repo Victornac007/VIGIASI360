@@ -52,7 +52,18 @@ export type WorkOrderPriority = 'Urgente' | 'Alta' | 'Normal';
 
 export type WorkOrderStatus = 'Pendiente' | 'En Camino' | 'En Sitio' | 'Completada';
 
-export type PermitStatus = 'Borrador' | 'Pendiente Firma' | 'Aprobado';
+export type PermitStatus = 'Borrador' | 'Pendiente Firma' | 'Aprobado' | 'Vencido';
+
+export type PermitRiskLevel = 'Normal' | 'Medio' | 'Alto' | 'Crítico';
+
+export type PermitExpirationStatus =
+  | 'vencido'
+  | 'vence_hoy'
+  | 'por_vencer_urgente'
+  | 'por_vencer_proximo'
+  | 'vigente'
+  | 'pendiente_aprobacion'
+  | 'sin_permiso';
 
 export type CrewStatus = 'Disponible' | 'En Ruta' | 'En Obra' | 'Descanso';
 
@@ -345,6 +356,15 @@ export interface WorkPermit {
   checklist: WorkPermitChecklistItem[];
   approvedAt?: string;
   notes: string;
+  validFrom?: string;
+  validUntil?: string;
+  permitType?: string;
+  riskLevel?: PermitRiskLevel;
+  issuerEntity?: string;
+  contactEmail?: string;
+  renewalCount?: number;
+  lastRenewedAt?: string;
+  renewalNotes?: string;
 }
 
 export type TechnicalClosureStage =
