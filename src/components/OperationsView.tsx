@@ -59,6 +59,8 @@ import { PHOTO_ASSETS, REFERENCE_DATE_ISO } from '../data/seedData';
 import { SafeImage } from './SafeImage';
 import { PrintableDocumentModal } from './PrintableDocumentModal';
 import { SmartSiteSelector } from './SmartSiteSelector';
+import { ActivitiesCommandBoard } from './ActivitiesCommandBoard';
+import { isWorkOrderScheduled } from '../utils/schedulingAvailabilityEngine';
 
 interface OperationsViewProps {
   company: CompanyProfile | null;
@@ -88,6 +90,9 @@ interface OperationsViewProps {
   onOpenFieldReportPrint: (order: WorkOrder, report: FieldExecutionRecord) => void;
   onOpenTechnicalClosure?: (order: WorkOrder) => void;
   onGenerateCorrectiveOrder?: (order: WorkOrder, report: FieldExecutionRecord) => WorkOrder | null;
+  canManageSchedule?: boolean;
+  onScheduleOrder?: (order: WorkOrder) => void;
+  onOpenCommandBoardTab?: () => void;
 }
 
 type OrderStatusFilter =
@@ -165,6 +170,9 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   onOpenFieldReportPrint,
   onOpenTechnicalClosure,
   onGenerateCorrectiveOrder,
+  canManageSchedule = true,
+  onScheduleOrder,
+  onOpenCommandBoardTab,
 }) => {
   const [statusFilter, setStatusFilter] = useState<OrderStatusFilter>('Todas');
   const [searchTerm, setSearchTerm] = useState('');
@@ -192,6 +200,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   const [newPriority, setNewPriority] = useState<WorkOrderPriority>('Normal');
   const [newCrewId, setNewCrewId] = useState<string>('');
   const [newTime, setNewTime] = useState('07:00');
+  const [newLeaveUnscheduled, setNewLeaveUnscheduled] = useState<boolean>(true);
   const [formError, setFormError] = useState<string | null>(null);
 
   // Photo form state inside detail modal
@@ -385,7 +394,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     }
   };
 
-  const openCreateModal = (urgent: boolean) => {
+  const openCreateModal = (urgent: boolean, defaultUnscheduled?: boolean) => {
     const defaultSiteId = sites[0]?.id ?? '';
     setCreateAsUrgent(urgent);
     setNewPriority(urgent ? 'Urgente' : 'Normal');
@@ -401,6 +410,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     );
     setNewCrewId('');
     setNewTime(urgent ? '17:15' : '07:00');
+    setNewLeaveUnscheduled(defaultUnscheduled !== undefined ? defaultUnscheduled : !urgent);
     setFormError(null);
     setShowCreateModal(true);
   };
@@ -418,6 +428,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     }
 
     const site = siteMap[newSiteId];
+    const selectedCrew = !newLeaveUnscheduled && newCrewId ? crewMap[newCrewId] : undefined;
     const existingFolios = [
       ...workOrders.map((w) => w.otFolio ?? ''),
       ...fieldReports.map((r) => r.otFolio),
@@ -437,20 +448,23 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
       siteId: newSiteId,
       category: newCategory,
       priority: newPriority,
-      status: newCrewId ? (newPriority === 'Urgente' ? 'En Camino' : 'Pendiente') : 'Pendiente',
-      assignedCrewId: newCrewId || null,
-      assignmentMode: newCrewId ? 'Manual' : 'Sin asignar',
-      scheduledDate: REFERENCE_DATE_ISO,
-      scheduledTime: newTime,
+      status: selectedCrew ? (newPriority === 'Urgente' ? 'En Camino' : 'Pendiente') : 'Pendiente',
+      assignedCrewId: selectedCrew ? selectedCrew.id : null,
+      assignedMemberUids: selectedCrew?.memberUids ?? [],
+      assignmentMode: selectedCrew ? 'Manual' : 'Sin asignar',
+      scheduledDate: newLeaveUnscheduled ? '' : REFERENCE_DATE_ISO,
+      scheduledTime: newLeaveUnscheduled ? '' : newTime,
       estimatedDurationMin: newPriority === 'Urgente' ? 90 : 120,
-      estimatedArrivalMin: newCrewId ? 18 : undefined,
+      estimatedArrivalMin: selectedCrew ? 18 : undefined,
       createdAt: new Date().toISOString(),
       photos: [],
       permit: {
         permitNumber: `PT-2026-${890 + workOrders.length}`,
         status: 'Borrador',
         siteSupervisor: site?.contactName ?? 'Responsable del local',
-        scheduledWindow: `${newTime} – 10:00`,
+        scheduledWindow: newLeaveUnscheduled
+          ? 'Por programar en calendario'
+          : `${newTime} – 10:00`,
         workTypeTags: [newCategory, SERVICE_TYPE_LABELS[newServiceType]],
         notes: site?.accessNotes ?? '',
         checklist: [
@@ -473,7 +487,9 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     onCreateWorkOrder(order);
     setShowCreateModal(false);
     setFeedbackBanner(
-      `Orden ${order.code} (Folio OT N° ${folio}) creada para ${site?.name ?? 'el local seleccionado'}.`
+      newLeaveUnscheduled
+        ? `Actividad ${order.code} (OT N° ${folio}) creada como "Por programar" en el Cuadro de Mando para ${site?.name ?? 'el local seleccionado'}.`
+        : `Orden ${order.code} (Folio OT N° ${folio}) creada para ${site?.name ?? 'el local seleccionado'}.`
     );
   };
 
@@ -1175,6 +1191,37 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
         </section>
       )}
 
+      {/* ZONE 3.5: Cuadro de Mando de Actividades (1. Tipo · 2. OC · 3. OT + PROGRAMAR) */}
+      <ActivitiesCommandBoard
+        mode="embedded"
+        workOrders={workOrders}
+        sites={sites}
+        clients={clients}
+        crews={crews}
+        users={users}
+        fieldReports={fieldReports}
+        invoices={invoices}
+        canManageSchedule={canManageSchedule}
+        onScheduleOrder={(order) => {
+          if (onScheduleOrder) {
+            onScheduleOrder(order);
+          } else {
+            onNavigateTab?.('agenda');
+          }
+        }}
+        onCreateNewOrder={(unscheduled) => openCreateModal(false, unscheduled ?? true)}
+        onOpenFullScreenBoard={
+          onOpenCommandBoardTab ?? (() => onNavigateTab?.('cuadro_mando'))
+        }
+        onOpenCalendarView={() => onNavigateTab?.('agenda')}
+        onOpenOrderDetail={(order, tab) => openOrderDetail(order, tab ?? 'resumen')}
+        onOpenFieldExecution={onOpenFieldExecution}
+        onOpenFieldReportPrint={onOpenFieldReportPrint}
+        onOpenTechnicalClosure={onOpenTechnicalClosure}
+        onGenerateCorrectiveOrder={onGenerateCorrectiveOrder}
+        onOpenRouteOnMap={onOpenRouteOnMap}
+      />
+
       {/* ZONE 4: Main Split — Cleaner Work Orders List (2 cols) + Active Crews (1 col) */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
         {/* Work Orders Column */}
@@ -1342,8 +1389,14 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                           <span aria-hidden="true">·</span>
                           <span className={`font-bold ${statusColor}`}>{wo.status}</span>
                           <span aria-hidden="true">·</span>
-                          <span className="tabular-nums font-medium text-slate-700">
-                            {wo.scheduledDate} {wo.scheduledTime}
+                          <span
+                            className={`tabular-nums font-medium ${
+                              isWorkOrderScheduled(wo) ? 'text-slate-700' : 'text-amber-800 font-bold'
+                            }`}
+                          >
+                            {isWorkOrderScheduled(wo)
+                              ? `${wo.scheduledDate} ${wo.scheduledTime}`
+                              : 'Por programar'}
                           </span>
                         </div>
 
@@ -2132,6 +2185,37 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                 </label>
               </div>
 
+              {/* Scheduling Option: Por programar vs Hoy */}
+              <div className="space-y-2">
+                <span className="block text-xs font-semibold text-slate-700">
+                  Programación en calendario
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setNewLeaveUnscheduled(true)}
+                    className={`min-h-[44px] px-3 py-2 rounded-xl border text-left text-xs font-semibold cursor-pointer transition-colors ${
+                      newLeaveUnscheduled
+                        ? 'bg-blue-50 border-blue-600 text-blue-950 ring-1 ring-blue-600'
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    Dejar &ldquo;Por programar&rdquo; (sin fecha aún)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewLeaveUnscheduled(false)}
+                    className={`min-h-[44px] px-3 py-2 rounded-xl border text-left text-xs font-semibold cursor-pointer transition-colors ${
+                      !newLeaveUnscheduled
+                        ? 'bg-blue-50 border-blue-600 text-blue-950 ring-1 ring-blue-600'
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    Programar para hoy con hora
+                  </button>
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <label className="block">
                   <span className="text-xs font-semibold text-slate-700">Prioridad</span>
@@ -2146,31 +2230,35 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                   </select>
                 </label>
 
-                <label className="block">
-                  <span className="text-xs font-semibold text-slate-700">Hora programada</span>
-                  <input
-                    type="time"
-                    value={newTime}
-                    onChange={(e) => setNewTime(e.target.value)}
-                    className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm border border-slate-200 rounded-xl"
-                  />
-                </label>
+                {!newLeaveUnscheduled && (
+                  <>
+                    <label className="block">
+                      <span className="text-xs font-semibold text-slate-700">Hora programada</span>
+                      <input
+                        type="time"
+                        value={newTime}
+                        onChange={(e) => setNewTime(e.target.value)}
+                        className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                      />
+                    </label>
 
-                <label className="block">
-                  <span className="text-xs font-semibold text-slate-700">Cuadrilla</span>
-                  <select
-                    value={newCrewId}
-                    onChange={(e) => setNewCrewId(e.target.value)}
-                    className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
-                  >
-                    <option value="">Asignar luego</option>
-                    {crews.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    <label className="block">
+                      <span className="text-xs font-semibold text-slate-700">Cuadrilla</span>
+                      <select
+                        value={newCrewId}
+                        onChange={(e) => setNewCrewId(e.target.value)}
+                        className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                      >
+                        <option value="">Asignar luego</option>
+                        {crews.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </>
+                )}
               </div>
 
               <label className="block">

@@ -3,6 +3,7 @@ import {
   CORE_CURTAIN_CHECKLIST_LABELS,
   createDefaultCompanyTemplateConfig,
 } from '../utils/montelecConfigEngine';
+import { AC_MONTELEC_EASY_SITES } from './acMontelecEasySites';
 
 const SAMPLE_SIG_SUPERVISOR =
   'data:image/svg+xml;utf8,' +
@@ -1911,54 +1912,7 @@ export const AC_MONTELEC_STATE: OperationsState = {
   ],
   templateConfig: createDefaultCompanyTemplateConfig('emp_ac_montelec'),
   sites: [
-    {
-      id: 'acm-site-1',
-      clientId: 'acm-cli-cencosud',
-      code: 'EASY-E643',
-      storeCode: 'E643',
-      name: 'Easy (E643) Sucursal Ochagavía',
-      venueType: 'Tienda Retail',
-      sector: 'Pedro Aguirre Cerda · Zona Sur Santiago',
-      address: 'Av. José Joaquín Prieto Vial 6400, Pedro Aguirre Cerda, Región Metropolitana',
-      contactName: 'Encargado de Mantención Easy Ochagavía',
-      contactPhone: '+56 2 2480 6430',
-      zonalManager: 'Supervisor Zonal Sur Cencosud',
-      accessLeadDays: 4,
-      accessNotes: 'Ingreso técnico por Patio Constructor con EPP dieléctrico, credencial contratista Cencosud y OT vigente.',
-      position: { lat: -33.5042, lng: -70.6698 },
-    },
-    {
-      id: 'acm-site-2',
-      clientId: 'acm-cli-cencosud',
-      code: 'EASY-E512',
-      storeCode: 'E512',
-      name: 'Easy (E512) Sucursal El Llano',
-      venueType: 'Tienda Retail',
-      sector: 'San Miguel · Gran Avenida',
-      address: 'Av. José Miguel Carrera 4180, San Miguel, Región Metropolitana',
-      contactName: 'Luis Vargas Arcos (Encargado Mantención)',
-      contactPhone: '+56 2 2480 5120',
-      zonalManager: 'Jefa de Ventas Easy El Llano',
-      accessLeadDays: 4,
-      accessNotes: 'Coordinar apertura de cortina acceso principal 07:30 previo a ingreso público; firma y timbre en recepción.',
-      position: { lat: -33.4896, lng: -70.6512 },
-    },
-    {
-      id: 'acm-site-3',
-      clientId: 'acm-cli-cencosud',
-      code: 'CENC-PN01',
-      storeCode: 'PN01',
-      name: 'Mall Portal Ñuñoa · Accesos Cencosud',
-      venueType: 'Centro Comercial',
-      sector: 'Ñuñoa · Sector Oriente Santiago',
-      address: 'Av. José Pedro Alessandri 1166, Ñuñoa, Región Metropolitana',
-      contactName: 'Supervisor Zonal Cencosud',
-      contactPhone: '+56 2 2590 1166',
-      zonalManager: 'Supervisor Zonal Oriente Cencosud',
-      accessLeadDays: 4,
-      accessNotes: 'Requiere bloqueo eléctrico LOTO en tablero fuerza cortinas antes de intervenir caja reductora.',
-      position: { lat: -33.4578, lng: -70.5982 },
-    },
+    ...AC_MONTELEC_EASY_SITES,
     {
       id: 'acm-site-4',
       clientId: 'acm-cli-plazas-mall',

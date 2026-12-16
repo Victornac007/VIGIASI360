@@ -22,6 +22,7 @@ import type {
   WorkOrder,
 } from '../types/logistics';
 import { REFERENCE_DATE_ISO, WORKSHOP_ORIGIN } from '../data/seedData';
+import { isSiteAddressPending, PENDING_ADDRESS_PLACEHOLDER } from '../data/acMontelecEasySites';
 import {
   buildClientMonthlyConsolidation,
   formatMonthKeyEs,
@@ -122,6 +123,7 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
 }) => {
   const [selectedClientId, setSelectedClientId] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [onlyPendingAddress, setOnlyPendingAddress] = useState(false);
   const [consolidationClientId, setConsolidationClientId] = useState<string | null>(null);
   const [consolidationMonth, setConsolidationMonth] = useState<string>('todos');
   const [consolidationSiteId, setConsolidationSiteId] = useState<string>('todas');
@@ -187,6 +189,7 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
   const [sAddress, setSAddress] = useState('');
   const [sContactName, setSContactName] = useState('');
   const [sContactPhone, setSContactPhone] = useState('');
+  const [sContactEmail, setSContactEmail] = useState('');
   const [sZonal, setSZonal] = useState('');
   const [sLeadDays, setSLeadDays] = useState('3');
   const [sAccessNotes, setSAccessNotes] = useState('');
@@ -235,21 +238,36 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
     );
   }, [clients, searchQuery]);
 
+  const pendingAddressCount = useMemo(
+    () =>
+      sites.filter(
+        (s) =>
+          (selectedClientId === 'ALL' || s.clientId === selectedClientId) &&
+          isSiteAddressPending(s.address)
+      ).length,
+    [sites, selectedClientId]
+  );
+
   const filteredSites = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return sites.filter((s) => {
       if (selectedClientId !== 'ALL' && s.clientId !== selectedClientId) return false;
+      if (onlyPendingAddress && !isSiteAddressPending(s.address)) return false;
       if (!q) return true;
       const clientName = s.clientId ? (clientMap.get(s.clientId)?.name ?? '') : '';
       return (
         s.name.toLowerCase().includes(q) ||
         (s.storeCode ?? s.code).toLowerCase().includes(q) ||
+        s.code.toLowerCase().includes(q) ||
+        s.sector.toLowerCase().includes(q) ||
         s.address.toLowerCase().includes(q) ||
         s.contactName.toLowerCase().includes(q) ||
+        (s.contactEmail ?? '').toLowerCase().includes(q) ||
+        (s.zonalManager ?? '').toLowerCase().includes(q) ||
         clientName.toLowerCase().includes(q)
       );
     });
-  }, [sites, selectedClientId, searchQuery, clientMap]);
+  }, [sites, selectedClientId, onlyPendingAddress, searchQuery, clientMap]);
 
   const openNewClientModal = () => {
     setEditingClient(null);
@@ -363,6 +381,7 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
     setSAddress('');
     setSContactName(linkedClient?.primaryContactName ?? '');
     setSContactPhone(linkedClient?.primaryContactPhone ?? '');
+    setSContactEmail(linkedClient?.primaryContactEmail ?? '');
     setSZonal(linkedClient?.zonalManagerName ?? '');
     setSLeadDays(String(linkedClient?.accessLeadDays ?? 3));
     setSAccessNotes('');
@@ -377,9 +396,10 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
     setSName(site.name);
     setSVenueType(site.venueType);
     setSSector(site.sector);
-    setSAddress(site.address);
+    setSAddress(isSiteAddressPending(site.address) ? '' : site.address);
     setSContactName(site.contactName);
     setSContactPhone(site.contactPhone);
+    setSContactEmail(site.contactEmail ?? '');
     setSZonal(site.zonalManager ?? '');
     setSLeadDays(String(site.accessLeadDays ?? 3));
     setSAccessNotes(site.accessNotes);
@@ -389,8 +409,8 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
 
   const handleSiteSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!sName.trim() || !sAddress.trim()) {
-      setSError('Completa el nombre de la sucursal y su dirección física.');
+    if (!sName.trim()) {
+      setSError('Completa el nombre de la sucursal.');
       return;
     }
     const cleanCode =
@@ -405,9 +425,10 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
       name: sName.trim(),
       venueType: sVenueType,
       sector: sSector.trim() || 'Región Metropolitana',
-      address: sAddress.trim(),
+      address: sAddress.trim() || PENDING_ADDRESS_PLACEHOLDER,
       contactName: sContactName.trim() || 'Encargado de Local',
       contactPhone: sContactPhone.trim() || '+56 9 0000 0000',
+      contactEmail: sContactEmail.trim().toLowerCase() || undefined,
       zonalManager: sZonal.trim() || undefined,
       accessLeadDays: leadDays,
       accessNotes:
@@ -511,15 +532,31 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
             className="w-full min-h-[40px] pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
           />
         </div>
-        {selectedClientId !== 'ALL' && (
-          <button
-            type="button"
-            onClick={() => setSelectedClientId('ALL')}
-            className="min-h-[38px] px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-medium rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Ver todas las sucursales ({sites.length})
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {pendingAddressCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setOnlyPendingAddress((prev) => !prev)}
+              aria-pressed={onlyPendingAddress}
+              className={`min-h-[38px] px-3 py-1.5 text-xs font-semibold rounded-xl whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
+                onlyPendingAddress
+                  ? 'bg-amber-700 text-white border-amber-700 hover:bg-amber-800'
+                  : 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+              }`}
+            >
+              Pendientes de dirección ({pendingAddressCount})
+            </button>
+          )}
+          {selectedClientId !== 'ALL' && (
+            <button
+              type="button"
+              onClick={() => setSelectedClientId('ALL')}
+              className="min-h-[38px] px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-medium rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Ver todas las sucursales ({sites.length})
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Client Accounts Directory Grid */}
@@ -767,13 +804,33 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
 
                       <h4 className="text-sm font-bold text-slate-900">{site.name}</h4>
 
-                      <p className="text-xs text-slate-600">{site.address}</p>
+                      <p
+                        className={`text-xs ${
+                          isSiteAddressPending(site.address)
+                            ? 'text-amber-800 font-medium'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        {isSiteAddressPending(site.address)
+                          ? `Dirección exacta pendiente de completar · ${site.sector}`
+                          : `${site.address} · ${site.sector}`}
+                      </p>
 
                       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-slate-500">
                         <span>
-                          Contacto: <strong className="font-medium text-slate-700">{site.contactName}</strong> ({site.contactPhone})
+                          Coordinador:{' '}
+                          <strong className="font-medium text-slate-700">{site.contactName}</strong>{' '}
+                          ({site.contactPhone})
                         </span>
-                        {site.zonalManager && (
+                        {site.contactEmail && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono text-[11px] text-slate-600">
+                              {site.contactEmail}
+                            </span>
+                          </>
+                        )}
+                        {site.zonalManager && !site.zonalManager.includes(site.contactName) && (
                           <>
                             <span aria-hidden="true">·</span>
                             <span>Zonal: {site.zonalManager}</span>
@@ -799,10 +856,14 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
                     <button
                       type="button"
                       onClick={() => openEditSiteModal(site)}
-                      className="min-h-[38px] px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                      className={`min-h-[38px] px-3 py-1.5 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer border ${
+                        isSiteAddressPending(site.address)
+                          ? 'bg-amber-50 border-amber-300 hover:bg-amber-100 text-amber-900'
+                          : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-800'
+                      }`}
                     >
                       <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                      Editar sucursal
+                      {isSiteAddressPending(site.address) ? 'Completar dirección' : 'Editar sucursal'}
                     </button>
                   </div>
                 </div>
@@ -1168,46 +1229,56 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
               </label>
 
               <label className="block space-y-1 text-xs font-medium text-slate-700 sm:col-span-2">
-                <span>Dirección física *</span>
+                <span>Dirección física (dejar vacío si aún está por completar)</span>
                 <input
                   type="text"
-                  required
                   value={sAddress}
                   onChange={(e) => setSAddress(e.target.value)}
-                  placeholder="Ej. Av. Las Condes 11049, Las Condes"
+                  placeholder="Ej. Av. Kennedy 9001, Las Condes, Región Metropolitana"
                   className="w-full min-h-[42px] px-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-900"
                 />
               </label>
 
               <label className="block space-y-1 text-xs font-medium text-slate-700">
-                <span>Encargado del local</span>
+                <span>Encargado / Coordinador</span>
                 <input
                   type="text"
                   value={sContactName}
                   onChange={(e) => setSContactName(e.target.value)}
-                  placeholder="Nombre encargado en tienda"
+                  placeholder="Nombre encargado o coordinador"
                   className="w-full min-h-[42px] px-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-900"
                 />
               </label>
 
               <label className="block space-y-1 text-xs font-medium text-slate-700">
-                <span>Teléfono local</span>
+                <span>Teléfono local / coordinador</span>
                 <input
                   type="tel"
                   value={sContactPhone}
                   onChange={(e) => setSContactPhone(e.target.value)}
-                  placeholder="+56 2 2000 0000"
+                  placeholder="+56 9 0000 0000"
+                  className="w-full min-h-[42px] px-3 py-2 border border-slate-200 rounded-xl font-mono text-xs text-slate-900"
+                />
+              </label>
+
+              <label className="block space-y-1 text-xs font-medium text-slate-700 sm:col-span-2">
+                <span>Correo Jefe / Coordinador</span>
+                <input
+                  type="email"
+                  value={sContactEmail}
+                  onChange={(e) => setSContactEmail(e.target.value)}
+                  placeholder="coordinador@cencosud.cl"
                   className="w-full min-h-[42px] px-3 py-2 border border-slate-200 rounded-xl font-mono text-xs text-slate-900"
                 />
               </label>
 
               <label className="block space-y-1 text-xs font-medium text-slate-700">
-                <span>Zonal responsable</span>
+                <span>Zona / Zonal responsable</span>
                 <input
                   type="text"
                   value={sZonal}
                   onChange={(e) => setSZonal(e.target.value)}
-                  placeholder="Ej. Zonal Oriente"
+                  placeholder="Ej. Zona 1 · Oscar Ortega"
                   className="w-full min-h-[42px] px-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-900"
                 />
               </label>

@@ -288,14 +288,25 @@ service cloud.firestore {
 
       // Client sites
       match /sites/{siteId} {
+        function isValidSite(data) {
+          return data.id is string && isValidId(data.id)
+            && data.orgId == companyId
+            && data.code is string && data.code.size() >= 1 && data.code.size() <= 40
+            && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
+            && data.address is string && data.address.size() <= 240
+            && (!('contactEmail' in data) || (data.contactEmail is string && data.contactEmail.size() <= 200))
+            && (!('placeId' in data) || (data.placeId is string && data.placeId.size() <= 200))
+            && data.updatedAt == request.time;
+        }
+
         allow read: if hasTenantRole(companyId, ['admin', 'supervisor', 'operario']);
         allow create: if hasTenantRole(companyId, ['admin', 'supervisor']) && isValidId(siteId)
-          && request.resource.data.id == siteId && request.resource.data.orgId == companyId
-          && request.resource.data.updatedAt == request.time;
+          && isValidSite(request.resource.data)
+          && request.resource.data.id == siteId;
         allow update: if hasTenantRole(companyId, ['admin', 'supervisor']) && isValidId(siteId)
-          && request.resource.data.id == resource.data.id && request.resource.data.orgId == companyId
-          && request.resource.data.updatedAt == request.time
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['clientId', 'code', 'storeCode', 'name', 'venueType', 'sector', 'address', 'contactName', 'contactPhone', 'zonalManager', 'accessLeadDays', 'accessNotes', 'position', 'placeId', 'updatedAt']);
+          && isValidSite(request.resource.data)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['clientId', 'code', 'storeCode', 'name', 'venueType', 'sector', 'address', 'contactName', 'contactPhone', 'contactEmail', 'zonalManager', 'accessLeadDays', 'accessNotes', 'position', 'placeId', 'updatedAt']);
         allow delete: if hasTenantRole(companyId, ['admin']) && isValidId(siteId);
       }
 

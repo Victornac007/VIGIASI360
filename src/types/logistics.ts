@@ -1,6 +1,7 @@
 export type NavTab =
   | 'empresas'
   | 'operaciones'
+  | 'cuadro_mando'
   | 'agenda'
   | 'mapa'
   | 'activos'
@@ -295,6 +296,7 @@ export interface SiteLocation {
   address: string;
   contactName: string;
   contactPhone: string;
+  contactEmail?: string;
   zonalManager?: string;
   accessLeadDays?: number;
   accessNotes: string;

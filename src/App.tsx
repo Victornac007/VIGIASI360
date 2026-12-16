@@ -10,6 +10,7 @@ import {
   CalendarClock,
   ClipboardList,
   Eye,
+  LayoutList,
   LogOut,
   MapPin,
   MoreHorizontal,
@@ -137,6 +138,8 @@ import {
   type UpdateCompanyInput,
 } from './components/CompaniesAdminView';
 import { OperationsView } from './components/OperationsView';
+import { ActivitiesCommandBoard } from './components/ActivitiesCommandBoard';
+import { QuickCreateActivityModal } from './components/QuickCreateActivityModal';
 import { ScheduleView } from './components/ScheduleView';
 import { MapLogisticsView } from './components/MapLogisticsView';
 import { StoreAssetsView } from './components/StoreAssetsView';
@@ -196,6 +199,10 @@ import {
   loadOfflineSyncQueue,
   persistOfflineSyncQueue,
 } from './services/offlineStorage';
+import {
+  hasAnyAssignedPersonnel,
+  isWorkOrderScheduled,
+} from './utils/schedulingAvailabilityEngine';
 
 const STORAGE_KEY = 'vigiaops_multitenant_v8';
 
@@ -205,10 +212,52 @@ interface LocalMultiTenantStore {
   activeCompanyId: string;
 }
 
+function mergeAcMontelecSeedSites(
+  existingSites: SiteLocation[],
+  seedSites: SiteLocation[]
+): SiteLocation[] {
+  const updated = existingSites.map((s) => {
+    if (s.id === 'acm-site-2' && (s.storeCode ?? '').toUpperCase() === 'E512' && s.name.toLowerCase().includes('llano')) {
+      const seedElLlano = seedSites.find((x) => x.id === 'acm-site-2');
+      if (seedElLlano) {
+        return { ...seedElLlano, address: s.address, accessNotes: s.accessNotes };
+      }
+    }
+    if (s.id === 'acm-site-3' && (s.storeCode ?? '').toUpperCase() === 'PN01' && s.name.toLowerCase().includes('ñuñoa')) {
+      const seedPortal = seedSites.find((x) => x.id === 'acm-site-3');
+      if (seedPortal) {
+        return { ...seedPortal, address: s.address, accessNotes: s.accessNotes };
+      }
+    }
+    return s;
+  });
+
+  const existingIds = new Set(updated.map((s) => s.id));
+  const existingCodes = new Set(
+    updated.map((s) => (s.storeCode ?? '').trim().toUpperCase()).filter(Boolean)
+  );
+  const additions: SiteLocation[] = [];
+  for (const seedSite of seedSites) {
+    if (existingIds.has(seedSite.id)) continue;
+    const sc = (seedSite.storeCode ?? '').trim().toUpperCase();
+    if (sc && existingCodes.has(sc)) continue;
+    additions.push(seedSite);
+    if (sc) existingCodes.add(sc);
+  }
+  return additions.length > 0 ? [...updated, ...additions] : updated;
+}
+
 function normalizeCompanyState(companyId: string, raw: OperationsState): OperationsState {
   const seedFallback = INITIAL_COMPANY_STATES[companyId];
+  const baseSites = Array.isArray(raw.sites) ? raw.sites : (seedFallback?.sites ?? []);
+  const sites =
+    companyId === AC_MONTELEC_COMPANY_ID && seedFallback
+      ? mergeAcMontelecSeedSites(baseSites, seedFallback.sites)
+      : baseSites;
+
   return {
     ...raw,
+    sites,
     clients: Array.isArray(raw.clients) ? raw.clients : (seedFallback?.clients ?? []),
     fieldReports: Array.isArray(raw.fieldReports)
       ? raw.fieldReports
@@ -318,7 +367,8 @@ const DEMO_VISITOR_PROFILE: UserProfile = {
 const SECTION_TITLES: Record<NavTab, { title: string; shortLabel: string }> = {
   empresas: { title: 'Empresas y Espacios Aislados', shortLabel: 'Empresas' },
   operaciones: { title: 'Operaciones y Despacho', shortLabel: 'Obras' },
-  agenda: { title: 'Agenda Multi-Obra y Turnos', shortLabel: 'Agenda' },
+  cuadro_mando: { title: 'Cuadro de Mando de Actividades', shortLabel: 'Mando' },
+  agenda: { title: 'Calendario y Disponibilidad', shortLabel: 'Agenda' },
   mapa: { title: 'Mapa y Rutas GPS', shortLabel: 'Mapa' },
   activos: { title: 'Activos y Tiendas', shortLabel: 'Activos' },
   herramientas: { title: 'Herramientas QR', shortLabel: 'Taller QR' },
@@ -378,6 +428,8 @@ export default function App() {
     orderId: string;
     report: FieldExecutionRecord;
   } | null>(null);
+  const [schedulingOrderId, setSchedulingOrderId] = useState<string | null>(null);
+  const [quickCreateActivityOpen, setQuickCreateActivityOpen] = useState<boolean>(false);
   const [comfortTextMode, setComfortTextMode] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     try {
@@ -804,6 +856,14 @@ export default function App() {
     [visibleWorkOrders]
   );
 
+  const unscheduledActivitiesCount = useMemo(
+    () =>
+      visibleWorkOrders.filter(
+        (w) => w.status !== 'Completada' && (!isWorkOrderScheduled(w) || !hasAnyAssignedPersonnel(w))
+      ).length,
+    [visibleWorkOrders]
+  );
+
   const scheduleConflictCount = useMemo(
     () => detectScheduleConflicts(state.workOrders, state.crews, state.sites, REFERENCE_DATE_ISO).length,
     [state.workOrders, state.crews, state.sites]
@@ -1182,6 +1242,11 @@ export default function App() {
     }
   };
 
+  const handleStartSchedulingOrder = (order: WorkOrder) => {
+    setSchedulingOrderId(order.id);
+    setActiveTab('agenda');
+  };
+
   const handleRescheduleOrder = (
     orderId: string,
     updates: {
@@ -1189,11 +1254,17 @@ export default function App() {
       scheduledTime: string;
       estimatedDurationMin: number;
       assignedCrewId: string | null;
+      assignedMemberUids?: string[];
     }
   ) => {
     const crew = updates.assignedCrewId
       ? state.crews.find((c) => c.id === updates.assignedCrewId)
       : undefined;
+    const nextMemberUids =
+      updates.assignedMemberUids !== undefined
+        ? updates.assignedMemberUids
+        : (crew?.memberUids ?? []);
+    const hasPersonnel = Boolean(updates.assignedCrewId || nextMemberUids.length > 0);
     const win = getOrderTimeWindow({
       scheduledTime: updates.scheduledTime,
       estimatedDurationMin: updates.estimatedDurationMin,
@@ -1209,8 +1280,8 @@ export default function App() {
           scheduledTime: updates.scheduledTime,
           estimatedDurationMin: updates.estimatedDurationMin,
           assignedCrewId: updates.assignedCrewId,
-          assignedMemberUids: crew?.memberUids ?? [],
-          assignmentMode: updates.assignedCrewId ? 'Manual' : 'Sin asignar',
+          assignedMemberUids: nextMemberUids,
+          assignmentMode: hasPersonnel ? 'Manual' : 'Sin asignar',
           permit: {
             ...wo.permit,
             scheduledWindow: `${win.startLabel} – ${win.endLabel}`,
@@ -1222,12 +1293,19 @@ export default function App() {
     if (updatedOrder && useCloudData) {
       void upsertWorkOrderDoc(activeCompanyId, updatedOrder);
     }
+    const techNames = nextMemberUids
+      .map((uid) => state.users.find((u) => u.uid === uid)?.displayName)
+      .filter(Boolean);
     recordAudit(
       'agenda',
-      'Reprogramación horaria',
+      'Programación en calendario',
       orderId,
       `Ventana actualizada a ${updates.scheduledDate} ${win.startLabel}–${win.endLabel}${
-        crew ? ` (${crew.name})` : ''
+        techNames.length > 0
+          ? ` (Técnicos: ${techNames.join(', ')})`
+          : crew
+          ? ` (${crew.name})`
+          : ''
       }.`
     );
   };
@@ -3221,8 +3299,15 @@ export default function App() {
       alertCount: urgentCount,
     },
     {
+      id: 'cuadro_mando',
+      label: 'Cuadro de Mando',
+      shortLabel: 'Mando',
+      icon: LayoutList,
+      alertCount: unscheduledActivitiesCount,
+    },
+    {
       id: 'agenda',
-      label: 'Agenda y Turnos',
+      label: 'Agenda y Calendario',
       shortLabel: 'Agenda',
       icon: CalendarClock,
       alertCount: scheduleConflictCount,
@@ -3267,7 +3352,7 @@ export default function App() {
   // Mobile thumb nav: Operario uses 4 focused items directly; Managers use 4 primary + "Más" sheet
   const mobilePrimaryIds: NavTab[] = perms.isOperarioFocused
     ? ['operaciones', 'mapa', 'activos', 'herramientas']
-    : ['operaciones', 'agenda', 'mapa', 'gestion'];
+    : ['operaciones', 'cuadro_mando', 'agenda', 'gestion'];
 
   const mobilePrimaryItems = navItems.filter((item) => mobilePrimaryIds.includes(item.id));
   const mobileOverflowItems = navItems.filter((item) => !mobilePrimaryIds.includes(item.id));
@@ -3621,8 +3706,43 @@ export default function App() {
                     ? (order, report) => handleGenerateCorrectiveOrderFromReport(report, order)
                     : undefined
                 }
+                canManageSchedule={perms.canManageSchedule}
+                onScheduleOrder={handleStartSchedulingOrder}
+                onOpenCommandBoardTab={() => setActiveTab('cuadro_mando')}
               />
             ))}
+
+          {activeTab === 'cuadro_mando' && perms.allowedTabs.includes('cuadro_mando') && (
+            <ActivitiesCommandBoard
+              mode="standalone"
+              workOrders={visibleWorkOrders}
+              sites={state.sites}
+              clients={state.clients}
+              crews={state.crews}
+              users={state.users}
+              fieldReports={state.fieldReports}
+              invoices={state.invoices}
+              canManageSchedule={perms.canManageSchedule}
+              onScheduleOrder={handleStartSchedulingOrder}
+              onCreateNewOrder={() => setQuickCreateActivityOpen(true)}
+              onOpenCalendarView={() => setActiveTab('agenda')}
+              onOpenFieldExecution={(order) => setFieldExecutionOrderId(order.id)}
+              onOpenFieldReportPrint={(order, report) =>
+                setPrintPreviewState({ orderId: order.id, report })
+              }
+              onOpenTechnicalClosure={
+                perms.canViewFinance
+                  ? (order) => setTechnicalClosureOrderId(order.id)
+                  : undefined
+              }
+              onGenerateCorrectiveOrder={
+                !perms.isOperarioFocused
+                  ? (order, report) => handleGenerateCorrectiveOrderFromReport(report, order)
+                  : undefined
+              }
+              onOpenRouteOnMap={handleOpenRouteOnMap}
+            />
+          )}
 
           {activeTab === 'agenda' && perms.allowedTabs.includes('agenda') && (
             <ScheduleView
@@ -3639,6 +3759,9 @@ export default function App() {
               assets={state.assets}
               attendanceLogs={state.attendanceLogs}
               canManageSchedule={perms.canManageSchedule}
+              schedulingOrderId={schedulingOrderId}
+              onSelectSchedulingOrder={setSchedulingOrderId}
+              onReturnToCommandBoard={() => setActiveTab('cuadro_mando')}
               onRescheduleOrder={handleRescheduleOrder}
               onBatchAssignDayCrews={handleBatchAssignDayCrews}
               onCreateScheduledOrder={handleCreateWorkOrder}
@@ -4087,6 +4210,28 @@ export default function App() {
             />
           );
         })()}
+
+      {quickCreateActivityOpen && (
+        <QuickCreateActivityModal
+          company={activeCompany}
+          templateConfig={state.templateConfig}
+          sites={state.sites}
+          clients={state.clients}
+          assets={state.assets}
+          crews={state.crews}
+          workOrders={state.workOrders}
+          fieldReports={state.fieldReports}
+          defaultUnscheduled
+          onClose={() => setQuickCreateActivityOpen(false)}
+          onCreated={(order, openCalendarNow) => {
+            handleCreateWorkOrder(order);
+            setQuickCreateActivityOpen(false);
+            if (openCalendarNow) {
+              handleStartSchedulingOrder(order);
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -660,9 +660,13 @@ export async function updateCompanyDoc(
   }
 }
 
+const syncedSeedCatalogCompanies = new Set<string>();
+
 /**
  * Seeds initial catalog into /companies/demo_publica or /companies/emp_ac_montelec once
- * when an Admin or Superadmin enters a fresh core workspace. Additional custom companies start clean.
+ * when an Admin or Superadmin enters a fresh core workspace. For AC MONTELEC, also
+ * incrementally inserts any newly added Easy 2026 catalog stores that do not exist yet
+ * without overwriting addresses or fields already edited by company administrators.
  */
 export async function seedInitialCatalogIfEmpty(
   companyId: string,
@@ -671,13 +675,81 @@ export async function seedInitialCatalogIfEmpty(
   const seed = INITIAL_COMPANY_STATES[companyId];
   if (!seed) return;
   if (actor.role !== 'superadmin' && actor.role !== 'admin') return;
+  if (syncedSeedCatalogCompanies.has(companyId)) return;
 
+  let existingSites;
   try {
     const sitesQuery = query(companyCollection(companyId, 'sites'), where('orgId', '==', companyId));
-    const existingSites = await getDocs(sitesQuery);
-    if (!existingSites.empty) return;
+    existingSites = await getDocs(sitesQuery);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, `companies/${companyId}/sites`);
+  }
+
+  syncedSeedCatalogCompanies.add(companyId);
+
+  if (existingSites && !existingSites.empty) {
+    if (companyId === AC_MONTELEC_COMPANY_ID) {
+      const existingById = new Map<string, Record<string, unknown>>();
+      const existingStoreCodes = new Set<string>();
+      for (const docSnap of existingSites.docs) {
+        const data = docSnap.data() as Record<string, unknown>;
+        existingById.set(docSnap.id, data);
+        const sc = String(data.storeCode ?? '').trim().toUpperCase();
+        if (sc) existingStoreCodes.add(sc);
+      }
+
+      const sitesToUpsert: SiteLocation[] = [];
+
+      // Reconcile legacy seed site codes (El Llano E512 -> E513, Portal Ñuñoa PN01 -> E775)
+      // while strictly preserving any address/notes previously customized by admins.
+      const legacyElLlano = existingById.get('acm-site-2');
+      if (
+        legacyElLlano &&
+        String(legacyElLlano.storeCode ?? '').toUpperCase() === 'E512' &&
+        String(legacyElLlano.name ?? '').toLowerCase().includes('llano')
+      ) {
+        const seedElLlano = seed.sites.find((s) => s.id === 'acm-site-2');
+        if (seedElLlano) {
+          existingStoreCodes.delete('E512');
+          existingStoreCodes.add('E513');
+          sitesToUpsert.push({
+            ...seedElLlano,
+            address: String(legacyElLlano.address ?? seedElLlano.address),
+            accessNotes: String(legacyElLlano.accessNotes ?? seedElLlano.accessNotes),
+          });
+        }
+      }
+
+      const legacyPortalNunoa = existingById.get('acm-site-3');
+      if (
+        legacyPortalNunoa &&
+        String(legacyPortalNunoa.storeCode ?? '').toUpperCase() === 'PN01' &&
+        String(legacyPortalNunoa.name ?? '').toLowerCase().includes('ñuñoa')
+      ) {
+        const seedPortalNunoa = seed.sites.find((s) => s.id === 'acm-site-3');
+        if (seedPortalNunoa) {
+          existingStoreCodes.add('E775');
+          sitesToUpsert.push({
+            ...seedPortalNunoa,
+            address: String(legacyPortalNunoa.address ?? seedPortalNunoa.address),
+            accessNotes: String(legacyPortalNunoa.accessNotes ?? seedPortalNunoa.accessNotes),
+          });
+        }
+      }
+
+      for (const seedSite of seed.sites) {
+        if (existingById.has(seedSite.id)) continue;
+        const sc = (seedSite.storeCode ?? '').trim().toUpperCase();
+        if (sc && existingStoreCodes.has(sc)) continue;
+        sitesToUpsert.push(seedSite);
+        if (sc) existingStoreCodes.add(sc);
+      }
+
+      if (sitesToUpsert.length > 0) {
+        await Promise.all(sitesToUpsert.map((s) => upsertSiteDoc(companyId, s)));
+      }
+    }
+    return;
   }
 
   await Promise.all(seed.clients.map((c) => upsertClientDoc(companyId, c)));
@@ -1053,6 +1125,7 @@ export async function upsertSiteDoc(companyId: string, site: SiteLocation): Prom
   };
   if (site.clientId) payload.clientId = clampStr(site.clientId, 128);
   if (site.storeCode) payload.storeCode = clampStr(site.storeCode, 32);
+  if (site.contactEmail) payload.contactEmail = clampStr(site.contactEmail, 200);
   if (site.zonalManager) payload.zonalManager = clampStr(site.zonalManager, 120);
   if (site.accessLeadDays !== undefined) {
     payload.accessLeadDays = Math.max(0, Math.min(30, Math.round(site.accessLeadDays)));

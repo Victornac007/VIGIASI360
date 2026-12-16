@@ -238,7 +238,7 @@ export function getRolePermissions(role: UserRole): RolePermissions {
         canViewAudit: true,
         canPreviewRoles: true,
         isOperarioFocused: false,
-        allowedTabs: ['empresas', 'operaciones', 'agenda', 'mapa', 'activos', 'herramientas', 'gestion', 'finanzas'],
+        allowedTabs: ['empresas', 'operaciones', 'cuadro_mando', 'agenda', 'mapa', 'activos', 'herramientas', 'gestion', 'finanzas'],
       };
     case 'admin':
       return {
@@ -253,7 +253,7 @@ export function getRolePermissions(role: UserRole): RolePermissions {
         canViewAudit: true,
         canPreviewRoles: false,
         isOperarioFocused: false,
-        allowedTabs: ['operaciones', 'agenda', 'mapa', 'activos', 'herramientas', 'gestion', 'finanzas'],
+        allowedTabs: ['operaciones', 'cuadro_mando', 'agenda', 'mapa', 'activos', 'herramientas', 'gestion', 'finanzas'],
       };
     case 'supervisor':
       return {
@@ -268,7 +268,7 @@ export function getRolePermissions(role: UserRole): RolePermissions {
         canViewAudit: true,
         canPreviewRoles: false,
         isOperarioFocused: false,
-        allowedTabs: ['operaciones', 'agenda', 'mapa', 'activos', 'herramientas', 'gestion'],
+        allowedTabs: ['operaciones', 'cuadro_mando', 'agenda', 'mapa', 'activos', 'herramientas', 'gestion'],
       };
     case 'operario':
       return {
