@@ -819,8 +819,8 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
                       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-slate-500">
                         <span>
                           Coordinador:{' '}
-                          <strong className="font-medium text-slate-700">{site.contactName}</strong>{' '}
-                          ({site.contactPhone})
+                          <strong className="font-medium text-slate-700">{site.contactName}</strong>
+                          {site.contactPhone ? ` (${site.contactPhone})` : ''}
                         </span>
                         {site.contactEmail && (
                           <>

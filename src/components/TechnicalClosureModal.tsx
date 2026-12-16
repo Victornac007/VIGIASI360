@@ -67,6 +67,10 @@ interface TechnicalClosureModalProps {
   onCreateInvoiceFromClosure?: (order: WorkOrder) => void;
   onOpenFieldReportPrint?: (workOrderId: string) => void;
   onOpenFieldExecution?: (workOrderId: string) => void;
+  onResolveOrderPdfDataUrl?: (
+    order: WorkOrder,
+    attachment: ClosureAttachmentRef
+  ) => Promise<string | null>;
 }
 
 const MAX_ATTACHMENT_BYTES = 350 * 1024;
@@ -94,6 +98,7 @@ export const TechnicalClosureModal: React.FC<TechnicalClosureModalProps> = ({
   onCreateInvoiceFromClosure,
   onOpenFieldReportPrint,
   onOpenFieldExecution,
+  onResolveOrderPdfDataUrl,
 }) => {
   const currency = company?.currency ?? 'CLP';
 
@@ -412,7 +417,11 @@ export const TechnicalClosureModal: React.FC<TechnicalClosureModalProps> = ({
       }
       for (const att of attachments) {
         if (sendMode === 'solicitud_oc_emergencia' && att.kind === 'oc') continue;
-        const b64 = extractBase64FromDataUrl(att.dataUrl);
+        const resolvedUrl =
+          att.dataUrl ||
+          (onResolveOrderPdfDataUrl ? await onResolveOrderPdfDataUrl(order, att) : null) ||
+          undefined;
+        const b64 = extractBase64FromDataUrl(resolvedUrl);
         if (b64) {
           mimeAttachments.push({
             fileName: att.fileName,

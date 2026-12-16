@@ -469,6 +469,26 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "orgId", "workOrderId", "siteId", "serviceType", "otFolio", "executionDate", "status", "updatedAt"]
+    },
+    "WorkOrderDocument": {
+      "title": "WorkOrderDocument",
+      "description": "Company-scoped PDF attachment (OT, OC, or Quote) stored in a dedicated subcollection per work order to keep parent workOrder documents compact.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orgId": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workOrderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["orden_servicio", "oc", "cotizacion"] },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "mimeType": { "type": "string", "enum": ["application/pdf"] },
+        "sizeBytes": { "type": "number" },
+        "dataUrl": { "type": "string", "minLength": 28, "maxLength": 960000, "pattern": "^data:application/pdf;base64,[A-Za-z0-9+/=]+$" },
+        "uploadedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uploadedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orgId", "workOrderId", "kind", "fileName", "mimeType", "sizeBytes", "dataUrl", "uploadedByUid", "uploadedByName", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -495,6 +515,10 @@
     "/companies/{companyId}/workOrders/{workOrderId}": {
       "schema": { "$ref": "#/entities/WorkOrder" },
       "description": "Company-isolated multi-job scheduled maintenance and emergency work orders."
+    },
+    "/companies/{companyId}/workOrders/{workOrderId}/documents/{docId}": {
+      "schema": { "$ref": "#/entities/WorkOrderDocument" },
+      "description": "Company-isolated PDF documents (OT and OC) attached to a specific work order."
     },
     "/companies/{companyId}/assets/{assetId}": {
       "schema": { "$ref": "#/entities/SiteAsset" },

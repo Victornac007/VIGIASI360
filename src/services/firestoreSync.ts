@@ -1,6 +1,7 @@
 import type { User } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -20,6 +21,7 @@ import type {
   AttendanceLog,
   AuditLog,
   ClientAccount,
+  ClosureAttachmentRef,
   CompanyProfile,
   CompanyTemplateConfig,
   CrewTeam,
@@ -746,7 +748,9 @@ export async function seedInitialCatalogIfEmpty(
       }
 
       if (sitesToUpsert.length > 0) {
-        await Promise.all(sitesToUpsert.map((s) => upsertSiteDoc(companyId, s)));
+        for (let i = 0; i < sitesToUpsert.length; i += 40) {
+          await Promise.all(sitesToUpsert.slice(i, i + 40).map((s) => upsertSiteDoc(companyId, s)));
+        }
       }
     }
     return;
@@ -754,7 +758,9 @@ export async function seedInitialCatalogIfEmpty(
 
   await Promise.all(seed.clients.map((c) => upsertClientDoc(companyId, c)));
   await upsertTemplateConfigDoc(companyId, seed.templateConfig);
-  await Promise.all(seed.sites.map((s) => upsertSiteDoc(companyId, s)));
+  for (let i = 0; i < seed.sites.length; i += 40) {
+    await Promise.all(seed.sites.slice(i, i + 40).map((s) => upsertSiteDoc(companyId, s)));
+  }
   await Promise.all(seed.crews.map((c) => upsertCrewDoc(companyId, c)));
   await Promise.all(seed.workOrders.map((w) => upsertWorkOrderDoc(companyId, w)));
   await Promise.all(seed.assets.map((a) => upsertAssetDoc(companyId, a)));
@@ -1219,11 +1225,13 @@ export async function upsertWorkOrderDoc(companyId: string, order: WorkOrder): P
       cleanTc.attachments = tc.attachments.slice(0, 6).map((a) => ({
         id: clampStr(a.id, 80),
         kind: a.kind,
-        fileName: clampStr(a.fileName, 160),
+        fileName: clampStr(a.fileName, 180),
         mimeType: clampStr(a.mimeType, 100),
         sizeBytes: Math.max(0, Math.round(a.sizeBytes)),
         uploadedAt: clampStr(a.uploadedAt, 60),
-        ...(a.dataUrl ? { dataUrl: a.dataUrl.slice(0, 480000) } : {}),
+        ...(a.documentId ? { documentId: clampStr(a.documentId, 128) } : {}),
+        // Keep parent workOrder doc compact when PDF binary is stored in workOrders/{id}/documents/{docId}
+        ...(!a.documentId && a.dataUrl ? { dataUrl: a.dataUrl.slice(0, 480000) } : {}),
       }));
     }
     if (Array.isArray(tc.emailHistory)) {
@@ -1247,6 +1255,88 @@ export async function upsertWorkOrderDoc(companyId: string, order: WorkOrder): P
     await setDoc(companyDocRef(companyId, 'workOrders', order.id), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `companies/${companyId}/workOrders/${order.id}`);
+  }
+}
+
+export async function uploadWorkOrderPdfDocument(
+  companyId: string,
+  workOrderId: string,
+  attachment: ClosureAttachmentRef,
+  uploadedByUid: string,
+  uploadedByName: string
+): Promise<void> {
+  const docId = clampStr(attachment.documentId || attachment.id, 128);
+  const dataUrl = (attachment.dataUrl ?? '').trim();
+  if (!docId || !dataUrl.startsWith('data:application/pdf;base64,')) return;
+
+  const ref = doc(db, 'companies', companyId, 'workOrders', workOrderId, 'documents', docId);
+  const payload: Record<string, unknown> = {
+    id: docId,
+    orgId: companyId,
+    workOrderId: clampStr(workOrderId, 128),
+    kind: attachment.kind,
+    fileName: clampStr(attachment.fileName, 180) || 'documento.pdf',
+    mimeType: 'application/pdf',
+    sizeBytes: Math.max(1, Math.min(700000, Math.round(attachment.sizeBytes))),
+    dataUrl: dataUrl.slice(0, 960000),
+    uploadedByUid: clampStr(uploadedByUid, 128),
+    uploadedByName: clampStr(uploadedByName, 120) || 'Administrador',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(ref, payload);
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.CREATE,
+      `companies/${companyId}/workOrders/${workOrderId}/documents/${docId}`
+    );
+  }
+}
+
+export async function fetchWorkOrderPdfDataUrl(
+  companyId: string,
+  workOrderId: string,
+  docId: string
+): Promise<string | null> {
+  const cleanDocId = clampStr(docId, 128);
+  if (!cleanDocId) return null;
+  const ref = doc(db, 'companies', companyId, 'workOrders', workOrderId, 'documents', cleanDocId);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return null;
+    const data = snap.data() as Record<string, unknown>;
+    return typeof data.dataUrl === 'string' && data.dataUrl.startsWith('data:application/pdf;base64,')
+      ? data.dataUrl
+      : null;
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.GET,
+      `companies/${companyId}/workOrders/${workOrderId}/documents/${cleanDocId}`
+    );
+    return null;
+  }
+}
+
+export async function deleteWorkOrderPdfDocument(
+  companyId: string,
+  workOrderId: string,
+  docId: string
+): Promise<void> {
+  const cleanDocId = clampStr(docId, 128);
+  if (!cleanDocId) return;
+  const ref = doc(db, 'companies', companyId, 'workOrders', workOrderId, 'documents', cleanDocId);
+  try {
+    await deleteDoc(ref);
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      `companies/${companyId}/workOrders/${workOrderId}/documents/${cleanDocId}`
+    );
   }
 }
 

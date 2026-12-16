@@ -27,6 +27,7 @@ import {
 import type {
   AssetCategory,
   ClientAccount,
+  ClosureAttachmentRef,
   CompanyProfile,
   CompanyTemplateConfig,
   CrewTeam,
@@ -55,11 +56,14 @@ import {
 } from '../utils/reportingExportEngine';
 import { detectOperationalHomeAlerts } from '../utils/clientConsolidationEngine';
 import { suggestPrimaryCategoryForSite } from '../utils/siteSearchEngine';
+import { mergeActivityPdfAttachments } from '../utils/activityPdfAttachments';
 import { PHOTO_ASSETS, REFERENCE_DATE_ISO } from '../data/seedData';
 import { SafeImage } from './SafeImage';
 import { PrintableDocumentModal } from './PrintableDocumentModal';
 import { SmartSiteSelector } from './SmartSiteSelector';
 import { ActivitiesCommandBoard } from './ActivitiesCommandBoard';
+import { ActivityPdfAttachmentsInput } from './ActivityPdfAttachmentsInput';
+import { PdfAttachmentPreviewModal } from './PdfAttachmentPreviewModal';
 import { isWorkOrderScheduled } from '../utils/schedulingAvailabilityEngine';
 
 interface OperationsViewProps {
@@ -93,6 +97,12 @@ interface OperationsViewProps {
   canManageSchedule?: boolean;
   onScheduleOrder?: (order: WorkOrder) => void;
   onOpenCommandBoardTab?: () => void;
+  onOpenCreateActivity?: () => void;
+  onAttachOrderPdf?: (order: WorkOrder, attachment: ClosureAttachmentRef) => void;
+  onResolveOrderPdfDataUrl?: (
+    order: WorkOrder,
+    attachment: ClosureAttachmentRef
+  ) => Promise<string | null>;
 }
 
 type OrderStatusFilter =
@@ -173,6 +183,9 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   canManageSchedule = true,
   onScheduleOrder,
   onOpenCommandBoardTab,
+  onOpenCreateActivity,
+  onAttachOrderPdf,
+  onResolveOrderPdfDataUrl,
 }) => {
   const [statusFilter, setStatusFilter] = useState<OrderStatusFilter>('Todas');
   const [searchTerm, setSearchTerm] = useState('');
@@ -201,6 +214,9 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   const [newCrewId, setNewCrewId] = useState<string>('');
   const [newTime, setNewTime] = useState('07:00');
   const [newLeaveUnscheduled, setNewLeaveUnscheduled] = useState<boolean>(true);
+  const [newOtPdf, setNewOtPdf] = useState<ClosureAttachmentRef | null>(null);
+  const [newOcPdf, setNewOcPdf] = useState<ClosureAttachmentRef | null>(null);
+  const [previewCreatePdf, setPreviewCreatePdf] = useState<ClosureAttachmentRef | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
   // Photo form state inside detail modal
@@ -411,6 +427,9 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     setNewCrewId('');
     setNewTime(urgent ? '17:15' : '07:00');
     setNewLeaveUnscheduled(defaultUnscheduled !== undefined ? defaultUnscheduled : !urgent);
+    setNewOtPdf(null);
+    setNewOcPdf(null);
+    setPreviewCreatePdf(null);
     setFormError(null);
     setShowCreateModal(true);
   };
@@ -482,6 +501,18 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
           ? 320
           : 210,
       partsCost: 0,
+      ...(() => {
+        const attachments = mergeActivityPdfAttachments([], newOtPdf, newOcPdf);
+        return attachments.length > 0
+          ? {
+              technicalClosure: {
+                isEmergencyWithoutPriorOc:
+                  newServiceType === 'correctiva_emergencia' && !newPurchaseOrder.trim(),
+                attachments,
+              },
+            }
+          : {};
+      })(),
     };
 
     onCreateWorkOrder(order);
@@ -1209,7 +1240,13 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
             onNavigateTab?.('agenda');
           }
         }}
-        onCreateNewOrder={(unscheduled) => openCreateModal(false, unscheduled ?? true)}
+        onCreateNewOrder={(unscheduled) => {
+          if (onOpenCreateActivity) {
+            onOpenCreateActivity();
+          } else {
+            openCreateModal(false, unscheduled ?? true);
+          }
+        }}
         onOpenFullScreenBoard={
           onOpenCommandBoardTab ?? (() => onNavigateTab?.('cuadro_mando'))
         }
@@ -1220,6 +1257,8 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
         onOpenTechnicalClosure={onOpenTechnicalClosure}
         onGenerateCorrectiveOrder={onGenerateCorrectiveOrder}
         onOpenRouteOnMap={onOpenRouteOnMap}
+        onAttachOrderPdf={onAttachOrderPdf}
+        onResolveOrderPdfDataUrl={onResolveOrderPdfDataUrl}
       />
 
       {/* ZONE 4: Main Split — Cleaner Work Orders List (2 cols) + Active Crews (1 col) */}
@@ -2185,6 +2224,14 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                 </label>
               </div>
 
+              <ActivityPdfAttachmentsInput
+                otPdf={newOtPdf}
+                ocPdf={newOcPdf}
+                onChangeOtPdf={setNewOtPdf}
+                onChangeOcPdf={setNewOcPdf}
+                onPreviewPdf={(att) => setPreviewCreatePdf(att)}
+              />
+
               {/* Scheduling Option: Por programar vs Hoy */}
               <div className="space-y-2">
                 <span className="block text-xs font-semibold text-slate-700">
@@ -2296,6 +2343,17 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
             </form>
           </div>
         </div>
+      )}
+
+      {previewCreatePdf && (
+        <PdfAttachmentPreviewModal
+          title={previewCreatePdf.kind === 'oc' ? 'Documento PDF de la OC' : 'Documento PDF de la OT'}
+          attachment={previewCreatePdf}
+          resolvedDataUrl={previewCreatePdf.dataUrl ?? null}
+          loading={false}
+          error={previewCreatePdf.dataUrl ? null : 'No se encontró el contenido del PDF.'}
+          onClose={() => setPreviewCreatePdf(null)}
+        />
       )}
 
       {/* Printable Work Permit Modal (Print without downloading or download PDF) */}

@@ -34,15 +34,18 @@ import {
   appendAuditLogDoc,
   appendSparePartMovementDoc,
   createCompanyWorkspace,
+  deleteWorkOrderPdfDocument,
   ensureDefaultCompaniesExist,
   ensureUserEmailInvitation,
   fetchCompanyById,
+  fetchWorkOrderPdfDataUrl,
   resolveAuthenticatedProfile,
   seedInitialCatalogIfEmpty,
   subscribeAccessibleCompaniesForMember,
   subscribeAllCompanies,
   subscribeCompanyState,
   updateCompanyDoc,
+  uploadWorkOrderPdfDocument,
   upsertApprovalDoc,
   upsertAssetDoc,
   upsertAttendanceDoc,
@@ -68,6 +71,7 @@ import type {
   AuditLog,
   AuditModule,
   ClientAccount,
+  ClosureAttachmentRef,
   CompanyProfile,
   CompanyTemplateConfig,
   CrewTeam,
@@ -1446,6 +1450,91 @@ export default function App() {
     recordAudit('aprobaciones', 'Permiso aprobado', workOrderId, `Permiso visado por ${supervisor}.`);
   };
 
+  const pdfDataUrlCacheRef = useRef<Record<string, string>>({});
+
+  const handleResolveOrderPdfDataUrl = useCallback(
+    async (order: WorkOrder, attachment: ClosureAttachmentRef): Promise<string | null> => {
+      if (attachment.dataUrl) return attachment.dataUrl;
+      const docKey = attachment.documentId || attachment.id;
+      const cacheKey = `${activeCompanyId}:${order.id}:${docKey}`;
+      if (pdfDataUrlCacheRef.current[cacheKey]) {
+        return pdfDataUrlCacheRef.current[cacheKey];
+      }
+      if (!useCloudData || !attachment.documentId) return null;
+      const fetched = await fetchWorkOrderPdfDataUrl(
+        activeCompanyId,
+        order.id,
+        attachment.documentId
+      );
+      if (fetched) {
+        pdfDataUrlCacheRef.current[cacheKey] = fetched;
+      }
+      return fetched;
+    },
+    [activeCompanyId, useCloudData]
+  );
+
+  const handleAttachOrderPdf = (order: WorkOrder, attachment: ClosureAttachmentRef) => {
+    const previousSameKind = order.technicalClosure?.attachments?.find(
+      (a) => a.kind === attachment.kind
+    );
+    const nextAttachments: ClosureAttachmentRef[] = [
+      ...(order.technicalClosure?.attachments ?? []).filter((a) => a.kind !== attachment.kind),
+      attachment,
+    ];
+    const updatedOrder: WorkOrder = {
+      ...order,
+      technicalClosure: {
+        ...order.technicalClosure,
+        attachments: nextAttachments,
+      },
+    };
+
+    const docKey = attachment.documentId || attachment.id;
+    if (attachment.dataUrl) {
+      pdfDataUrlCacheRef.current[`${activeCompanyId}:${order.id}:${docKey}`] = attachment.dataUrl;
+    }
+
+    setState((prev) => ({
+      ...prev,
+      workOrders: prev.workOrders.map((wo) => (wo.id === order.id ? updatedOrder : wo)),
+    }));
+
+    if (useCloudData) {
+      const uploaderUid = currentUser?.uid || auth.currentUser?.uid || 'admin';
+      const uploaderName = currentUser?.displayName || auth.currentUser?.displayName || 'Administrador';
+      void (async () => {
+        await upsertWorkOrderDoc(activeCompanyId, updatedOrder);
+        if (attachment.documentId && attachment.dataUrl) {
+          await uploadWorkOrderPdfDocument(
+            activeCompanyId,
+            order.id,
+            attachment,
+            uploaderUid,
+            uploaderName
+          );
+        }
+        if (
+          previousSameKind?.documentId &&
+          previousSameKind.documentId !== attachment.documentId
+        ) {
+          await deleteWorkOrderPdfDocument(
+            activeCompanyId,
+            order.id,
+            previousSameKind.documentId
+          );
+        }
+      })();
+    }
+
+    recordAudit(
+      'agenda',
+      attachment.kind === 'oc' ? 'PDF de OC adjuntado' : 'PDF de OT adjuntado',
+      order.id,
+      `${order.code} · Archivo ${attachment.fileName} adjuntado desde el Cuadro de Mando.`
+    );
+  };
+
   const handleCreateWorkOrder = (order: WorkOrder) => {
     const crew = order.assignedCrewId
       ? state.crews.find((c) => c.id === order.assignedCrewId)
@@ -1471,22 +1560,50 @@ export default function App() {
         }
       : null;
 
+    const initialAttachments = enriched.technicalClosure?.attachments ?? [];
+    for (const att of initialAttachments) {
+      if (att.dataUrl) {
+        const docKey = att.documentId || att.id;
+        pdfDataUrlCacheRef.current[`${activeCompanyId}:${enriched.id}:${docKey}`] = att.dataUrl;
+      }
+    }
+
     setState((prev) => ({
       ...prev,
       workOrders: [enriched, ...prev.workOrders],
       templateConfig: nextTemplateConfig ?? prev.templateConfig,
     }));
     if (useCloudData) {
-      void upsertWorkOrderDoc(activeCompanyId, enriched);
+      const uploaderUid = currentUser?.uid || auth.currentUser?.uid || 'admin';
+      const uploaderName = currentUser?.displayName || auth.currentUser?.displayName || 'Administrador';
+      void (async () => {
+        await upsertWorkOrderDoc(activeCompanyId, enriched);
+        for (const att of initialAttachments) {
+          if (att.documentId && att.dataUrl) {
+            await uploadWorkOrderPdfDocument(
+              activeCompanyId,
+              enriched.id,
+              att,
+              uploaderUid,
+              uploaderName
+            );
+          }
+        }
+      })();
       if (nextTemplateConfig) {
         void upsertTemplateConfigDoc(activeCompanyId, nextTemplateConfig);
       }
     }
+    const attachedLabels = initialAttachments
+      .map((a) => (a.kind === 'oc' ? 'PDF OC' : a.kind === 'orden_servicio' ? 'PDF OT' : a.kind))
+      .join(' + ');
     recordAudit(
       'agenda',
-      'Nueva orden programada',
+      enriched.scheduledDate ? 'Nueva orden programada' : 'Nueva actividad creada (Por programar)',
       enriched.id,
-      `${enriched.code} · ${enriched.title} (${enriched.scheduledDate} ${enriched.scheduledTime}).`
+      `${enriched.code} · ${enriched.title}${
+        enriched.scheduledDate ? ` (${enriched.scheduledDate} ${enriched.scheduledTime})` : ' (Por programar)'
+      }${attachedLabels ? ` · Adjuntos: ${attachedLabels}` : ''}.`
     );
   };
 
@@ -3709,6 +3826,9 @@ export default function App() {
                 canManageSchedule={perms.canManageSchedule}
                 onScheduleOrder={handleStartSchedulingOrder}
                 onOpenCommandBoardTab={() => setActiveTab('cuadro_mando')}
+                onOpenCreateActivity={() => setQuickCreateActivityOpen(true)}
+                onAttachOrderPdf={handleAttachOrderPdf}
+                onResolveOrderPdfDataUrl={handleResolveOrderPdfDataUrl}
               />
             ))}
 
@@ -3741,6 +3861,8 @@ export default function App() {
                   : undefined
               }
               onOpenRouteOnMap={handleOpenRouteOnMap}
+              onAttachOrderPdf={handleAttachOrderPdf}
+              onResolveOrderPdfDataUrl={handleResolveOrderPdfDataUrl}
             />
           )}
 
@@ -4207,6 +4329,7 @@ export default function App() {
                 setTechnicalClosureOrderId(null);
                 setFieldExecutionOrderId(woId);
               }}
+              onResolveOrderPdfDataUrl={handleResolveOrderPdfDataUrl}
             />
           );
         })()}

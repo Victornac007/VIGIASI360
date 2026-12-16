@@ -69,7 +69,7 @@ export const SmartSiteSelector: React.FC<SmartSiteSelectorProps> = ({
 
   const effectiveSearchQuery = isEditingQuery ? query : '';
   const matches = useMemo(
-    () => searchSitesSmart(sites, effectiveSearchQuery, clients).slice(0, 8),
+    () => searchSitesSmart(sites, effectiveSearchQuery, clients).slice(0, 12),
     [sites, effectiveSearchQuery, clients]
   );
 
@@ -192,7 +192,7 @@ export const SmartSiteSelector: React.FC<SmartSiteSelectorProps> = ({
           onFocus={handleInputFocus}
           onChange={handleInputChange}
           onKeyDown={handleKeyDown}
-          placeholder="Escribe código (ej. E643) o nombre del local (ej. Easy Ochagavía)..."
+          placeholder="Escribe código (ej. E643, J599, N517, P502) o local (Easy, Jumbo, SISA, Paris)..."
           className="w-full min-h-[44px] pl-10 pr-10 py-2 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600"
         />
         {query && (

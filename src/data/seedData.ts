@@ -4,6 +4,7 @@ import {
   createDefaultCompanyTemplateConfig,
 } from '../utils/montelecConfigEngine';
 import { AC_MONTELEC_EASY_SITES } from './acMontelecEasySites';
+import { AC_MONTELEC_CENCOSUD_SITES } from './acMontelecCencosudSites';
 
 const SAMPLE_SIG_SUPERVISOR =
   'data:image/svg+xml;utf8,' +
@@ -1913,6 +1914,7 @@ export const AC_MONTELEC_STATE: OperationsState = {
   templateConfig: createDefaultCompanyTemplateConfig('emp_ac_montelec'),
   sites: [
     ...AC_MONTELEC_EASY_SITES,
+    ...AC_MONTELEC_CENCOSUD_SITES,
     {
       id: 'acm-site-4',
       clientId: 'acm-cli-plazas-mall',

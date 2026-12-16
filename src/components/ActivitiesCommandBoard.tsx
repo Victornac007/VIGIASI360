@@ -1,10 +1,13 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   CalendarPlus,
   ChevronDown,
   ChevronUp,
   ClipboardCheck,
+  Download,
+  Eye,
   FileCheck2,
+  FileText,
   Mail,
   MapPin,
   Maximize2,
@@ -12,12 +15,14 @@ import {
   Phone,
   Plus,
   Search,
+  Upload,
   UserCheck,
   Users,
   Wrench,
 } from 'lucide-react';
 import type {
   ClientAccount,
+  ClosureAttachmentRef,
   CrewTeam,
   FieldExecutionRecord,
   InvoiceRecord,
@@ -38,6 +43,15 @@ import {
   resolveOrderAssignedTechnicians,
 } from '../utils/schedulingAvailabilityEngine';
 import { getOrderTimeWindow } from '../utils/governanceEngine';
+import {
+  formatPdfFileSize,
+  getOrderOcPdfAttachment,
+  getOrderOtPdfAttachment,
+  readPdfFileToAttachment,
+  triggerPdfDataUrlDownload,
+  type ActivityPdfKind,
+} from '../utils/activityPdfAttachments';
+import { PdfAttachmentPreviewModal } from './PdfAttachmentPreviewModal';
 
 export type CommandBoardFilter =
   | 'por_programar'
@@ -67,6 +81,11 @@ interface ActivitiesCommandBoardProps {
   onOpenTechnicalClosure?: (order: WorkOrder) => void;
   onGenerateCorrectiveOrder?: (order: WorkOrder, report: FieldExecutionRecord) => WorkOrder | null;
   onOpenRouteOnMap?: (crewId: string | null, siteId: string) => void;
+  onAttachOrderPdf?: (order: WorkOrder, attachment: ClosureAttachmentRef) => void;
+  onResolveOrderPdfDataUrl?: (
+    order: WorkOrder,
+    attachment: ClosureAttachmentRef
+  ) => Promise<string | null>;
 }
 
 const SHORT_SERVICE_LABELS: Record<ServiceType, string> = {
@@ -138,11 +157,118 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
   onOpenTechnicalClosure,
   onGenerateCorrectiveOrder,
   onOpenRouteOnMap,
+  onAttachOrderPdf,
+  onResolveOrderPdfDataUrl,
 }) => {
   const [filter, setFilter] = useState<CommandBoardFilter>(initialFilter);
   const [serviceTypeFilter, setServiceTypeFilter] = useState<'all' | ServiceType>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [expandedOrderIds, setExpandedOrderIds] = useState<Record<string, boolean>>({});
+  const [pdfFeedbackError, setPdfFeedbackError] = useState<string | null>(null);
+  const [previewState, setPreviewState] = useState<{
+    title: string;
+    attachment: ClosureAttachmentRef;
+    dataUrl: string | null;
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadTargetRef = useRef<{ order: WorkOrder; kind: ActivityPdfKind } | null>(null);
+
+  const handleOpenPdfAttachment = async (
+    order: WorkOrder,
+    attachment: ClosureAttachmentRef
+  ) => {
+    const label =
+      attachment.kind === 'oc'
+        ? `PDF de la OC · ${order.purchaseOrderNumber || order.code}`
+        : `PDF de la OT · ${order.otFolio ? `OT N° ${order.otFolio}` : order.code}`;
+
+    if (attachment.dataUrl) {
+      setPreviewState({
+        title: label,
+        attachment,
+        dataUrl: attachment.dataUrl,
+        loading: false,
+        error: null,
+      });
+      return;
+    }
+
+    setPreviewState({
+      title: label,
+      attachment,
+      dataUrl: null,
+      loading: true,
+      error: null,
+    });
+
+    try {
+      const resolved = onResolveOrderPdfDataUrl
+        ? await onResolveOrderPdfDataUrl(order, attachment)
+        : null;
+      setPreviewState((prev) =>
+        prev
+          ? {
+              ...prev,
+              dataUrl: resolved,
+              loading: false,
+              error: resolved
+                ? null
+                : 'El archivo PDF no se encontró en la base de datos. Puedes volver a adjuntarlo.',
+            }
+          : null
+      );
+    } catch {
+      setPreviewState((prev) =>
+        prev
+          ? {
+              ...prev,
+              loading: false,
+              error: 'No se pudo descargar el PDF en este momento. Intenta nuevamente.',
+            }
+          : null
+      );
+    }
+  };
+
+  const handleDownloadPdfAttachment = async (
+    order: WorkOrder,
+    attachment: ClosureAttachmentRef
+  ) => {
+    setPdfFeedbackError(null);
+    const dataUrl =
+      attachment.dataUrl ??
+      (onResolveOrderPdfDataUrl ? await onResolveOrderPdfDataUrl(order, attachment) : null);
+    if (!dataUrl) {
+      setPdfFeedbackError('No se encontró el archivo PDF para descargar.');
+      return;
+    }
+    triggerPdfDataUrlDownload(attachment.fileName, dataUrl);
+  };
+
+  const handleTriggerAttachPdf = (order: WorkOrder, kind: ActivityPdfKind) => {
+    setPdfFeedbackError(null);
+    uploadTargetRef.current = { order, kind };
+    uploadInputRef.current?.click();
+  };
+
+  const handleInlinePdfFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    const target = uploadTargetRef.current;
+    uploadTargetRef.current = null;
+    if (!file || !target || !onAttachOrderPdf) return;
+    try {
+      const attachment = await readPdfFileToAttachment(file, target.kind);
+      onAttachOrderPdf(target.order, attachment);
+      setPdfFeedbackError(null);
+    } catch (err) {
+      setPdfFeedbackError(
+        err instanceof Error ? err.message : 'No se pudo adjuntar el archivo PDF.'
+      );
+    }
+  };
 
   const siteMap = useMemo(() => new Map(sites.map((s) => [s.id, s])), [sites]);
   const clientMap = useMemo(() => new Map(clients.map((c) => [c.id, c])), [clients]);
@@ -386,10 +512,10 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
                 <button
                   type="button"
                   onClick={() => onCreateNewOrder(true)}
-                  className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  className="min-h-[46px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-bold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
                 >
                   <Plus className="w-4 h-4" aria-hidden="true" />
-                  Nueva actividad
+                  Crear actividad
                 </button>
               )}
             </div>
@@ -506,10 +632,10 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
                 <button
                   type="button"
                   onClick={() => onCreateNewOrder(true)}
-                  className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[46px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-bold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Plus className="w-4 h-4" aria-hidden="true" />
-                  Nueva actividad
+                  Crear actividad
                 </button>
               )}
             </div>
@@ -536,6 +662,9 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
                 !site?.address ||
                 site.address.toLowerCase().includes('pendiente') ||
                 site.address.trim().length < 5;
+
+              const otPdfAtt = getOrderOtPdfAttachment(wo);
+              const ocPdfAtt = getOrderOcPdfAttachment(wo);
 
               return (
                 <article
@@ -576,44 +705,68 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
                     </button>
 
                     {/* Column 2: OC */}
-                    <button
-                      type="button"
-                      onClick={() => toggleExpanded(wo.id)}
-                      className="lg:col-span-2 text-left min-w-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-lg"
-                    >
-                      <span className="lg:hidden text-xs font-semibold text-slate-500 mr-1.5">
-                        2. OC:
-                      </span>
-                      <span
-                        className={`text-sm font-mono tabular-nums font-bold ${
-                          ocInfo.isMissing ? 'text-amber-800' : 'text-slate-900'
-                        }`}
+                    <div className="lg:col-span-2 min-w-0 space-y-1">
+                      <button
+                        type="button"
+                        onClick={() => toggleExpanded(wo.id)}
+                        className="text-left min-w-0 w-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-lg"
                       >
-                        {ocInfo.text}
-                      </span>
-                      {wo.quoteNumber && (
-                        <p className="text-xs font-mono text-slate-500 truncate mt-0.5">
-                          Cot. {wo.quoteNumber}
-                        </p>
+                        <span className="lg:hidden text-xs font-semibold text-slate-500 mr-1.5">
+                          2. OC:
+                        </span>
+                        <span
+                          className={`text-sm font-mono tabular-nums font-bold ${
+                            ocInfo.isMissing ? 'text-amber-800' : 'text-slate-900'
+                          }`}
+                        >
+                          {ocInfo.text}
+                        </span>
+                        {wo.quoteNumber && (
+                          <p className="text-xs font-mono text-slate-500 truncate mt-0.5">
+                            Cot. {wo.quoteNumber}
+                          </p>
+                        )}
+                      </button>
+                      {ocPdfAtt && (
+                        <button
+                          type="button"
+                          onClick={() => void handleOpenPdfAttachment(wo, ocPdfAtt)}
+                          className="text-xs font-semibold text-blue-700 hover:text-blue-900 underline-offset-2 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <FileText className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          Ver PDF OC
+                        </button>
                       )}
-                    </button>
+                    </div>
 
                     {/* Column 3: OT */}
-                    <button
-                      type="button"
-                      onClick={() => toggleExpanded(wo.id)}
-                      className="lg:col-span-2 text-left min-w-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-lg"
-                    >
-                      <span className="lg:hidden text-xs font-semibold text-slate-500 mr-1.5">
-                        3. OT:
-                      </span>
-                      <span className="text-sm font-mono tabular-nums font-bold text-slate-900">
-                        {wo.otFolio ? `OT N° ${wo.otFolio}` : wo.code}
-                      </span>
-                      <p className="text-xs font-mono text-slate-500 truncate mt-0.5">
-                        {wo.code} · {wo.status}
-                      </p>
-                    </button>
+                    <div className="lg:col-span-2 min-w-0 space-y-1">
+                      <button
+                        type="button"
+                        onClick={() => toggleExpanded(wo.id)}
+                        className="text-left min-w-0 w-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-lg"
+                      >
+                        <span className="lg:hidden text-xs font-semibold text-slate-500 mr-1.5">
+                          3. OT:
+                        </span>
+                        <span className="text-sm font-mono tabular-nums font-bold text-slate-900">
+                          {wo.otFolio ? `OT N° ${wo.otFolio}` : wo.code}
+                        </span>
+                        <p className="text-xs font-mono text-slate-500 truncate mt-0.5">
+                          {wo.code} · {wo.status}
+                        </p>
+                      </button>
+                      {otPdfAtt && (
+                        <button
+                          type="button"
+                          onClick={() => void handleOpenPdfAttachment(wo, otPdfAtt)}
+                          className="text-xs font-semibold text-blue-700 hover:text-blue-900 underline-offset-2 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <FileText className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          Ver PDF OT
+                        </button>
+                      )}
+                    </div>
 
                     {/* Column 4: Scheduling status & assigned technicians */}
                     <button
@@ -838,6 +991,114 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
                         </div>
                       </div>
 
+                      {/* Attached OT & OC PDF Documents Strip */}
+                      <div className="pt-3 border-t border-slate-200/80 space-y-2.5">
+                        <p className="text-xs font-bold text-slate-500">
+                          Documentos PDF de la actividad (OT y OC)
+                        </p>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          {(
+                            [
+                              {
+                                kind: 'orden_servicio' as ActivityPdfKind,
+                                label: 'PDF de la Orden de Trabajo (OT)',
+                                attachment: otPdfAtt,
+                              },
+                              {
+                                kind: 'oc' as ActivityPdfKind,
+                                label: 'PDF de la Orden de Compra (OC)',
+                                attachment: ocPdfAtt,
+                              },
+                            ] as const
+                          ).map((docSlot) => (
+                            <div
+                              key={docSlot.kind}
+                              className="bg-white border border-slate-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2.5"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                                  <FileText
+                                    className={`w-4 h-4 shrink-0 ${
+                                      docSlot.attachment ? 'text-emerald-700' : 'text-slate-400'
+                                    }`}
+                                    aria-hidden="true"
+                                  />
+                                  <span>{docSlot.label}</span>
+                                </p>
+                                {docSlot.attachment ? (
+                                  <p
+                                    className="text-xs text-slate-600 truncate mt-0.5 font-mono tabular-nums"
+                                    title={docSlot.attachment.fileName}
+                                  >
+                                    {docSlot.attachment.fileName} ·{' '}
+                                    {formatPdfFileSize(docSlot.attachment.sizeBytes)}
+                                  </p>
+                                ) : (
+                                  <p className="text-xs text-slate-500 mt-0.5">
+                                    Sin documento PDF adjunto todavía
+                                  </p>
+                                )}
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                {docSlot.attachment ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleOpenPdfAttachment(wo, docSlot.attachment!)
+                                      }
+                                      className="min-h-[40px] px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                                    >
+                                      <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                                      Ver PDF
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleDownloadPdfAttachment(wo, docSlot.attachment!)
+                                      }
+                                      aria-label={`Descargar ${docSlot.label}`}
+                                      className="min-h-[40px] px-2.5 py-1.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-semibold rounded-lg inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                                    >
+                                      <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                                      Descargar
+                                    </button>
+                                    {canManageSchedule && onAttachOrderPdf && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleTriggerAttachPdf(wo, docSlot.kind)}
+                                        className="min-h-[40px] px-2.5 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                                      >
+                                        <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                                        Cambiar
+                                      </button>
+                                    )}
+                                  </>
+                                ) : (
+                                  canManageSchedule &&
+                                  onAttachOrderPdf && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleTriggerAttachPdf(wo, docSlot.kind)}
+                                      className="min-h-[40px] px-3 py-1.5 bg-white hover:bg-blue-50 text-slate-900 border border-slate-300 hover:border-blue-600 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                                    >
+                                      <Upload className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
+                                      Adjuntar PDF
+                                    </button>
+                                  )
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                        {pdfFeedbackError && (
+                          <p role="alert" className="text-xs font-semibold text-red-700">
+                            {pdfFeedbackError}
+                          </p>
+                        )}
+                      </div>
+
                       {/* Drill-Down Action Bar */}
                       <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-200/80">
                         {canManageSchedule && wo.status !== 'Completada' && (
@@ -932,6 +1193,26 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
           </div>
         )}
       </section>
+
+      {/* Hidden shared PDF input for inline attach/replace inside Command Board */}
+      <input
+        ref={uploadInputRef}
+        type="file"
+        accept="application/pdf,.pdf"
+        className="sr-only"
+        onChange={handleInlinePdfFileChange}
+      />
+
+      {previewState && (
+        <PdfAttachmentPreviewModal
+          title={previewState.title}
+          attachment={previewState.attachment}
+          resolvedDataUrl={previewState.dataUrl}
+          loading={previewState.loading}
+          error={previewState.error}
+          onClose={() => setPreviewState(null)}
+        />
+      )}
     </div>
   );
 };

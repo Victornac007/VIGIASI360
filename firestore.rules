@@ -342,6 +342,53 @@ service cloud.firestore {
             || (hasTenantRole(companyId, ['operario']) && resource.data.status != 'Completada' && request.auth.uid in resource.data.assignedMemberUids && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'completedAt', 'photos', 'permit', 'partsCost', 'updatedAt']) && (!('partsCost' in request.resource.data) || (request.resource.data.partsCost is number && request.resource.data.partsCost >= 0)))
           );
         allow delete: if hasTenantRole(companyId, ['admin']) && isValidId(workOrderId);
+
+        // Work order PDF documents (OT & OC attachments stored separately to keep parent workOrder docs compact)
+        match /documents/{docId} {
+          function isValidWorkOrderDocument(data) {
+            return data.keys().hasAll([
+                'id', 'orgId', 'workOrderId', 'kind', 'fileName', 'mimeType',
+                'sizeBytes', 'dataUrl', 'uploadedByUid', 'uploadedByName', 'createdAt', 'updatedAt'
+              ])
+              && data.keys().hasOnly([
+                'id', 'orgId', 'workOrderId', 'kind', 'fileName', 'mimeType',
+                'sizeBytes', 'dataUrl', 'uploadedByUid', 'uploadedByName', 'createdAt', 'updatedAt'
+              ])
+              && isValidId(data.id)
+              && data.id == docId
+              && data.orgId == companyId
+              && data.workOrderId == workOrderId
+              && data.kind in ['orden_servicio', 'oc', 'cotizacion']
+              && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180
+              && data.mimeType in ['application/pdf']
+              && data.sizeBytes is number && data.sizeBytes >= 1 && data.sizeBytes <= 700000
+              && data.dataUrl is string && data.dataUrl.size() >= 28 && data.dataUrl.size() <= 960000
+              && data.dataUrl.matches('^data:application/pdf;base64,[A-Za-z0-9+/=]+$')
+              && data.uploadedByUid == request.auth.uid
+              && data.uploadedByName is string && data.uploadedByName.size() >= 1 && data.uploadedByName.size() <= 120
+              && data.createdAt is timestamp
+              && data.updatedAt is timestamp;
+          }
+
+          allow get: if isValidId(workOrderId) && isValidId(docId) && (
+            hasTenantRole(companyId, ['admin', 'supervisor'])
+            || (
+              hasTenantRole(companyId, ['operario'])
+              && exists(/databases/$(database)/documents/companies/$(companyId)/workOrders/$(workOrderId))
+              && request.auth.uid in get(/databases/$(database)/documents/companies/$(companyId)/workOrders/$(workOrderId)).data.assignedMemberUids
+            )
+          );
+          allow list: if false;
+          allow create: if isValidId(workOrderId) && isValidId(docId)
+            && isValidWorkOrderDocument(request.resource.data)
+            && request.resource.data.createdAt == request.time
+            && request.resource.data.updatedAt == request.time
+            && hasTenantRole(companyId, ['admin', 'supervisor'])
+            && exists(/databases/$(database)/documents/companies/$(companyId)/workOrders/$(workOrderId));
+          allow update: if false;
+          allow delete: if isValidId(workOrderId) && isValidId(docId)
+            && hasTenantRole(companyId, ['admin', 'supervisor']);
+        }
       }
 
       // Store assets

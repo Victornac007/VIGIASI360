@@ -362,6 +362,7 @@ export interface ClosureAttachmentRef {
   mimeType: string;
   sizeBytes: number;
   dataUrl?: string;
+  documentId?: string;
   uploadedAt: string;
 }
 
