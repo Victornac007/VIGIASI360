@@ -36,6 +36,7 @@ import type {
   UserStatus,
 } from '../types/logistics';
 import {
+  canAssignRole,
   canModifyUserRole,
   getRolePermissions,
   normalizeInviteId,
@@ -265,8 +266,8 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
   }, [users, searchQuery, roleFilter, statusFilter]);
 
   const canManageTarget = (target: UserProfile): boolean => {
-    if (target.isPermanentCreator) return false;
-    if (effectiveRole === 'admin' && (target.role === 'superadmin' || target.role === 'admin')) {
+    if (target.isPermanentCreator || target.role === 'superadmin') return false;
+    if (effectiveRole === 'admin' && target.role === 'admin') {
       return false;
     }
     return perms.canManageUsers;
@@ -487,6 +488,12 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
     }
 
     // Creating a new staff member
+    const roleCheck = canAssignRole(effectiveRole, formRole);
+    if (!roleCheck.allowed) {
+      setFormError(roleCheck.reason ?? 'No tienes permisos para asignar este rol.');
+      return;
+    }
+
     if (formAuthMethod !== 'google') {
       const pwdCheck = validatePasswordStrength(formPassword);
       if (!pwdCheck.valid) {
@@ -664,6 +671,11 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
     e.preventDefault();
     const cleanEmail = inviteEmail.trim().toLowerCase();
     if (!cleanEmail || !inviteName.trim()) return;
+    const roleCheck = canAssignRole(effectiveRole, inviteRole);
+    if (!roleCheck.allowed) {
+      onNotice(roleCheck.reason ?? 'No está permitido invitar usuarios con este rol.');
+      return;
+    }
     const inv: UserInvitation = {
       id: normalizeInviteId(cleanEmail),
       email: cleanEmail,
@@ -1024,11 +1036,11 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                             >
                               <option value="operario">Operario</option>
                               <option value="supervisor">Supervisor</option>
-                              {(perms.canManageSuperadmins || user.role === 'admin') && (
+                              {(perms.canManageCompanyAdmins || user.role === 'admin') && (
                                 <option value="admin">Administrador</option>
                               )}
-                              {(perms.canManageSuperadmins || user.role === 'superadmin') && (
-                                <option value="superadmin">Superadmin</option>
+                              {user.role === 'superadmin' && (
+                                <option value="superadmin">Superadmin (Creador)</option>
                               )}
                             </select>
 
@@ -1259,11 +1271,11 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                       >
                         <option value="operario">Operario</option>
                         <option value="supervisor">Supervisor</option>
-                        {(perms.canManageSuperadmins || user.role === 'admin') && (
+                        {(perms.canManageCompanyAdmins || user.role === 'admin') && (
                           <option value="admin">Administrador</option>
                         )}
-                        {(perms.canManageSuperadmins || user.role === 'superadmin') && (
-                          <option value="superadmin">Superadmin</option>
+                        {user.role === 'superadmin' && (
+                          <option value="superadmin">Superadmin (Creador)</option>
                         )}
                       </select>
 
@@ -1384,8 +1396,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                   >
                     <option value="operario">Operario de campo</option>
                     <option value="supervisor">Supervisor de operaciones</option>
-                    {perms.canManageSuperadmins && <option value="admin">Administrador</option>}
-                    {perms.canManageSuperadmins && <option value="superadmin">Superadmin (Creador)</option>}
+                    {perms.canManageCompanyAdmins && <option value="admin">Administrador</option>}
                   </select>
                 </label>
 
@@ -1620,8 +1631,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                   >
                     <option value="operario">Operario de campo</option>
                     <option value="supervisor">Supervisor de operaciones</option>
-                    {perms.canManageSuperadmins && <option value="admin">Administrador</option>}
-                    {perms.canManageSuperadmins && <option value="superadmin">Superadmin (Creador)</option>}
+                    {perms.canManageCompanyAdmins && <option value="admin">Administrador</option>}
                   </select>
                 </label>
 

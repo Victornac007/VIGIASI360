@@ -91,7 +91,7 @@ test('evaluateThreeDocPackage validates full 3-document closure readiness', () =
 test('evaluateThreeDocPackage detects emergency executed without OC and enables OC request', () => {
   const emergencyOrder = makeOrder({
     id: 'wo-emg',
-    serviceType: 'correctiva_emergencia',
+    serviceType: 'emergencia',
     priority: 'Urgente',
     purchaseOrderNumber: '',
     quoteNumber: 'COT-2026-425',
@@ -145,7 +145,7 @@ test('summarizeClosurePipeline aggregates counts and pending billing estimate ac
   const woReady = makeOrder({ id: 'wo-ready', laborCost: 400000, partsCost: 50000 });
   const woEmg = makeOrder({
     id: 'wo-emg',
-    serviceType: 'correctiva_emergencia',
+    serviceType: 'emergencia',
     purchaseOrderNumber: '',
     technicalClosure: { isEmergencyWithoutPriorOc: true, quoteAmount: 300000 },
   });

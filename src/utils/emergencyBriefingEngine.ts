@@ -64,7 +64,7 @@ export interface EmergencyBriefingSummary {
 export function isEmergencyOrder(
   order: Pick<WorkOrder, 'serviceType' | 'priority'> | { serviceType?: ServiceType; priority?: WorkOrderPriority }
 ): boolean {
-  return order.serviceType === 'correctiva_emergencia' || order.priority === 'Urgente';
+  return order.serviceType === 'emergencia' || order.priority === 'Urgente';
 }
 
 export function normalizeEmergencyMimeType(mimeType: string, fileName: string): string {

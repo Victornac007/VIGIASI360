@@ -45,7 +45,9 @@ const SAMPLE_VIDEO: EmergencyMediaAttachment = {
 };
 
 test('isEmergencyOrder detects emergency serviceType or Urgente priority', () => {
-  assert.equal(isEmergencyOrder({ serviceType: 'correctiva_emergencia', priority: 'Normal' }), true);
+  assert.equal(isEmergencyOrder({ serviceType: 'emergencia', priority: 'Normal' }), true);
+  assert.equal(isEmergencyOrder({ serviceType: 'trabajo_correctivo', priority: 'Normal' }), false);
+  assert.equal(isEmergencyOrder({ serviceType: 'trabajo_correctivo', priority: 'Urgente' }), true);
   assert.equal(isEmergencyOrder({ serviceType: 'preventiva_cortinas', priority: 'Urgente' }), true);
   assert.equal(isEmergencyOrder({ serviceType: 'preventiva_cortinas', priority: 'Normal' }), false);
   assert.equal(isEmergencyOrder({ serviceType: 'instalacion_nueva', priority: 'Alta' }), false);

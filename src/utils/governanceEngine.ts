@@ -35,6 +35,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
 
 export interface RolePermissions {
   canManageCompanies: boolean;
+  canManageCompanyAdmins: boolean;
   canManageSuperadmins: boolean;
   canManageUsers: boolean;
   canManageCrews: boolean;
@@ -228,7 +229,8 @@ export function getRolePermissions(role: UserRole): RolePermissions {
     case 'superadmin':
       return {
         canManageCompanies: true,
-        canManageSuperadmins: true,
+        canManageCompanyAdmins: true,
+        canManageSuperadmins: false,
         canManageUsers: true,
         canManageCrews: true,
         canManageSchedule: true,
@@ -243,6 +245,7 @@ export function getRolePermissions(role: UserRole): RolePermissions {
     case 'admin':
       return {
         canManageCompanies: false,
+        canManageCompanyAdmins: false,
         canManageSuperadmins: false,
         canManageUsers: true,
         canManageCrews: true,
@@ -258,6 +261,7 @@ export function getRolePermissions(role: UserRole): RolePermissions {
     case 'supervisor':
       return {
         canManageCompanies: false,
+        canManageCompanyAdmins: false,
         canManageSuperadmins: false,
         canManageUsers: false,
         canManageCrews: true,
@@ -273,6 +277,7 @@ export function getRolePermissions(role: UserRole): RolePermissions {
     case 'operario':
       return {
         canManageCompanies: false,
+        canManageCompanyAdmins: false,
         canManageSuperadmins: false,
         canManageUsers: false,
         canManageCrews: false,
@@ -288,19 +293,69 @@ export function getRolePermissions(role: UserRole): RolePermissions {
   }
 }
 
+export function canAssignRole(
+  actorRole: UserRole,
+  nextRole: UserRole
+): { allowed: boolean; reason?: string } {
+  if (nextRole === 'superadmin') {
+    return {
+      allowed: false,
+      reason:
+        'El rol Superadmin es exclusivo de los creadores de la plataforma y no se puede añadir desde ninguna empresa.',
+    };
+  }
+
+  if (actorRole === 'superadmin') {
+    return { allowed: true };
+  }
+
+  if (actorRole === 'admin') {
+    if (nextRole === 'admin') {
+      return {
+        allowed: false,
+        reason: 'Solo un Superadmin puede otorgar el rol de Administrador de empresa.',
+      };
+    }
+    return { allowed: true };
+  }
+
+  return {
+    allowed: false,
+    reason: 'Tu rol actual no tiene permisos para asignar roles de personal.',
+  };
+}
+
 export function canModifyUserRole(
   actorRole: UserRole,
   targetUser: UserProfile,
   nextRole: UserRole,
   nextStatus: UserStatus
 ): { allowed: boolean; reason?: string } {
-  if (targetUser.isPermanentCreator || isPermanentCreatorEmail(targetUser.email)) {
+  const isTargetPermanentCreator =
+    targetUser.isPermanentCreator || isPermanentCreatorEmail(targetUser.email);
+
+  if (isTargetPermanentCreator) {
     if (nextRole !== 'superadmin' || nextStatus !== 'activo') {
       return {
         allowed: false,
         reason: 'Las cuentas de Superadmin (Creador) tienen acceso permanente e irrevocable.',
       };
     }
+    if (actorRole !== 'superadmin') {
+      return {
+        allowed: false,
+        reason: 'Un Administrador no puede modificar una cuenta de Superadmin.',
+      };
+    }
+    return { allowed: true };
+  }
+
+  if (nextRole === 'superadmin') {
+    return {
+      allowed: false,
+      reason:
+        'No está permitido añadir ni promover nuevos usuarios al rol Superadmin en la aplicación web.',
+    };
   }
 
   if (actorRole === 'superadmin') {
@@ -314,10 +369,10 @@ export function canModifyUserRole(
         reason: 'Un Administrador no puede modificar ni suspender a un Superadmin.',
       };
     }
-    if (nextRole === 'superadmin' || nextRole === 'admin') {
+    if (nextRole === 'admin') {
       return {
         allowed: false,
-        reason: 'Solo un Superadmin puede otorgar roles de Administrador o Superadmin.',
+        reason: 'Solo un Superadmin puede otorgar roles de Administrador.',
       };
     }
     return { allowed: true };

@@ -54,6 +54,7 @@ import {
 import { REFERENCE_DATE_ISO } from '../data/seedData';
 import {
   formatPdfFileSize,
+  formatWorkshopAndStoreTimes,
   getOrderOcPdfAttachment,
   getOrderOtPdfAttachment,
   readPdfFileToAttachment,
@@ -114,7 +115,8 @@ interface ActivitiesCommandBoardProps {
 
 const SHORT_SERVICE_LABELS: Record<ServiceType, string> = {
   preventiva_cortinas: 'Mantención Preventiva',
-  correctiva_emergencia: 'Emergencia / Correctiva',
+  emergencia: 'Emergencia',
+  trabajo_correctivo: 'Trabajo Correctivo',
   instalacion_nueva: 'Instalación Nueva',
   ingenieria_electrica: 'Ingeniería Eléctrica',
   obras_civiles: 'Obras Civiles',
@@ -128,8 +130,11 @@ function getActivityTypeLabel(order: WorkOrder): string {
 }
 
 function getActivityTypeTextColor(order: WorkOrder): string {
-  if (order.serviceType === 'correctiva_emergencia' || order.priority === 'Urgente') {
+  if (order.serviceType === 'emergencia' || order.priority === 'Urgente') {
     return 'text-red-700';
+  }
+  if (order.serviceType === 'trabajo_correctivo') {
+    return 'text-orange-700';
   }
   if (order.serviceType === 'instalacion_nueva') {
     return 'text-indigo-700';
@@ -150,7 +155,7 @@ function formatOcDisplay(order: WorkOrder): { text: string; isMissing: boolean }
     return { text: normalized, isMissing: false };
   }
   if (
-    order.serviceType === 'correctiva_emergencia' ||
+    order.serviceType === 'emergencia' ||
     order.technicalClosure?.isEmergencyWithoutPriorOc
   ) {
     return { text: 'Sin OC (Emergencia)', isMissing: true };
@@ -862,6 +867,11 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
                         <span className="text-sm font-mono tabular-nums font-bold text-slate-900">
                           {wo.otFolio ? `OT N° ${wo.otFolio}` : wo.code}
                         </span>
+                        {wo.otFolio && wo.isAutoSuggestedOtFolio && (
+                          <span className="ml-1.5 text-[10px] font-semibold text-blue-700">
+                            (sugerida)
+                          </span>
+                        )}
                         <p className="text-xs font-mono text-slate-500 truncate mt-0.5">
                           {wo.code} · {wo.status}
                         </p>
@@ -892,6 +902,11 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
                           <span className="text-slate-600 font-normal">
                             {win ? `${win.startLabel}–${win.endLabel}` : wo.scheduledTime}
                           </span>
+                        </p>
+                      )}
+                      {formatWorkshopAndStoreTimes(wo) && (
+                        <p className="text-[11px] font-mono font-semibold text-blue-800 truncate">
+                          {formatWorkshopAndStoreTimes(wo)}
                         </p>
                       )}
                       <p className="text-xs text-slate-600 truncate">
@@ -1022,6 +1037,14 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
                                 {wo.estimatedDurationMin} min
                               </strong>
                             </p>
+                            {formatWorkshopAndStoreTimes(wo) && (
+                              <p>
+                                Citación:{' '}
+                                <strong className="font-mono text-blue-800">
+                                  {formatWorkshopAndStoreTimes(wo)}
+                                </strong>
+                              </p>
+                            )}
                             <div className="space-y-1">
                               <p>
                                 Permiso:{' '}

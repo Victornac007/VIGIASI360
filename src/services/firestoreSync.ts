@@ -62,6 +62,7 @@ import {
 import {
   createDefaultCompanyTemplateConfig,
   mergeMissingDefaultTemplates,
+  normalizeServiceType,
 } from '../utils/montelecConfigEngine';
 import { INITIAL_COMPANIES, INITIAL_COMPANY_STATES } from '../data/seedData';
 import {
@@ -217,6 +218,7 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
         if (
           invSnap.exists() &&
           invSnap.data().status === 'pendiente' &&
+          invSnap.data().role !== 'superadmin' &&
           typeof invSnap.data().orgId === 'string' &&
           invSnap.data().orgId.length >= 2 &&
           invSnap.data().orgId !== DEMO_COMPANY_ID
@@ -280,11 +282,14 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
         ? AC_MONTELEC_COMPANY_ID
         : DEMO_COMPANY_ID;
 
-    const resolvedRole = founder
+    const rawRole = data.role as UserProfile['role'];
+    const resolvedRole: UserProfile['role'] = founder
       ? 'superadmin'
       : isAcAdmin
       ? 'admin'
-      : (data.role as UserProfile['role']);
+      : rawRole === 'superadmin'
+      ? 'operario'
+      : rawRole;
 
     const resolvedStatus = founder || isAcAdmin ? 'activo' : (data.status as UserProfile['status']);
 
@@ -322,7 +327,11 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
   if (!founder && email) {
     try {
       const invSnap = await getDoc(doc(db, 'invitations', inviteId));
-      if (invSnap.exists() && invSnap.data().status === 'pendiente') {
+      if (
+        invSnap.exists() &&
+        invSnap.data().status === 'pendiente' &&
+        invSnap.data().role !== 'superadmin'
+      ) {
         matchedInvite = invSnap.data();
       }
     } catch {
@@ -1006,7 +1015,7 @@ export async function seedInitialCatalogIfEmpty(
   await Promise.all((seed.fieldReports ?? []).map((fr) => upsertFieldReportDoc(companyId, fr)));
   await Promise.all(
     seed.users
-      .filter((u) => u.uid !== actor.uid && !u.isPermanentCreator)
+      .filter((u) => u.uid !== actor.uid && !u.isPermanentCreator && u.role !== 'superadmin')
       .map((u) => upsertUserProfileDoc(companyId, u, true))
   );
   await Promise.all(
@@ -1146,6 +1155,7 @@ export function subscribeCompanyState(
     'fieldReports',
     (raw) => ({
       ...(raw as unknown as FieldExecutionRecord),
+      serviceType: normalizeServiceType(typeof raw.serviceType === 'string' ? raw.serviceType : undefined),
       createdAt: tsToIso(raw.createdAt),
       updatedAt: tsToIso(raw.updatedAt),
     })
@@ -1190,7 +1200,13 @@ export function subscribeCompanyState(
         where('orgId', '==', companyId),
         where('assignedMemberUids', 'array-contains', profile.uid)
       ),
-      'workOrders'
+      'workOrders',
+      (raw) => {
+        const order = raw as unknown as WorkOrder;
+        return order.serviceType
+          ? { ...order, serviceType: normalizeServiceType(order.serviceType, order.priority) }
+          : order;
+      }
     );
     listen<AttendanceLog>(
       `companies/${companyId}/attendanceLogs`,
@@ -1224,7 +1240,13 @@ export function subscribeCompanyState(
     listen<WorkOrder>(
       `companies/${companyId}/workOrders`,
       query(companyCollection(companyId, 'workOrders'), where('orgId', '==', companyId)),
-      'workOrders'
+      'workOrders',
+      (raw) => {
+        const order = raw as unknown as WorkOrder;
+        return order.serviceType
+          ? { ...order, serviceType: normalizeServiceType(order.serviceType, order.priority) }
+          : order;
+      }
     );
     listen<AttendanceLog>(
       `companies/${companyId}/attendanceLogs`,
@@ -1441,7 +1463,14 @@ export async function upsertWorkOrderDoc(companyId: string, order: WorkOrder): P
   if (order.sourceReportId) payload.sourceReportId = clampStr(order.sourceReportId, 128);
   if (order.sourceOtFolio) payload.sourceOtFolio = clampStr(order.sourceOtFolio, 24);
   if (order.otFolio) payload.otFolio = clampStr(order.otFolio, 24);
-  if (order.serviceType) payload.serviceType = order.serviceType;
+  if (order.isAutoSuggestedOtFolio !== undefined) {
+    payload.isAutoSuggestedOtFolio = Boolean(order.isAutoSuggestedOtFolio);
+  }
+  if (order.workshopTime) payload.workshopTime = clampStr(order.workshopTime, 5);
+  if (order.storeTime) payload.storeTime = clampStr(order.storeTime, 5);
+  if (order.serviceType) {
+    payload.serviceType = normalizeServiceType(order.serviceType, order.priority);
+  }
   if (order.purchaseOrderNumber) payload.purchaseOrderNumber = clampStr(order.purchaseOrderNumber, 60);
   if (order.quoteNumber) payload.quoteNumber = clampStr(order.quoteNumber, 60);
   if (order.accessRosterSentAt) payload.accessRosterSentAt = clampStr(order.accessRosterSentAt, 60);
@@ -1878,6 +1907,9 @@ export async function upsertUserProfileDoc(
   profile: UserProfile,
   isCreate = false
 ): Promise<void> {
+  if ((profile.role === 'superadmin' || profile.isPermanentCreator) && !isPermanentCreatorEmail(profile.email)) {
+    throw new Error('No está permitido crear ni promover nuevos Superadmin en la aplicación web.');
+  }
   const ref = doc(db, 'users', profile.uid);
   const optionalMeta: Record<string, unknown> = {};
   if (profile.username !== undefined) optionalMeta.username = clampStr(profile.username.toLowerCase(), 40);
@@ -1985,6 +2017,9 @@ export async function upsertInvitationDoc(
   inv: UserInvitation,
   isCreate = false
 ): Promise<void> {
+  if (inv.role === 'superadmin') {
+    throw new Error('No está permitido crear invitaciones con rol Superadmin.');
+  }
   const ref = doc(db, 'invitations', inv.id);
   try {
     if (isCreate) {
@@ -2181,7 +2216,7 @@ export async function upsertFieldReportDoc(
     orgId: companyId,
     workOrderId: clampStr(report.workOrderId, 128),
     siteId: clampStr(report.siteId, 128),
-    serviceType: report.serviceType,
+    serviceType: normalizeServiceType(report.serviceType),
     otFolio: clampStr(report.otFolio, 24),
     executionDate: clampStr(report.executionDate, 10),
     startTime: clampStr(report.startTime, 10),

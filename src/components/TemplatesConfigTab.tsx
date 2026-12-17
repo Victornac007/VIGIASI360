@@ -37,7 +37,8 @@ interface TemplatesConfigTabProps {
 
 const SERVICE_TYPES: ServiceType[] = [
   'preventiva_cortinas',
-  'correctiva_emergencia',
+  'emergencia',
+  'trabajo_correctivo',
   'instalacion_nueva',
   'ingenieria_electrica',
   'obras_civiles',

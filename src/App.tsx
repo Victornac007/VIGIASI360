@@ -6,6 +6,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import {
+  applyOtPdfAttachmentToOrder,
+  reconcileAutoSuggestedOtOnClosure,
+} from './utils/activityPdfAttachments';
+import {
   Building2,
   CalendarClock,
   ClipboardList,
@@ -120,6 +124,7 @@ import {
 import {
   AC_MONTELEC_COMPANY_ID,
   canAccessCompany,
+  canAssignRole,
   canCreateCompany,
   canModifyUserRole,
   canSwitchCompanyWorkspace,
@@ -179,6 +184,8 @@ import {
 import {
   addCustomOperationCategory,
   createDefaultCompanyTemplateConfig,
+  mergeMissingDefaultTemplates,
+  normalizeServiceType,
 } from './utils/montelecConfigEngine';
 import {
   getDefaultTaxRateForCurrency,
@@ -271,23 +278,41 @@ function normalizeCompanyState(companyId: string, raw: OperationsState): Operati
       ? mergeAcMontelecSeedSites(baseSites, seedFallback.sites)
       : baseSites;
 
+  const rawWorkOrders = Array.isArray(raw.workOrders)
+    ? raw.workOrders
+    : (seedFallback?.workOrders ?? []);
+  const normalizedWorkOrders = rawWorkOrders.map((wo) =>
+    wo.serviceType
+      ? { ...wo, serviceType: normalizeServiceType(wo.serviceType, wo.priority) }
+      : wo
+  );
+
+  const rawFieldReports = Array.isArray(raw.fieldReports)
+    ? raw.fieldReports
+    : (seedFallback?.fieldReports ?? []);
+  const normalizedFieldReports = rawFieldReports.map((fr) => ({
+    ...fr,
+    serviceType: normalizeServiceType(fr.serviceType),
+  }));
+
+  const baseTemplateConfig =
+    raw.templateConfig && Array.isArray(raw.templateConfig.templates)
+      ? raw.templateConfig
+      : (seedFallback?.templateConfig ?? createDefaultCompanyTemplateConfig(companyId));
+
   return {
     ...raw,
     sites,
+    workOrders: normalizedWorkOrders,
     clients: Array.isArray(raw.clients) ? raw.clients : (seedFallback?.clients ?? []),
-    fieldReports: Array.isArray(raw.fieldReports)
-      ? raw.fieldReports
-      : (seedFallback?.fieldReports ?? []),
+    fieldReports: normalizedFieldReports,
     purchaseOrders: Array.isArray(raw.purchaseOrders)
       ? raw.purchaseOrders
       : (seedFallback?.purchaseOrders ?? []),
     sparePartMovements: Array.isArray(raw.sparePartMovements)
       ? raw.sparePartMovements
       : (seedFallback?.sparePartMovements ?? []),
-    templateConfig:
-      raw.templateConfig && Array.isArray(raw.templateConfig.templates)
-        ? raw.templateConfig
-        : (seedFallback?.templateConfig ?? createDefaultCompanyTemplateConfig(companyId)),
+    templateConfig: mergeMissingDefaultTemplates(baseTemplateConfig, companyId),
   };
 }
 
@@ -1218,6 +1243,54 @@ export default function App() {
     );
   };
 
+  const handleAssignPersonnel = (
+    workOrderId: string,
+    crewId: string | null,
+    memberUids: string[]
+  ) => {
+    const crew = crewId ? state.crews.find((c) => c.id === crewId) : undefined;
+    const cleanMemberUids = Array.from(new Set(memberUids.filter(Boolean)));
+    const hasPersonnel = Boolean(crewId || cleanMemberUids.length > 0);
+    let updatedOrder: WorkOrder | null = null;
+
+    setState((prev) => ({
+      ...prev,
+      workOrders: prev.workOrders.map((wo) => {
+        if (wo.id !== workOrderId) return wo;
+        updatedOrder = {
+          ...wo,
+          assignedCrewId: crewId,
+          assignedMemberUids: cleanMemberUids,
+          assignmentMode: hasPersonnel ? 'Manual' : 'Sin asignar',
+          status:
+            hasPersonnel && wo.priority === 'Urgente' && wo.status === 'Pendiente'
+              ? 'En Camino'
+              : wo.status,
+          estimatedArrivalMin: hasPersonnel ? wo.estimatedArrivalMin ?? 16 : undefined,
+        };
+        return updatedOrder;
+      }),
+    }));
+
+    if (updatedOrder && useCloudData) {
+      void upsertWorkOrderDoc(activeCompanyId, updatedOrder);
+    }
+
+    const techNames = cleanMemberUids
+      .map((uid) => state.users.find((u) => u.uid === uid)?.displayName)
+      .filter(Boolean)
+      .join(', ');
+
+    recordAudit(
+      'operaciones',
+      'Asignación de personal',
+      workOrderId,
+      hasPersonnel
+        ? `${crew ? `${crew.name}` : 'Equipo individual'}${techNames ? ` (${techNames})` : ''}.`
+        : 'Personal desasignado de la orden.'
+    );
+  };
+
   const handleBatchAssignDayCrews = (
     assignments: Array<{ orderId: string; crewId: string }>
   ) => {
@@ -1269,6 +1342,8 @@ export default function App() {
     updates: {
       scheduledDate: string;
       scheduledTime: string;
+      workshopTime?: string;
+      storeTime?: string;
       estimatedDurationMin: number;
       assignedCrewId: string | null;
       assignedMemberUids?: string[];
@@ -1291,10 +1366,16 @@ export default function App() {
       ...prev,
       workOrders: prev.workOrders.map((wo) => {
         if (wo.id !== orderId) return wo;
+        const nextWorkshopTime =
+          'workshopTime' in updates ? updates.workshopTime : wo.workshopTime;
+        const nextStoreTime =
+          'storeTime' in updates ? updates.storeTime : updates.scheduledTime || wo.storeTime;
         updatedOrder = {
           ...wo,
           scheduledDate: updates.scheduledDate,
           scheduledTime: updates.scheduledTime,
+          workshopTime: nextWorkshopTime || undefined,
+          storeTime: nextStoreTime || undefined,
           estimatedDurationMin: updates.estimatedDurationMin,
           assignedCrewId: updates.assignedCrewId,
           assignedMemberUids: nextMemberUids,
@@ -1516,17 +1597,7 @@ export default function App() {
     const previousSameKind = order.technicalClosure?.attachments?.find(
       (a) => a.kind === attachment.kind
     );
-    const nextAttachments: ClosureAttachmentRef[] = [
-      ...(order.technicalClosure?.attachments ?? []).filter((a) => a.kind !== attachment.kind),
-      attachment,
-    ];
-    const updatedOrder: WorkOrder = {
-      ...order,
-      technicalClosure: {
-        ...order.technicalClosure,
-        attachments: nextAttachments,
-      },
-    };
+    const updatedOrder = applyOtPdfAttachmentToOrder(order, attachment);
 
     const docKey = attachment.documentId || attachment.id;
     if (attachment.dataUrl) {
@@ -2114,6 +2185,9 @@ export default function App() {
   };
 
   const handleInviteUser = (invitation: UserInvitation) => {
+    if (!currentUser || !perms.canManageUsers) return;
+    const roleCheck = canAssignRole(effectiveRole, invitation.role);
+    if (!roleCheck.allowed) return;
     const scopedInvitation: UserInvitation = {
       ...invitation,
       companyId: activeCompanyId,
@@ -2140,13 +2214,11 @@ export default function App() {
       return { ok: false, message: 'No tienes permisos para registrar personal.' };
     }
 
-    if (
-      !perms.canManageSuperadmins &&
-      (input.role === 'admin' || input.role === 'superadmin')
-    ) {
+    const roleCheck = canAssignRole(effectiveRole, input.role);
+    if (!roleCheck.allowed) {
       return {
         ok: false,
-        message: 'Solo un Superadmin puede crear cuentas con rol Administrador o Superadmin.',
+        message: roleCheck.reason ?? 'No tienes permisos para asignar este rol.',
       };
     }
 
@@ -2834,6 +2906,14 @@ export default function App() {
     );
   };
 
+  const handleUpdateSiteAddress = (siteId: string, newAddress: string) => {
+    const cleaned = newAddress.trim().slice(0, 240);
+    if (!cleaned) return;
+    const targetSite = state.sites.find((s) => s.id === siteId);
+    if (!targetSite) return;
+    handleSaveSite({ ...targetSite, address: cleaned }, false);
+  };
+
   const handleUpdateTemplateConfig = (nextConfig: CompanyTemplateConfig, summary: string) => {
     setState((prev) => ({ ...prev, templateConfig: nextConfig }));
     if (useCloudData) void upsertTemplateConfigDoc(activeCompanyId, nextConfig);
@@ -3103,14 +3183,15 @@ export default function App() {
   };
 
   const handleSaveWorkOrderClosure = (updatedOrder: WorkOrder, auditSummary: string) => {
+    const reconciledOrder = reconcileAutoSuggestedOtOnClosure(updatedOrder);
     setState((prev) => ({
       ...prev,
-      workOrders: prev.workOrders.map((wo) => (wo.id === updatedOrder.id ? updatedOrder : wo)),
+      workOrders: prev.workOrders.map((wo) => (wo.id === reconciledOrder.id ? reconciledOrder : wo)),
     }));
     if (useCloudData) {
-      void upsertWorkOrderDoc(activeCompanyId, updatedOrder);
+      void upsertWorkOrderDoc(activeCompanyId, reconciledOrder);
     }
-    recordAudit('finanzas', 'Cierre Técnico / OC actualizado', updatedOrder.id, auditSummary);
+    recordAudit('finanzas', 'Cierre Técnico / OC actualizado', reconciledOrder.id, auditSummary);
   };
 
   const handleCreateInvoiceFromClosure = (order: WorkOrder) => {
@@ -3970,6 +4051,8 @@ export default function App() {
                 onNavigateTab={setActiveTab}
                 onAutoAssign={handleAutoAssign}
                 onAssignCrew={handleAssignCrew}
+                onAssignPersonnel={handleAssignPersonnel}
+                onUpdateSiteAddress={handleUpdateSiteAddress}
                 onUpdateOrderStatus={handleUpdateOrderStatus}
                 onAddPhoto={handleAddPhoto}
                 onTogglePermitCheck={handleTogglePermitCheck}
@@ -4064,6 +4147,7 @@ export default function App() {
               onCreateScheduledOrder={handleCreateWorkOrder}
               onMarkAccessRosterSent={handleMarkAccessRosterSent}
               onOpenRouteOnMap={handleOpenRouteOnMap}
+              onUpdateSiteAddress={handleUpdateSiteAddress}
               onAddCustomCategory={perms.canManageUsers ? handleAddCustomCategory : undefined}
             />
           )}
@@ -4525,9 +4609,11 @@ export default function App() {
           clients={state.clients}
           assets={state.assets}
           crews={state.crews}
+          users={state.users}
           workOrders={state.workOrders}
           fieldReports={state.fieldReports}
           defaultUnscheduled
+          onUpdateSiteAddress={handleUpdateSiteAddress}
           onAddCustomCategory={perms.canManageUsers ? handleAddCustomCategory : undefined}
           onClose={() => setQuickCreateActivityOpen(false)}
           onCreated={(order, openCalendarNow) => {

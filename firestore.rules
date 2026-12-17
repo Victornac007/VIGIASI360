@@ -25,12 +25,7 @@ service cloud.firestore {
     }
 
     function isSuper() {
-      return isFounder() || (
-        isSignedIn()
-        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'activo'
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'superadmin'
-      );
+      return isFounder();
     }
 
     // Single parameterized multi-tenant role check (avoids nested function duplication)
@@ -42,15 +37,10 @@ service cloud.firestore {
         || (
           exists(userPath)
           && get(userPath).data.status == 'activo'
-          && (
-            get(userPath).data.role == 'superadmin'
-            || (
-              get(userPath).data.orgId == companyId
-              && get(userPath).data.role in roles
-              && exists(companyPath)
-              && get(companyPath).data.status == 'activa'
-            )
-          )
+          && get(userPath).data.orgId == companyId
+          && get(userPath).data.role in roles
+          && exists(companyPath)
+          && get(companyPath).data.status == 'activa'
         )
       );
     }
@@ -105,6 +95,7 @@ service cloud.firestore {
         return 'inviteId' in data && isValidId(data.inviteId) && exists(invPath)
           && get(invPath).data.email == request.auth.token.email
           && get(invPath).data.status == 'pendiente'
+          && get(invPath).data.role in ['admin', 'supervisor', 'operario']
           && get(invPath).data.orgId == data.orgId
           && get(invPath).data.role == data.role
           && get(invPath).data.crewId == data.crewId;
@@ -123,9 +114,9 @@ service cloud.firestore {
         && (
           (isFounder() && request.auth.uid == userId && request.resource.data.role == 'superadmin' && request.resource.data.status == 'activo' && request.resource.data.isPermanentCreator == true)
           || (isAcAdminEmail() && request.auth.uid == userId && request.resource.data.orgId == 'emp_ac_montelec' && request.resource.data.role == 'admin' && request.resource.data.status == 'activo' && request.resource.data.isPermanentCreator == false)
-          || isSuper()
+          || (isSuper() && request.resource.data.role in ['admin', 'supervisor', 'operario'] && request.resource.data.isPermanentCreator == false)
           || (hasTenantRole(request.resource.data.orgId, ['admin']) && request.resource.data.role in ['supervisor', 'operario'] && request.resource.data.isPermanentCreator == false)
-          || (request.auth.uid == userId && request.resource.data.status == 'activo' && request.resource.data.isPermanentCreator == false && hasValidInvite(request.resource.data))
+          || (request.auth.uid == userId && request.resource.data.role in ['admin', 'supervisor', 'operario'] && request.resource.data.status == 'activo' && request.resource.data.isPermanentCreator == false && hasValidInvite(request.resource.data))
           || (request.auth.uid == userId && request.resource.data.orgId == 'demo_publica' && request.resource.data.role == 'operario' && request.resource.data.status == 'pendiente' && request.resource.data.isPermanentCreator == false)
         );
 
@@ -133,14 +124,14 @@ service cloud.firestore {
         && request.resource.data.uid == resource.data.uid
         && request.resource.data.createdAt == resource.data.createdAt
         && request.resource.data.updatedAt == request.time
-        && (!resource.data.isPermanentCreator || (request.resource.data.role == 'superadmin' && request.resource.data.status == 'activo' && request.resource.data.isPermanentCreator == true))
+        && (!resource.data.isPermanentCreator || (isFounder() && request.auth.uid == userId && request.resource.data.role == 'superadmin' && request.resource.data.status == 'activo' && request.resource.data.isPermanentCreator == true))
         && (
-          (isSuper() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['orgId', 'displayName', 'username', 'rut', 'mutual', 'jobTitle', 'role', 'status', 'crewId', 'specialties', 'shiftStart', 'shiftEnd', 'fixedInventory', 'authMethod', 'hasPasswordConfigured', 'mustChangePassword', 'passwordUpdatedAt', 'updatedAt']))
+          (isSuper() && !resource.data.isPermanentCreator && request.resource.data.role in ['admin', 'supervisor', 'operario'] && request.resource.data.isPermanentCreator == false && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['orgId', 'displayName', 'username', 'rut', 'mutual', 'jobTitle', 'role', 'status', 'crewId', 'specialties', 'shiftStart', 'shiftEnd', 'fixedInventory', 'authMethod', 'hasPasswordConfigured', 'mustChangePassword', 'passwordUpdatedAt', 'updatedAt']))
           || (isAcAdminEmail() && request.auth.uid == userId && request.resource.data.orgId == 'emp_ac_montelec' && request.resource.data.role == 'admin' && request.resource.data.status == 'activo' && request.resource.data.isPermanentCreator == false && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['orgId', 'role', 'status', 'displayName', 'rut', 'mutual', 'jobTitle', 'username', 'updatedAt']))
           || (hasTenantRole(resource.data.orgId, ['admin']) && request.resource.data.orgId == resource.data.orgId && resource.data.role != 'superadmin' && request.resource.data.role in ['supervisor', 'operario'] && request.resource.data.isPermanentCreator == false && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'username', 'rut', 'mutual', 'jobTitle', 'role', 'status', 'crewId', 'specialties', 'shiftStart', 'shiftEnd', 'fixedInventory', 'authMethod', 'hasPasswordConfigured', 'mustChangePassword', 'passwordUpdatedAt', 'updatedAt']))
           || (hasTenantRole(resource.data.orgId, ['supervisor']) && request.resource.data.orgId == resource.data.orgId && resource.data.role == 'operario' && request.resource.data.role == 'operario' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['crewId', 'shiftStart', 'shiftEnd', 'specialties', 'fixedInventory', 'updatedAt']))
           || (isFounder() && request.auth.uid == userId && request.resource.data.role == 'superadmin' && request.resource.data.status == 'activo' && request.resource.data.isPermanentCreator == true && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'status', 'isPermanentCreator', 'updatedAt']))
-          || (request.auth.uid == userId && resource.data.orgId == 'demo_publica' && resource.data.status == 'pendiente' && request.resource.data.status == 'activo' && request.resource.data.isPermanentCreator == false && hasValidInvite(request.resource.data) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['orgId', 'displayName', 'role', 'status', 'crewId', 'specialties', 'shiftStart', 'shiftEnd', 'inviteId', 'updatedAt']))
+          || (request.auth.uid == userId && resource.data.orgId == 'demo_publica' && resource.data.status == 'pendiente' && request.resource.data.role in ['admin', 'supervisor', 'operario'] && request.resource.data.status == 'activo' && request.resource.data.isPermanentCreator == false && hasValidInvite(request.resource.data) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['orgId', 'displayName', 'role', 'status', 'crewId', 'specialties', 'shiftStart', 'shiftEnd', 'inviteId', 'updatedAt']))
           || (request.auth.uid == userId && request.resource.data.orgId == resource.data.orgId && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'updatedAt']))
         );
 
@@ -188,6 +179,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasAll(['orgId', 'email', 'displayName', 'role', 'crewId', 'specialties', 'shiftStart', 'shiftEnd', 'status', 'invitedByUid', 'createdAt', 'updatedAt'])
         && request.resource.data.keys().hasOnly(['orgId', 'email', 'displayName', 'role', 'crewId', 'specialties', 'shiftStart', 'shiftEnd', 'status', 'invitedByUid', 'createdAt', 'updatedAt'])
         && request.resource.data.invitedByUid == request.auth.uid
+        && request.resource.data.role in ['admin', 'supervisor', 'operario']
         && request.resource.data.status in ['pendiente', 'aceptada', 'revocada']
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time
@@ -199,9 +191,9 @@ service cloud.firestore {
         && request.resource.data.createdAt == resource.data.createdAt
         && request.resource.data.updatedAt == request.time
         && (
-          (isSuper() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'role', 'crewId', 'specialties', 'shiftStart', 'shiftEnd', 'status', 'updatedAt']))
+          (isSuper() && request.resource.data.role in ['admin', 'supervisor', 'operario'] && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'role', 'crewId', 'specialties', 'shiftStart', 'shiftEnd', 'status', 'updatedAt']))
           || (hasTenantRole(resource.data.orgId, ['admin']) && resource.data.role != 'superadmin' && request.resource.data.role in ['supervisor', 'operario'] && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'role', 'crewId', 'specialties', 'shiftStart', 'shiftEnd', 'status', 'updatedAt']))
-          || (resource.data.email == request.auth.token.email && resource.data.status == 'pendiente' && request.resource.data.status == 'aceptada' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']))
+          || (resource.data.email == request.auth.token.email && resource.data.role != 'superadmin' && resource.data.status == 'pendiente' && request.resource.data.status == 'aceptada' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']))
         );
 
       allow delete: if isSuper() && isValidId(inviteId);
@@ -360,7 +352,7 @@ service cloud.firestore {
           && request.resource.data.createdAt == resource.data.createdAt
           && request.resource.data.updatedAt == request.time
           && (
-            (hasTenantRole(companyId, ['admin', 'supervisor']) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'description', 'siteId', 'assetId', 'sourceReportId', 'sourceOtFolio', 'category', 'serviceType', 'otFolio', 'purchaseOrderNumber', 'quoteNumber', 'accessRosterSentAt', 'accessRosterSentBy', 'priority', 'status', 'assignedCrewId', 'assignedMemberUids', 'assignmentMode', 'scheduledDate', 'scheduledTime', 'estimatedDurationMin', 'estimatedArrivalMin', 'completedAt', 'photos', 'permit', 'laborCost', 'partsCost', 'technicalClosure', 'emergencyBriefing', 'updatedAt']) && (!('emergencyBriefing' in request.resource.data) || (request.resource.data.emergencyBriefing is map && request.resource.data.emergencyBriefing.media is list && request.resource.data.emergencyBriefing.media.size() <= 8)))
+            (hasTenantRole(companyId, ['admin', 'supervisor']) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'description', 'siteId', 'assetId', 'sourceReportId', 'sourceOtFolio', 'category', 'serviceType', 'otFolio', 'isAutoSuggestedOtFolio', 'purchaseOrderNumber', 'quoteNumber', 'accessRosterSentAt', 'accessRosterSentBy', 'priority', 'status', 'assignedCrewId', 'assignedMemberUids', 'assignmentMode', 'scheduledDate', 'scheduledTime', 'workshopTime', 'storeTime', 'estimatedDurationMin', 'estimatedArrivalMin', 'completedAt', 'photos', 'permit', 'laborCost', 'partsCost', 'technicalClosure', 'emergencyBriefing', 'updatedAt']) && (!('emergencyBriefing' in request.resource.data) || (request.resource.data.emergencyBriefing is map && request.resource.data.emergencyBriefing.media is list && request.resource.data.emergencyBriefing.media.size() <= 8)))
             || (hasTenantRole(companyId, ['operario']) && resource.data.status != 'Completada' && request.auth.uid in resource.data.assignedMemberUids && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'completedAt', 'photos', 'permit', 'partsCost', 'updatedAt']) && (!('partsCost' in request.resource.data) || (request.resource.data.partsCost is number && request.resource.data.partsCost >= 0)))
           );
         allow delete: if hasTenantRole(companyId, ['admin']) && isValidId(workOrderId);
@@ -716,7 +708,7 @@ service cloud.firestore {
             && isValidId(data.workOrderId)
             && isValidId(data.siteId)
             && data.orgId == companyId
-            && data.serviceType in ['preventiva_cortinas', 'correctiva_emergencia', 'instalacion_nueva', 'ingenieria_electrica', 'obras_civiles']
+            && data.serviceType in ['preventiva_cortinas', 'emergencia', 'trabajo_correctivo', 'instalacion_nueva', 'ingenieria_electrica', 'obras_civiles']
             && data.otFolio is string && data.otFolio.size() >= 1 && data.otFolio.size() <= 24
             && data.executionDate is string && data.executionDate.size() == 10
             && data.status in ['Borrador', 'En Ejecución', 'Cerrado Técnico']

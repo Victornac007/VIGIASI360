@@ -162,3 +162,149 @@ export function triggerPdfDataUrlDownload(fileName: string, dataUrl: string): bo
   window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   return true;
 }
+
+export interface DraftOtFolioTransition {
+  otFolio: string;
+  isAutoSuggested: boolean;
+  clearedAutoSuggested: boolean;
+}
+
+/**
+ * Handles the provisional (auto-suggested) OT folio lifecycle during activity creation:
+ * - When an OT PDF is attached and the current folio was auto-suggested, clears the folio automatically.
+ * - When an OT PDF is attached and the admin manually typed a folio, preserves the manual folio.
+ * - When the OT PDF is removed and the folio is empty, restores the suggested folio.
+ */
+export function resolveDraftOtFolioOnOtPdfChange(params: {
+  currentFolio: string;
+  isAutoSuggested: boolean;
+  otPdf: ClosureAttachmentRef | null;
+  suggestedFolio: string;
+}): DraftOtFolioTransition {
+  const { currentFolio, isAutoSuggested, otPdf, suggestedFolio } = params;
+  if (otPdf) {
+    if (isAutoSuggested) {
+      return {
+        otFolio: '',
+        isAutoSuggested: false,
+        clearedAutoSuggested: true,
+      };
+    }
+    return {
+      otFolio: currentFolio,
+      isAutoSuggested: false,
+      clearedAutoSuggested: false,
+    };
+  }
+
+  // OT PDF removed
+  if (!currentFolio.trim() && suggestedFolio.trim()) {
+    return {
+      otFolio: suggestedFolio.trim(),
+      isAutoSuggested: true,
+      clearedAutoSuggested: false,
+    };
+  }
+  return {
+    otFolio: currentFolio,
+    isAutoSuggested,
+    clearedAutoSuggested: false,
+  };
+}
+
+/**
+ * Attaches an OT or OC PDF to an existing WorkOrder.
+ * If the PDF is an OT ('orden_servicio') and the order's OT number was auto-suggested,
+ * automatically removes the suggested OT number and clears `isAutoSuggestedOtFolio`.
+ */
+export function applyOtPdfAttachmentToOrder(
+  order: WorkOrder,
+  attachment: ClosureAttachmentRef
+): WorkOrder {
+  const nextAttachments: ClosureAttachmentRef[] = [
+    ...(order.technicalClosure?.attachments ?? []).filter((a) => a.kind !== attachment.kind),
+    attachment,
+  ];
+  const shouldClearSuggestedOt =
+    attachment.kind === 'orden_servicio' && Boolean(order.isAutoSuggestedOtFolio);
+
+  const nextOrder: WorkOrder = {
+    ...order,
+    technicalClosure: {
+      ...order.technicalClosure,
+      attachments: nextAttachments,
+    },
+  };
+
+  if (shouldClearSuggestedOt) {
+    delete nextOrder.otFolio;
+    nextOrder.isAutoSuggestedOtFolio = false;
+  }
+
+  return nextOrder;
+}
+
+/**
+ * Ensures that if a closure update attaches an OT PDF to an order that still holds
+ * an auto-suggested OT folio, the suggested folio is automatically cleared.
+ */
+export function reconcileAutoSuggestedOtOnClosure(order: WorkOrder): WorkOrder {
+  if (!order.isAutoSuggestedOtFolio) return order;
+  const hasOtPdf = Boolean(getOrderOtPdfAttachment(order));
+  if (!hasOtPdf) return order;
+  const nextOrder: WorkOrder = {
+    ...order,
+    isAutoSuggestedOtFolio: false,
+  };
+  delete nextOrder.otFolio;
+  return nextOrder;
+}
+
+export function normalizeTimeHHMM(raw?: string | null): string {
+  const trimmed = (raw ?? '').trim();
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(trimmed)) return '';
+  return trimmed;
+}
+
+export function resolveWorkOrderScheduleTimes(input: {
+  workshopTime?: string;
+  storeTime?: string;
+  scheduledTime?: string;
+  leaveUnscheduled?: boolean;
+}): {
+  scheduledTime: string;
+  workshopTime?: string;
+  storeTime?: string;
+} {
+  const cleanWorkshop = normalizeTimeHHMM(input.workshopTime);
+  const cleanStore = normalizeTimeHHMM(input.storeTime);
+  const cleanScheduled = normalizeTimeHHMM(input.scheduledTime);
+
+  if (input.leaveUnscheduled) {
+    return {
+      scheduledTime: '',
+      ...(cleanWorkshop ? { workshopTime: cleanWorkshop } : {}),
+      ...(cleanStore ? { storeTime: cleanStore } : {}),
+    };
+  }
+
+  const effectiveScheduled = cleanStore || cleanScheduled || '09:00';
+  const effectiveStore = cleanStore || effectiveScheduled;
+  return {
+    scheduledTime: effectiveScheduled,
+    ...(cleanWorkshop ? { workshopTime: cleanWorkshop } : {}),
+    ...(effectiveStore ? { storeTime: effectiveStore } : {}),
+  };
+}
+
+export function formatWorkshopAndStoreTimes(
+  order: Pick<WorkOrder, 'workshopTime' | 'storeTime'>
+): string | null {
+  const w = normalizeTimeHHMM(order.workshopTime);
+  const s = normalizeTimeHHMM(order.storeTime);
+  if (w && s) return `Taller ${w} · Tienda ${s}`;
+  if (w) return `Taller ${w}`;
+  if (s) return `Tienda ${s}`;
+  return null;
+}
+

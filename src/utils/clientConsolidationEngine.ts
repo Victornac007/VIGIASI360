@@ -272,7 +272,12 @@ export function buildClientMonthlyConsolidation(params: {
     .sort((a, b) => a.daysUntilDue - b.daysUntilDue);
 
   const correctiveOrders: ClientCorrectiveOrderRow[] = scopedOrders
-    .filter((w) => w.serviceType === 'correctiva_emergencia' || Boolean(w.sourceReportId))
+    .filter(
+      (w) =>
+        w.serviceType === 'trabajo_correctivo' ||
+        w.serviceType === 'emergencia' ||
+        Boolean(w.sourceReportId)
+    )
     .map((w) => ({
       workOrderId: w.id,
       code: w.code,

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Building2, Check, MapPin, Phone, Search, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { Building2, Check, MapPin, Pencil, Phone, Search, ShieldCheck, Sparkles, X } from 'lucide-react';
 import type { ClientAccount, SiteAsset, SiteLocation } from '../types/logistics';
 import { formatSiteLabel, searchSitesSmart } from '../utils/siteSearchEngine';
 
@@ -9,6 +9,7 @@ interface SmartSiteSelectorProps {
   assets?: SiteAsset[];
   value: string;
   onChange: (siteId: string, site: SiteLocation) => void;
+  onUpdateSiteAddress?: (siteId: string, newAddress: string) => void;
   label?: string;
   inputId?: string;
   required?: boolean;
@@ -20,6 +21,7 @@ export const SmartSiteSelector: React.FC<SmartSiteSelectorProps> = ({
   assets = [],
   value,
   onChange,
+  onUpdateSiteAddress,
   label = 'Local / Obra (busca por código o nombre) *',
   inputId = 'smart-site-search',
   required = true,
@@ -44,6 +46,9 @@ export const SmartSiteSelector: React.FC<SmartSiteSelectorProps> = ({
   const [isOpen, setIsOpen] = useState<boolean>(false);
   const [highlightedIdx, setHighlightedIdx] = useState<number>(0);
   const [autoMatchedReason, setAutoMatchedReason] = useState<string | null>(null);
+  const [isEditingAddress, setIsEditingAddress] = useState<boolean>(false);
+  const [draftAddress, setDraftAddress] = useState<string>('');
+  const [addressSavedFeedback, setAddressSavedFeedback] = useState<boolean>(false);
 
   // Sync display text when external value changes while user isn't actively typing
   useEffect(() => {
@@ -51,6 +56,12 @@ export const SmartSiteSelector: React.FC<SmartSiteSelectorProps> = ({
       setQuery(formatSiteLabel(selectedSite));
     }
   }, [selectedSite, isEditingQuery]);
+
+  // Reset inline address editor when switching to another store
+  useEffect(() => {
+    setIsEditingAddress(false);
+    setAddressSavedFeedback(false);
+  }, [selectedSite?.id]);
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -288,28 +299,130 @@ export const SmartSiteSelector: React.FC<SmartSiteSelectorProps> = ({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600">
-            <span className="inline-flex items-center gap-1 min-w-0">
-              <MapPin className="w-3 h-3 text-slate-400 shrink-0" aria-hidden="true" />
-              <span className="truncate">{selectedSite.address}</span>
-            </span>
-            {(selectedSite.contactName || selectedSite.contactPhone) && (
-              <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                <Phone className="w-3 h-3 text-slate-400 shrink-0" aria-hidden="true" />
-                <span>
-                  {selectedSite.contactName}
-                  {selectedSite.contactPhone ? ` (${selectedSite.contactPhone})` : ''}
-                </span>
-              </span>
-            )}
-            {selectedSiteAssets.length > 0 && (
-              <span className="inline-flex items-center gap-1 font-medium text-slate-700 whitespace-nowrap">
-                <ShieldCheck className="w-3 h-3 text-emerald-700 shrink-0" aria-hidden="true" />
-                {selectedSiteAssets.length}{' '}
-                {selectedSiteAssets.length === 1 ? 'equipo registrado' : 'equipos registrados'}
-              </span>
-            )}
-          </div>
+          {(() => {
+            const rawAddress = (selectedSite.address ?? '').trim();
+            const isPlaceholderAddress =
+              !rawAddress ||
+              /pendiente|por completar|por definir|sin direcci[oó]n/i.test(rawAddress);
+
+            const startAddressEdit = () => {
+              setDraftAddress(isPlaceholderAddress ? '' : rawAddress);
+              setIsEditingAddress(true);
+              setAddressSavedFeedback(false);
+            };
+
+            const commitAddressEdit = () => {
+              const cleaned = draftAddress.trim().slice(0, 240);
+              if (!cleaned || !onUpdateSiteAddress) return;
+              onUpdateSiteAddress(selectedSite.id, cleaned);
+              setIsEditingAddress(false);
+              setAddressSavedFeedback(true);
+            };
+
+            return (
+              <div className="space-y-1.5">
+                {isEditingAddress ? (
+                  <div className="rounded-lg bg-white border border-blue-300 p-2.5 space-y-2">
+                    <label className="block space-y-1">
+                      <span className="text-[11px] font-semibold text-blue-900">
+                        Dirección de la tienda ({selectedSite.name})
+                      </span>
+                      <input
+                        type="text"
+                        value={draftAddress}
+                        maxLength={240}
+                        autoFocus
+                        onChange={(e) => setDraftAddress(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            commitAddressEdit();
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setIsEditingAddress(false);
+                          }
+                        }}
+                        placeholder="Ej. Av. Vicuña Mackenna 7110, La Florida"
+                        className="w-full min-h-[38px] px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      />
+                    </label>
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setIsEditingAddress(false)}
+                        className="min-h-[34px] px-2.5 py-1 text-[11px] font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!draftAddress.trim()}
+                        onClick={commitAddressEdit}
+                        className="min-h-[34px] px-3 py-1 text-[11px] font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:bg-slate-300 rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                        Guardar dirección
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-600 min-w-0">
+                      <span
+                        className={`inline-flex items-center gap-1 min-w-0 ${
+                          isPlaceholderAddress ? 'text-amber-800 font-semibold' : ''
+                        }`}
+                      >
+                        <MapPin className="w-3 h-3 text-slate-400 shrink-0" aria-hidden="true" />
+                        <span className="truncate">
+                          {isPlaceholderAddress
+                            ? 'Sin dirección registrada'
+                            : selectedSite.address}
+                        </span>
+                      </span>
+                      {addressSavedFeedback && (
+                        <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold whitespace-nowrap">
+                          <Check className="w-3 h-3" aria-hidden="true" />
+                          Dirección guardada
+                        </span>
+                      )}
+                    </div>
+                    {onUpdateSiteAddress && (
+                      <button
+                        type="button"
+                        onClick={startAddressEdit}
+                        className="min-h-[30px] px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:border-blue-400 hover:text-blue-800 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Pencil className="w-3 h-3" aria-hidden="true" />
+                        {isPlaceholderAddress ? 'Agregar dirección' : 'Editar dirección'}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600">
+                  {(selectedSite.contactName || selectedSite.contactPhone) && (
+                    <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                      <Phone className="w-3 h-3 text-slate-400 shrink-0" aria-hidden="true" />
+                      <span>
+                        {selectedSite.contactName}
+                        {selectedSite.contactPhone ? ` (${selectedSite.contactPhone})` : ''}
+                      </span>
+                    </span>
+                  )}
+                  {selectedSiteAssets.length > 0 && (
+                    <span className="inline-flex items-center gap-1 font-medium text-slate-700 whitespace-nowrap">
+                      <ShieldCheck className="w-3 h-3 text-emerald-700 shrink-0" aria-hidden="true" />
+                      {selectedSiteAssets.length}{' '}
+                      {selectedSiteAssets.length === 1 ? 'equipo registrado' : 'equipos registrados'}
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {selectedSite.accessNotes && (
             <p className="text-[11px] text-slate-600 leading-snug pt-0.5 border-t border-slate-200/70">

@@ -21,6 +21,7 @@ import {
   Sparkles,
   Type,
   Upload,
+  Users,
   Wrench,
   X,
   ShieldAlert,
@@ -75,7 +76,13 @@ import {
 } from '../utils/reportingExportEngine';
 import { detectOperationalHomeAlerts } from '../utils/clientConsolidationEngine';
 import { suggestPrimaryCategoryForSite } from '../utils/siteSearchEngine';
-import { mergeActivityPdfAttachments } from '../utils/activityPdfAttachments';
+import {
+  formatWorkshopAndStoreTimes,
+  mergeActivityPdfAttachments,
+  resolveDraftOtFolioOnOtPdfChange,
+  resolveWorkOrderScheduleTimes,
+} from '../utils/activityPdfAttachments';
+import { getOrderTimeWindow } from '../utils/governanceEngine';
 import { PHOTO_ASSETS, REFERENCE_DATE_ISO } from '../data/seedData';
 import { SafeImage } from './SafeImage';
 import { PrintableDocumentModal } from './PrintableDocumentModal';
@@ -86,13 +93,18 @@ import { PdfAttachmentPreviewModal } from './PdfAttachmentPreviewModal';
 import { EmergencyBriefingEditor } from './EmergencyBriefingEditor';
 import { EmergencyBriefingViewer } from './EmergencyBriefingViewer';
 import { OperationCategorySelect } from './OperationCategorySelect';
+import { PersonnelAssignmentPicker } from './PersonnelAssignmentPicker';
 import {
   hasEmergencyBriefing,
   isEmergencyOrder,
   sanitizeEmergencyBriefing,
   summarizeEmergencyBriefing,
 } from '../utils/emergencyBriefingEngine';
-import { isWorkOrderScheduled } from '../utils/schedulingAvailabilityEngine';
+import {
+  buildTechnicianDirectory,
+  isWorkOrderScheduled,
+  resolveOrderAssignedTechnicians,
+} from '../utils/schedulingAvailabilityEngine';
 
 interface OperationsViewProps {
   company: CompanyProfile | null;
@@ -112,6 +124,12 @@ interface OperationsViewProps {
   onNavigateTab?: (tab: NavTab) => void;
   onAutoAssign: () => number;
   onAssignCrew: (workOrderId: string, crewId: string | null) => void;
+  onAssignPersonnel?: (
+    workOrderId: string,
+    crewId: string | null,
+    memberUids: string[]
+  ) => void;
+  onUpdateSiteAddress?: (siteId: string, newAddress: string) => void;
   onUpdateOrderStatus: (workOrderId: string, status: WorkOrderStatus) => void;
   onAddPhoto: (workOrderId: string, photo: PhotoEvidence) => void;
   onTogglePermitCheck: (workOrderId: string, checkId: string) => void;
@@ -193,6 +211,8 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   onNavigateTab,
   onAutoAssign,
   onAssignCrew,
+  onAssignPersonnel,
+  onUpdateSiteAddress,
   onUpdateOrderStatus,
   onAddPhoto,
   onTogglePermitCheck,
@@ -217,6 +237,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<OrderStatusFilter>('Todas');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const [expandedPersonnelOrderId, setExpandedPersonnelOrderId] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<'resumen' | 'emergencia' | 'fotos' | 'permiso'>('resumen');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [createAsUrgent, setCreateAsUrgent] = useState(false);
@@ -230,6 +251,19 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   const ordersSectionRef = useRef<HTMLElement | null>(null);
   const attentionSectionRef = useRef<HTMLElement | null>(null);
 
+  const suggestedCreateOtFolio = useMemo(() => {
+    const existingFolios = [
+      ...workOrders.map((w) => w.otFolio ?? ''),
+      ...fieldReports.map((r) => r.otFolio),
+    ].filter(Boolean);
+    return allocateNextOtFolio(templateConfig.nextOtFolio, existingFolios).folio;
+  }, [templateConfig.nextOtFolio, workOrders, fieldReports]);
+
+  const technicianDirectory = useMemo(
+    () => buildTechnicianDirectory(users, crews),
+    [users, crews]
+  );
+
   // Create form state
   const [newTitle, setNewTitle] = useState('');
   const [newDescription, setNewDescription] = useState('');
@@ -237,9 +271,14 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   const [newCategory, setNewCategory] = useState<AssetCategory>('Cortina Metálica');
   const [newServiceType, setNewServiceType] = useState<ServiceType>('preventiva_cortinas');
   const [newPurchaseOrder, setNewPurchaseOrder] = useState('');
+  const [newOtFolio, setNewOtFolio] = useState('');
+  const [newIsAutoSuggestedOt, setNewIsAutoSuggestedOt] = useState(true);
+  const [newOtAutoClearedNotice, setNewOtAutoClearedNotice] = useState(false);
   const [newPriority, setNewPriority] = useState<WorkOrderPriority>('Normal');
-  const [newCrewId, setNewCrewId] = useState<string>('');
-  const [newTime, setNewTime] = useState('07:00');
+  const [newCrewId, setNewCrewId] = useState<string | null>(null);
+  const [newAssignedMemberUids, setNewAssignedMemberUids] = useState<string[]>([]);
+  const [newWorkshopTime, setNewWorkshopTime] = useState('');
+  const [newStoreTime, setNewStoreTime] = useState('');
   const [newLeaveUnscheduled, setNewLeaveUnscheduled] = useState<boolean>(true);
   const [newOtPdf, setNewOtPdf] = useState<ClosureAttachmentRef | null>(null);
   const [newOcPdf, setNewOcPdf] = useState<ClosureAttachmentRef | null>(null);
@@ -477,8 +516,11 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     const defaultSiteId = sites[0]?.id ?? '';
     setCreateAsUrgent(urgent);
     setNewPriority(urgent ? 'Urgente' : 'Normal');
-    setNewServiceType(urgent ? 'correctiva_emergencia' : 'preventiva_cortinas');
+    setNewServiceType(urgent ? 'emergencia' : 'preventiva_cortinas');
     setNewPurchaseOrder('');
+    setNewOtFolio(suggestedCreateOtFolio);
+    setNewIsAutoSuggestedOt(true);
+    setNewOtAutoClearedNotice(false);
     setNewTitle('');
     setNewDescription('');
     setNewSiteId(defaultSiteId);
@@ -487,8 +529,10 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
         ? suggestPrimaryCategoryForSite(defaultSiteId, assets, 'Cortina Metálica')
         : 'Cortina Metálica'
     );
-    setNewCrewId('');
-    setNewTime(urgent ? '17:15' : '07:00');
+    setNewCrewId(null);
+    setNewAssignedMemberUids([]);
+    setNewWorkshopTime('');
+    setNewStoreTime(urgent ? '17:15' : '');
     setNewLeaveUnscheduled(defaultUnscheduled !== undefined ? defaultUnscheduled : !urgent);
     setNewOtPdf(null);
     setNewOcPdf(null);
@@ -496,6 +540,19 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     setPreviewCreatePdf(null);
     setFormError(null);
     setShowCreateModal(true);
+  };
+
+  const handleNewOtPdfChange = (nextPdf: ClosureAttachmentRef | null) => {
+    setNewOtPdf(nextPdf);
+    const transition = resolveDraftOtFolioOnOtPdfChange({
+      currentFolio: newOtFolio,
+      isAutoSuggested: newIsAutoSuggestedOt,
+      otPdf: nextPdf,
+      suggestedFolio: suggestedCreateOtFolio,
+    });
+    setNewOtFolio(transition.otFolio);
+    setNewIsAutoSuggestedOt(transition.isAutoSuggested);
+    setNewOtAutoClearedNotice(transition.clearedAutoSuggested);
   };
 
   const handleSelectCreateSite = (siteId: string) => {
@@ -511,17 +568,32 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     }
 
     const site = siteMap[newSiteId];
-    const selectedCrew = !newLeaveUnscheduled && newCrewId ? crewMap[newCrewId] : undefined;
-    const existingFolios = [
-      ...workOrders.map((w) => w.otFolio ?? ''),
-      ...fieldReports.map((r) => r.otFolio),
-    ].filter(Boolean);
-    const { folio } = allocateNextOtFolio(templateConfig.nextOtFolio, existingFolios);
+    const trimmedOt = newOtFolio.trim().slice(0, 24);
+    const finalOtFolio = trimmedOt || undefined;
+    const codeSeq = finalOtFolio || suggestedCreateOtFolio;
     const prefix = company?.codePrefix || 'OT';
+    const durationMin = newPriority === 'Urgente' ? 90 : 120;
+
+    const times = resolveWorkOrderScheduleTimes({
+      workshopTime: newWorkshopTime,
+      storeTime: newStoreTime,
+      scheduledTime: newStoreTime || (createAsUrgent ? '17:15' : '07:00'),
+      leaveUnscheduled: newLeaveUnscheduled,
+    });
+
+    const hasPersonnel = Boolean(newCrewId || newAssignedMemberUids.length > 0);
+    const win = times.scheduledTime
+      ? getOrderTimeWindow({
+          scheduledTime: times.scheduledTime,
+          estimatedDurationMin: durationMin,
+        })
+      : null;
+
     const order: WorkOrder = {
       id: `wo-${Date.now()}`,
-      code: `${prefix}-2026-${folio}`,
-      otFolio: folio,
+      code: `${prefix}-2026-${codeSeq}`,
+      ...(finalOtFolio ? { otFolio: finalOtFolio } : {}),
+      isAutoSuggestedOtFolio: Boolean(finalOtFolio && newIsAutoSuggestedOt),
       serviceType: newServiceType,
       purchaseOrderNumber: newPurchaseOrder.trim() || undefined,
       title: newTitle.trim(),
@@ -531,14 +603,16 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
       siteId: newSiteId,
       category: newCategory,
       priority: newPriority,
-      status: selectedCrew ? (newPriority === 'Urgente' ? 'En Camino' : 'Pendiente') : 'Pendiente',
-      assignedCrewId: selectedCrew ? selectedCrew.id : null,
-      assignedMemberUids: selectedCrew?.memberUids ?? [],
-      assignmentMode: selectedCrew ? 'Manual' : 'Sin asignar',
+      status: hasPersonnel ? (newPriority === 'Urgente' ? 'En Camino' : 'Pendiente') : 'Pendiente',
+      assignedCrewId: newCrewId,
+      assignedMemberUids: newAssignedMemberUids,
+      assignmentMode: hasPersonnel ? 'Manual' : 'Sin asignar',
       scheduledDate: newLeaveUnscheduled ? '' : REFERENCE_DATE_ISO,
-      scheduledTime: newLeaveUnscheduled ? '' : newTime,
-      estimatedDurationMin: newPriority === 'Urgente' ? 90 : 120,
-      estimatedArrivalMin: selectedCrew ? 18 : undefined,
+      scheduledTime: times.scheduledTime,
+      ...(times.workshopTime ? { workshopTime: times.workshopTime } : {}),
+      ...(times.storeTime ? { storeTime: times.storeTime } : {}),
+      estimatedDurationMin: durationMin,
+      estimatedArrivalMin: hasPersonnel ? 18 : undefined,
       createdAt: new Date().toISOString(),
       photos: [],
       permit: {
@@ -547,7 +621,9 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
         siteSupervisor: site?.contactName ?? 'Responsable del local',
         scheduledWindow: newLeaveUnscheduled
           ? 'Por programar en calendario'
-          : `${newTime} – 10:00`,
+          : win
+          ? `${win.startLabel} – ${win.endLabel}`
+          : `${times.scheduledTime} – 10:00`,
         workTypeTags: [newCategory, SERVICE_TYPE_LABELS[newServiceType]],
         notes: site?.accessNotes ?? '',
         checklist: [
@@ -571,7 +647,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
           ? {
               technicalClosure: {
                 isEmergencyWithoutPriorOc:
-                  newServiceType === 'correctiva_emergencia' && !newPurchaseOrder.trim(),
+                  newServiceType === 'emergencia' && !newPurchaseOrder.trim(),
                 attachments,
               },
             }
@@ -590,8 +666,8 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     setShowCreateModal(false);
     setFeedbackBanner(
       newLeaveUnscheduled
-        ? `Actividad ${order.code} (OT N° ${folio}) creada como "Por programar" en el Cuadro de Mando para ${site?.name ?? 'el local seleccionado'}.`
-        : `Orden ${order.code} (Folio OT N° ${folio}) creada para ${site?.name ?? 'el local seleccionado'}.`
+        ? `Actividad ${order.code}${finalOtFolio ? ` (OT N° ${finalOtFolio})` : ''} creada como "Por programar" en el Cuadro de Mando para ${site?.name ?? 'el local seleccionado'}.`
+        : `Orden ${order.code}${finalOtFolio ? ` (Folio OT N° ${finalOtFolio})` : ''} creada para ${site?.name ?? 'el local seleccionado'}.`
     );
   };
 
@@ -1554,7 +1630,10 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                           {wo.otFolio && (
                             <>
                               <span aria-hidden="true">·</span>
-                              <span className="font-mono text-slate-700">Folio N° {wo.otFolio}</span>
+                              <span className="font-mono text-slate-700">
+                                Folio N° {wo.otFolio}
+                                {wo.isAutoSuggestedOtFolio ? ' (sugerida)' : ''}
+                              </span>
                             </>
                           )}
                           <span aria-hidden="true">·</span>
@@ -1581,6 +1660,15 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                               ? `${wo.scheduledDate} ${wo.scheduledTime}`
                               : 'Por programar'}
                           </span>
+                          {formatWorkshopAndStoreTimes(wo) && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-blue-800 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-lg">
+                                <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                {formatWorkshopAndStoreTimes(wo)}
+                              </span>
+                            </>
+                          )}
                         </div>
 
                         <h3 className="text-base sm:text-lg font-bold text-slate-900 mt-1.5 leading-snug">
@@ -1703,23 +1791,94 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                         </div>
                       </div>
 
-                      {/* Cleaner Crew Selector + Organized Primary & Secondary Action Buttons */}
+                      {/* Cleaner Crew Selector + Individual Technicians + Organized Action Buttons */}
                       <div className="flex flex-col gap-2.5 shrink-0 xl:w-80">
-                        <label className="w-full">
-                          <span className="sr-only">Asignar cuadrilla a {wo.code}</span>
-                          <select
-                            value={wo.assignedCrewId ?? ''}
-                            onChange={(e) => onAssignCrew(wo.id, e.target.value || null)}
-                            className="w-full min-h-[44px] px-3.5 py-2 text-sm font-medium bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                          >
-                            <option value="">Sin cuadrilla asignada</option>
-                            {crews.map((c) => (
-                              <option key={c.id} value={c.id}>
-                                {c.name} ({c.status})
-                              </option>
-                            ))}
-                          </select>
-                        </label>
+                        {(() => {
+                          const assignedTechs = resolveOrderAssignedTechnicians(
+                            wo,
+                            technicianDirectory,
+                            crews
+                          );
+                          const isExpanded = expandedPersonnelOrderId === wo.id;
+                          return (
+                            <div className="space-y-2">
+                              <div className="flex items-center gap-1.5">
+                                <label className="flex-1 min-w-0">
+                                  <span className="sr-only">Asignar cuadrilla a {wo.code}</span>
+                                  <select
+                                    value={wo.assignedCrewId ?? ''}
+                                    onChange={(e) => onAssignCrew(wo.id, e.target.value || null)}
+                                    className="w-full min-h-[44px] px-3 py-2 text-sm font-medium bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                                  >
+                                    <option value="">
+                                      {assignedTechs.length > 0
+                                        ? 'Equipo individual'
+                                        : 'Sin cuadrilla asignada'}
+                                    </option>
+                                    {crews.map((c) => (
+                                      <option key={c.id} value={c.id}>
+                                        {c.name} ({c.status})
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedPersonnelOrderId(isExpanded ? null : wo.id)
+                                  }
+                                  aria-expanded={isExpanded}
+                                  aria-label={`Asignar técnicos individuales a ${wo.code}`}
+                                  className={`min-h-[44px] px-2.5 py-2 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                                    isExpanded
+                                      ? 'bg-blue-700 border-blue-700 text-white'
+                                      : 'bg-white border-slate-300 hover:bg-slate-50 text-slate-800'
+                                  }`}
+                                >
+                                  <Users className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span>Técnicos ({assignedTechs.length})</span>
+                                </button>
+                              </div>
+
+                              {assignedTechs.length > 0 && !isExpanded && (
+                                <p className="text-[11px] text-slate-600 truncate px-1">
+                                  Personal:{' '}
+                                  <strong className="text-slate-800">
+                                    {assignedTechs.map((t) => t.displayName).join(', ')}
+                                  </strong>
+                                </p>
+                              )}
+
+                              {isExpanded && (
+                                <PersonnelAssignmentPicker
+                                  compact
+                                  crews={crews}
+                                  users={users}
+                                  selectedCrewId={wo.assignedCrewId}
+                                  selectedMemberUids={assignedTechs.map((t) => t.id)}
+                                  onChange={(nextCrewId, nextMemberUids) => {
+                                    if (onAssignPersonnel) {
+                                      onAssignPersonnel(wo.id, nextCrewId, nextMemberUids);
+                                    } else if (onUpdateWorkOrder) {
+                                      const hasAny = Boolean(
+                                        nextCrewId || nextMemberUids.length > 0
+                                      );
+                                      onUpdateWorkOrder({
+                                        ...wo,
+                                        assignedCrewId: nextCrewId,
+                                        assignedMemberUids: nextMemberUids,
+                                        assignmentMode: hasAny ? 'Manual' : 'Sin asignar',
+                                      });
+                                    } else {
+                                      onAssignCrew(wo.id, nextCrewId);
+                                    }
+                                  }}
+                                  label="Cuadrilla y técnicos individuales"
+                                />
+                              )}
+                            </div>
+                          );
+                        })()}
 
                         {/* Primary 2-button row: big, obvious, easy to tap */}
                         <div className="grid grid-cols-2 gap-2">
@@ -2586,6 +2745,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                 assets={assets}
                 value={newSiteId}
                 onChange={(siteId) => handleSelectCreateSite(siteId)}
+                onUpdateSiteAddress={onUpdateSiteAddress}
               />
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2596,7 +2756,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                     onChange={(e) => {
                       const next = e.target.value as ServiceType;
                       setNewServiceType(next);
-                      if (next === 'correctiva_emergencia' && newPriority === 'Normal') {
+                      if (next === 'emergencia' && newPriority === 'Normal') {
                         setNewPriority('Urgente');
                       }
                       if (next === 'obras_civiles') {
@@ -2629,9 +2789,9 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="block sm:col-span-2">
+                <label className="block">
                   <span className="text-xs font-semibold text-slate-700">
-                    N° Orden de Compra (opcional en emergencias)
+                    N° Orden de Compra (OC)
                   </span>
                   <input
                     type="text"
@@ -2641,15 +2801,99 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                     className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm font-mono border border-slate-200 rounded-xl"
                   />
                 </label>
+
+                <div className="block">
+                  <label className="block">
+                    <span className="text-xs font-semibold text-slate-700 flex items-center justify-between gap-1">
+                      <span>N° Orden de Trabajo (OT)</span>
+                      {newIsAutoSuggestedOt && newOtFolio.trim() && (
+                        <span className="text-[10px] font-semibold text-blue-700 inline-flex items-center gap-0.5">
+                          <Sparkles className="w-3 h-3" aria-hidden="true" />
+                          Sugerida
+                        </span>
+                      )}
+                    </span>
+                    <input
+                      type="text"
+                      value={newOtFolio}
+                      onChange={(e) => {
+                        setNewOtFolio(e.target.value);
+                        setNewIsAutoSuggestedOt(false);
+                        setNewOtAutoClearedNotice(false);
+                      }}
+                      placeholder={newOtPdf ? 'Opcional (PDF OT adjunto)' : suggestedCreateOtFolio}
+                      className={`mt-1 w-full min-h-[44px] px-3 py-2 text-sm font-mono border rounded-xl ${
+                        newIsAutoSuggestedOt
+                          ? 'border-blue-300 bg-blue-50/40'
+                          : 'border-slate-200 bg-white'
+                      }`}
+                    />
+                  </label>
+                  {newIsAutoSuggestedOt && newOtFolio.trim() ? (
+                    <p className="mt-1 text-[11px] text-blue-700 leading-tight">
+                      Provisoria: se borra al adjuntar el PDF de la OT.
+                    </p>
+                  ) : newOtAutoClearedNotice && newOtPdf && !newOtFolio.trim() ? (
+                    <p className="mt-1 text-[11px] font-medium text-emerald-700 leading-tight">
+                      OT sugerida eliminada al adjuntar el PDF de la OT.
+                    </p>
+                  ) : !newOtFolio.trim() && !newOtPdf ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewOtFolio(suggestedCreateOtFolio);
+                        setNewIsAutoSuggestedOt(true);
+                        setNewOtAutoClearedNotice(false);
+                      }}
+                      className="mt-1 text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer"
+                    >
+                      Sugerir OT N° {suggestedCreateOtFolio}
+                    </button>
+                  ) : null}
+                </div>
               </div>
 
               <ActivityPdfAttachmentsInput
                 otPdf={newOtPdf}
                 ocPdf={newOcPdf}
-                onChangeOtPdf={setNewOtPdf}
+                onChangeOtPdf={handleNewOtPdfChange}
                 onChangeOcPdf={setNewOcPdf}
                 onPreviewPdf={(att) => setPreviewCreatePdf(att)}
               />
+
+              {/* Hora de taller & Hora en tienda */}
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                  <Clock className="w-3.5 h-3.5 text-blue-700 shrink-0" aria-hidden="true" />
+                  <span>Horarios de citación del equipo</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="block">
+                    <span className="text-xs font-semibold text-slate-700">Hora de taller</span>
+                    <input
+                      type="time"
+                      value={newWorkshopTime}
+                      onChange={(e) => setNewWorkshopTime(e.target.value)}
+                      className="mt-1 w-full min-h-[42px] px-3 py-1.5 text-sm font-mono bg-white border border-slate-200 rounded-xl"
+                    />
+                    <span className="mt-0.5 block text-[11px] text-slate-500">
+                      Llegada requerida al taller.
+                    </span>
+                  </label>
+                  <label className="block">
+                    <span className="text-xs font-semibold text-slate-700">Hora en tienda</span>
+                    <input
+                      type="time"
+                      value={newStoreTime}
+                      onChange={(e) => setNewStoreTime(e.target.value)}
+                      className="mt-1 w-full min-h-[42px] px-3 py-1.5 text-sm font-mono bg-white border border-slate-200 rounded-xl"
+                    />
+                    <span className="mt-0.5 block text-[11px] text-slate-500">
+                      Llegada requerida en la tienda.
+                    </span>
+                  </label>
+                </div>
+              </div>
 
               {/* Scheduling Option: Por programar vs Hoy */}
               <div className="space-y-2">
@@ -2670,7 +2914,10 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setNewLeaveUnscheduled(false)}
+                    onClick={() => {
+                      setNewLeaveUnscheduled(false);
+                      if (!newStoreTime) setNewStoreTime(createAsUrgent ? '17:15' : '09:00');
+                    }}
                     className={`min-h-[44px] px-3 py-2 rounded-xl border text-left text-xs font-semibold cursor-pointer transition-colors ${
                       !newLeaveUnscheduled
                         ? 'bg-blue-50 border-blue-600 text-blue-950 ring-1 ring-blue-600'
@@ -2682,50 +2929,31 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <label className="block">
-                  <span className="text-xs font-semibold text-slate-700">Prioridad</span>
-                  <select
-                    value={newPriority}
-                    onChange={(e) => setNewPriority(e.target.value as WorkOrderPriority)}
-                    className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
-                  >
-                    <option value="Urgente">Urgente</option>
-                    <option value="Alta">Alta</option>
-                    <option value="Normal">Normal</option>
-                  </select>
-                </label>
+              <label className="block">
+                <span className="text-xs font-semibold text-slate-700">Prioridad</span>
+                <select
+                  value={newPriority}
+                  onChange={(e) => setNewPriority(e.target.value as WorkOrderPriority)}
+                  className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                >
+                  <option value="Urgente">Urgente</option>
+                  <option value="Alta">Alta</option>
+                  <option value="Normal">Normal</option>
+                </select>
+              </label>
 
-                {!newLeaveUnscheduled && (
-                  <>
-                    <label className="block">
-                      <span className="text-xs font-semibold text-slate-700">Hora programada</span>
-                      <input
-                        type="time"
-                        value={newTime}
-                        onChange={(e) => setNewTime(e.target.value)}
-                        className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm border border-slate-200 rounded-xl"
-                      />
-                    </label>
-
-                    <label className="block">
-                      <span className="text-xs font-semibold text-slate-700">Cuadrilla</span>
-                      <select
-                        value={newCrewId}
-                        onChange={(e) => setNewCrewId(e.target.value)}
-                        className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
-                      >
-                        <option value="">Asignar luego</option>
-                        {crews.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </>
-                )}
-              </div>
+              <PersonnelAssignmentPicker
+                crews={crews}
+                users={users}
+                selectedCrewId={newCrewId}
+                selectedMemberUids={newAssignedMemberUids}
+                onChange={(nextCrewId, nextMemberUids) => {
+                  setNewCrewId(nextCrewId);
+                  setNewAssignedMemberUids(nextMemberUids);
+                }}
+                label="Cuadrilla y técnicos asignados (opcional)"
+                selectId="ops-create-crew-select"
+              />
 
               <label className="block">
                 <span className="text-xs font-semibold text-slate-700">Descripción técnica</span>

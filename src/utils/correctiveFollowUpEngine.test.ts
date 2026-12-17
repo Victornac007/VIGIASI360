@@ -128,7 +128,7 @@ test('buildCorrectiveWorkOrderFromFindings spawns prefilled Urgent corrective WO
   assert.equal(built.damagedCount, 1);
   assert.equal(built.repairCount, 1);
   assert.equal(built.order.priority, 'Urgente');
-  assert.equal(built.order.serviceType, 'correctiva_emergencia');
+  assert.equal(built.order.serviceType, 'trabajo_correctivo');
   assert.equal(built.order.assetId, 'acm-ast-2');
   assert.equal(built.order.sourceReportId, 'fr-acm-wo-9367');
   assert.equal(built.order.sourceOtFolio, '09367');

@@ -6,6 +6,7 @@ import {
   assignAvailableCrewsForDate,
   buildWeeklyScheduleOverview,
   canAccessCompany,
+  canAssignRole,
   canCreateCompany,
   canModifyUserRole,
   canSwitchCompanyWorkspace,
@@ -85,6 +86,16 @@ test('admin can manage supervisors and operarios but cannot elevate to admin or 
   assert.equal(canModifyUserRole('admin', operario, 'superadmin', 'activo').allowed, false);
   assert.equal(canModifyUserRole('supervisor', operario, 'supervisor', 'activo').allowed, false);
   assert.equal(canModifyUserRole('superadmin', operario, 'admin', 'activo').allowed, true);
+  assert.equal(canModifyUserRole('superadmin', operario, 'superadmin', 'activo').allowed, false);
+
+  // Nobody from any company (nor Superadmin) can assign the superadmin role to new or invited users
+  assert.equal(canAssignRole('superadmin', 'superadmin').allowed, false);
+  assert.equal(canAssignRole('admin', 'superadmin').allowed, false);
+  assert.equal(canAssignRole('supervisor', 'superadmin').allowed, false);
+  assert.equal(canAssignRole('operario', 'superadmin').allowed, false);
+  assert.equal(canAssignRole('superadmin', 'admin').allowed, true);
+  assert.equal(canAssignRole('admin', 'admin').allowed, false);
+  assert.equal(canAssignRole('admin', 'supervisor').allowed, true);
 });
 
 test('role permissions strictly scope operario mobile tabs and hide finance/audit', () => {
@@ -96,7 +107,8 @@ test('role permissions strictly scope operario mobile tabs and hide finance/audi
 
   const superPerms = getRolePermissions('superadmin');
   assert.equal(superPerms.canPreviewRoles, true);
-  assert.equal(superPerms.canManageSuperadmins, true);
+  assert.equal(superPerms.canManageCompanyAdmins, true);
+  assert.equal(superPerms.canManageSuperadmins, false);
   assert.equal(superPerms.allowedTabs.includes('finanzas'), true);
   assert.equal(superPerms.allowedTabs.includes('gestion'), true);
 });

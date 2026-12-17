@@ -119,7 +119,8 @@ export type AuditModule =
 
 export type ServiceType =
   | 'preventiva_cortinas'
-  | 'correctiva_emergencia'
+  | 'emergencia'
+  | 'trabajo_correctivo'
   | 'instalacion_nueva'
   | 'ingenieria_electrica'
   | 'obras_civiles';
@@ -471,6 +472,7 @@ export interface WorkOrder {
   id: string;
   code: string;
   otFolio?: string;
+  isAutoSuggestedOtFolio?: boolean;
   serviceType?: ServiceType;
   purchaseOrderNumber?: string;
   quoteNumber?: string;
@@ -490,6 +492,8 @@ export interface WorkOrder {
   assignmentMode: 'Manual' | 'Automática' | 'Sin asignar';
   scheduledDate: string;
   scheduledTime: string;
+  workshopTime?: string;
+  storeTime?: string;
   estimatedDurationMin: number;
   estimatedArrivalMin?: number;
   createdAt: string;

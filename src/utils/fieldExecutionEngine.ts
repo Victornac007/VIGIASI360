@@ -175,7 +175,7 @@ export function createDraftFieldExecution(params: {
       : order.category === 'Sistema Eléctrico' || order.category === 'Iluminación'
       ? 'ingenieria_electrica'
       : order.priority === 'Urgente'
-      ? 'correctiva_emergencia'
+      ? 'emergencia'
       : 'preventiva_cortinas');
 
   const template = getTemplateForService(templateConfig, serviceType);

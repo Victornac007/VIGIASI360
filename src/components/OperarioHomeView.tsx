@@ -61,6 +61,7 @@ import {
 import { PWAInstallButton } from './PWAInstallButton';
 import { QrCameraScanner } from './QrCameraScanner';
 import { EmergencyBriefingViewer } from './EmergencyBriefingViewer';
+import { formatWorkshopAndStoreTimes } from '../utils/activityPdfAttachments';
 import { hasEmergencyBriefing } from '../utils/emergencyBriefingEngine';
 
 interface OperarioHomeViewProps {
@@ -660,6 +661,11 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
                       </div>
                       <h4 className="text-sm font-bold text-slate-900">{order.title}</h4>
                       <p className="text-xs text-slate-600">{site?.name ?? 'Sede'}</p>
+                      {formatWorkshopAndStoreTimes(order) && (
+                        <p className="text-xs font-mono font-semibold text-blue-800 mt-0.5">
+                          {formatWorkshopAndStoreTimes(order)}
+                        </p>
+                      )}
                     </div>
                     <span
                       className={`text-xs font-semibold shrink-0 ${

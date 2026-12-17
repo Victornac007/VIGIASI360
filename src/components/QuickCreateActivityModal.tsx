@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CalendarClock, CalendarPlus, X } from 'lucide-react';
+import { CalendarClock, CalendarPlus, Clock, Sparkles, X } from 'lucide-react';
 import type {
   AssetCategory,
   ClientAccount,
@@ -12,6 +12,7 @@ import type {
   ServiceType,
   SiteAsset,
   SiteLocation,
+  UserProfile,
   WorkOrder,
   WorkOrderPriority,
 } from '../types/logistics';
@@ -19,13 +20,19 @@ import { REFERENCE_DATE_ISO } from '../data/seedData';
 import { allocateNextOtFolio } from '../utils/fieldExecutionEngine';
 import { SERVICE_TYPE_LABELS } from '../utils/montelecConfigEngine';
 import { suggestPrimaryCategoryForSite } from '../utils/siteSearchEngine';
-import { mergeActivityPdfAttachments } from '../utils/activityPdfAttachments';
+import {
+  mergeActivityPdfAttachments,
+  resolveDraftOtFolioOnOtPdfChange,
+  resolveWorkOrderScheduleTimes,
+} from '../utils/activityPdfAttachments';
+import { getOrderTimeWindow } from '../utils/governanceEngine';
 import { isEmergencyOrder, sanitizeEmergencyBriefing } from '../utils/emergencyBriefingEngine';
 import { SmartSiteSelector } from './SmartSiteSelector';
 import { ActivityPdfAttachmentsInput } from './ActivityPdfAttachmentsInput';
 import { PdfAttachmentPreviewModal } from './PdfAttachmentPreviewModal';
 import { EmergencyBriefingEditor } from './EmergencyBriefingEditor';
 import { OperationCategorySelect } from './OperationCategorySelect';
+import { PersonnelAssignmentPicker } from './PersonnelAssignmentPicker';
 
 interface QuickCreateActivityModalProps {
   company: CompanyProfile | null;
@@ -34,9 +41,11 @@ interface QuickCreateActivityModalProps {
   clients: ClientAccount[];
   assets: SiteAsset[];
   crews: CrewTeam[];
+  users?: UserProfile[];
   workOrders: WorkOrder[];
   fieldReports: FieldExecutionRecord[];
   defaultUnscheduled?: boolean;
+  onUpdateSiteAddress?: (siteId: string, newAddress: string) => void;
   onAddCustomCategory?: (
     label: string
   ) => { ok: boolean; category?: string; reason?: string };
@@ -51,9 +60,11 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
   clients,
   assets,
   crews,
+  users = [],
   workOrders,
   fieldReports,
   defaultUnscheduled = true,
+  onUpdateSiteAddress,
   onAddCustomCategory,
   onClose,
   onCreated,
@@ -77,6 +88,8 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
   );
   const [purchaseOrder, setPurchaseOrder] = useState('');
   const [otFolioInput, setOtFolioInput] = useState(suggestedOtFolio);
+  const [isAutoSuggestedOt, setIsAutoSuggestedOt] = useState<boolean>(true);
+  const [otAutoClearedNotice, setOtAutoClearedNotice] = useState<boolean>(false);
   const [otPdf, setOtPdf] = useState<ClosureAttachmentRef | null>(null);
   const [ocPdf, setOcPdf] = useState<ClosureAttachmentRef | null>(null);
   const [previewAttachment, setPreviewAttachment] = useState<ClosureAttachmentRef | null>(null);
@@ -84,8 +97,10 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
   const [priority, setPriority] = useState<WorkOrderPriority>('Normal');
   const [leaveUnscheduled, setLeaveUnscheduled] = useState<boolean>(defaultUnscheduled);
   const [scheduledDate, setScheduledDate] = useState<string>(REFERENCE_DATE_ISO);
-  const [scheduledTime, setScheduledTime] = useState<string>('09:00');
-  const [crewId, setCrewId] = useState<string>('');
+  const [workshopTime, setWorkshopTime] = useState<string>('');
+  const [storeTime, setStoreTime] = useState<string>('');
+  const [crewId, setCrewId] = useState<string | null>(null);
+  const [assignedMemberUids, setAssignedMemberUids] = useState<string[]>([]);
   const [description, setDescription] = useState('');
   const [emergencyBriefing, setEmergencyBriefing] = useState<EmergencyBriefingInfo>({
     adminSuggestions: '',
@@ -94,6 +109,19 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
   const [formError, setFormError] = useState<string | null>(null);
   const showEmergencySection = isEmergencyOrder({ serviceType, priority });
 
+  const handleOtPdfChange = (nextPdf: ClosureAttachmentRef | null) => {
+    setOtPdf(nextPdf);
+    const transition = resolveDraftOtFolioOnOtPdfChange({
+      currentFolio: otFolioInput,
+      isAutoSuggested: isAutoSuggestedOt,
+      otPdf: nextPdf,
+      suggestedFolio: suggestedOtFolio,
+    });
+    setOtFolioInput(transition.otFolio);
+    setIsAutoSuggestedOt(transition.isAutoSuggested);
+    setOtAutoClearedNotice(transition.clearedAutoSuggested);
+  };
+
   const buildOrder = (): WorkOrder | null => {
     if (!title.trim() || !siteId) {
       setFormError('Ingresa una descripción breve de la actividad y selecciona el local.');
@@ -101,15 +129,33 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
     }
 
     const site = sites.find((s) => s.id === siteId);
-    const crew = !leaveUnscheduled && crewId ? crews.find((c) => c.id === crewId) : undefined;
-    const finalFolio = (otFolioInput.trim() || suggestedOtFolio).slice(0, 24);
+    const trimmedOt = otFolioInput.trim().slice(0, 24);
+    const finalOtFolio = trimmedOt || undefined;
+    const codeSeq = finalOtFolio || suggestedOtFolio;
     const prefix = company?.codePrefix || 'OT';
     const attachments = mergeActivityPdfAttachments([], otPdf, ocPdf);
+    const durationMin = priority === 'Urgente' ? 90 : 120;
+
+    const times = resolveWorkOrderScheduleTimes({
+      workshopTime,
+      storeTime,
+      scheduledTime: storeTime || '09:00',
+      leaveUnscheduled,
+    });
+
+    const hasPersonnel = Boolean(crewId || assignedMemberUids.length > 0);
+    const win = times.scheduledTime
+      ? getOrderTimeWindow({
+          scheduledTime: times.scheduledTime,
+          estimatedDurationMin: durationMin,
+        })
+      : null;
 
     return {
       id: `wo-${Date.now()}`,
-      code: `${prefix}-2026-${finalFolio}`,
-      otFolio: finalFolio,
+      code: `${prefix}-2026-${codeSeq}`,
+      ...(finalOtFolio ? { otFolio: finalOtFolio } : {}),
+      isAutoSuggestedOtFolio: Boolean(finalOtFolio && isAutoSuggestedOt),
       serviceType,
       purchaseOrderNumber: purchaseOrder.trim() || undefined,
       title: title.trim(),
@@ -120,12 +166,14 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
       category,
       priority,
       status: 'Pendiente',
-      assignedCrewId: crew ? crew.id : null,
-      assignedMemberUids: crew?.memberUids ?? [],
-      assignmentMode: crew ? 'Manual' : 'Sin asignar',
+      assignedCrewId: crewId,
+      assignedMemberUids,
+      assignmentMode: hasPersonnel ? 'Manual' : 'Sin asignar',
       scheduledDate: leaveUnscheduled ? '' : scheduledDate,
-      scheduledTime: leaveUnscheduled ? '' : scheduledTime,
-      estimatedDurationMin: priority === 'Urgente' ? 90 : 120,
+      scheduledTime: times.scheduledTime,
+      ...(times.workshopTime ? { workshopTime: times.workshopTime } : {}),
+      ...(times.storeTime ? { storeTime: times.storeTime } : {}),
+      estimatedDurationMin: durationMin,
       createdAt: new Date().toISOString(),
       photos: [],
       permit: {
@@ -134,7 +182,9 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
         siteSupervisor: site?.contactName ?? 'Responsable del local',
         scheduledWindow: leaveUnscheduled
           ? 'Por programar en calendario'
-          : `${scheduledTime} – 11:00`,
+          : win
+          ? `${win.startLabel} – ${win.endLabel}`
+          : `${times.scheduledTime} – 11:00`,
         workTypeTags: [category, SERVICE_TYPE_LABELS[serviceType]],
         notes: site?.accessNotes ?? '',
         checklist: [
@@ -156,7 +206,7 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
         ? {
             technicalClosure: {
               isEmergencyWithoutPriorOc:
-                serviceType === 'correctiva_emergencia' && !purchaseOrder.trim(),
+                serviceType === 'emergencia' && !purchaseOrder.trim(),
               attachments,
             },
           }
@@ -190,7 +240,7 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
                 Crear actividad
               </h2>
               <p className="text-xs text-slate-600">
-                Completa los datos clave y adjunta el PDF de la OT y/o de la OC si ya los tienes disponibles.
+                Completa los datos clave, horarios de taller/tienda y adjunta el PDF de la OT y/o OC si ya los tienes disponibles.
               </p>
             </div>
             <button
@@ -213,7 +263,7 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
                   onChange={(e) => {
                     const nextType = e.target.value as ServiceType;
                     setServiceType(nextType);
-                    if (nextType === 'correctiva_emergencia' && priority === 'Normal') {
+                    if (nextType === 'emergencia' && priority === 'Normal') {
                       setPriority('Urgente');
                     }
                     if (nextType === 'obras_civiles') {
@@ -241,23 +291,62 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
                 />
               </label>
 
-              <label className="block">
-                <span className="text-xs font-bold text-slate-700">3. N° Orden de Trabajo (OT)</span>
-                <input
-                  type="text"
-                  value={otFolioInput}
-                  onChange={(e) => setOtFolioInput(e.target.value)}
-                  placeholder={suggestedOtFolio}
-                  className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-xl text-slate-900"
-                />
-              </label>
+              <div className="block">
+                <label className="block">
+                  <span className="text-xs font-bold text-slate-700 flex items-center justify-between gap-1">
+                    <span>3. N° Orden de Trabajo (OT)</span>
+                    {isAutoSuggestedOt && otFolioInput.trim() && (
+                      <span className="text-[10px] font-semibold text-blue-700 inline-flex items-center gap-0.5">
+                        <Sparkles className="w-3 h-3" aria-hidden="true" />
+                        Sugerida
+                      </span>
+                    )}
+                  </span>
+                  <input
+                    type="text"
+                    value={otFolioInput}
+                    onChange={(e) => {
+                      setOtFolioInput(e.target.value);
+                      setIsAutoSuggestedOt(false);
+                      setOtAutoClearedNotice(false);
+                    }}
+                    placeholder={otPdf ? 'Opcional (PDF OT adjunto)' : suggestedOtFolio}
+                    className={`mt-1 w-full min-h-[44px] px-3 py-2 text-sm font-mono tabular-nums border rounded-xl text-slate-900 ${
+                      isAutoSuggestedOt
+                        ? 'border-blue-300 bg-blue-50/40'
+                        : 'border-slate-300 bg-white'
+                    }`}
+                  />
+                </label>
+                {isAutoSuggestedOt && otFolioInput.trim() ? (
+                  <p className="mt-1 text-[11px] text-blue-700 leading-tight">
+                    Provisoria: se elimina sola al adjuntar el PDF de la OT.
+                  </p>
+                ) : otAutoClearedNotice && otPdf && !otFolioInput.trim() ? (
+                  <p className="mt-1 text-[11px] font-medium text-emerald-700 leading-tight">
+                    OT sugerida eliminada automáticamente al adjuntar el PDF de la OT.
+                  </p>
+                ) : !otFolioInput.trim() && !otPdf ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOtFolioInput(suggestedOtFolio);
+                      setIsAutoSuggestedOt(true);
+                      setOtAutoClearedNotice(false);
+                    }}
+                    className="mt-1 text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer"
+                  >
+                    Sugerir OT N° {suggestedOtFolio}
+                  </button>
+                ) : null}
+              </div>
             </div>
 
             {/* PDF Attachments for OT and OC */}
             <ActivityPdfAttachmentsInput
               otPdf={otPdf}
               ocPdf={ocPdf}
-              onChangeOtPdf={setOtPdf}
+              onChangeOtPdf={handleOtPdfChange}
               onChangeOcPdf={setOcPdf}
               onPreviewPdf={(att) => setPreviewAttachment(att)}
             />
@@ -272,6 +361,7 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
                 setSiteId(nextId);
                 setCategory(suggestPrimaryCategoryForSite(nextId, assets, category));
               }}
+              onUpdateSiteAddress={onUpdateSiteAddress}
             />
 
             <label className="block">
@@ -314,6 +404,43 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
               </label>
             </div>
 
+            {/* Hora de taller & Hora en tienda */}
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                <Clock className="w-3.5 h-3.5 text-blue-700 shrink-0" aria-hidden="true" />
+                <span>Horarios de citación del equipo</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="text-xs font-semibold text-slate-700">Hora de taller</span>
+                  <input
+                    type="time"
+                    value={workshopTime}
+                    onChange={(e) => setWorkshopTime(e.target.value)}
+                    aria-label="Hora de taller"
+                    className="mt-1 w-full min-h-[42px] px-3 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-xl text-slate-900"
+                  />
+                  <span className="mt-0.5 block text-[11px] text-slate-500">
+                    Hora en que los técnicos deben llegar al taller.
+                  </span>
+                </label>
+
+                <label className="block">
+                  <span className="text-xs font-semibold text-slate-700">Hora en tienda</span>
+                  <input
+                    type="time"
+                    value={storeTime}
+                    onChange={(e) => setStoreTime(e.target.value)}
+                    aria-label="Hora en tienda"
+                    className="mt-1 w-full min-h-[42px] px-3 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-xl text-slate-900"
+                  />
+                  <span className="mt-0.5 block text-[11px] text-slate-500">
+                    Hora en que el equipo debe presentarse en la tienda.
+                  </span>
+                </label>
+              </div>
+            </div>
+
             {/* Scheduling Mode Choice: Por programar vs Programar fecha ahora */}
             <div className="space-y-2 pt-1">
               <span className="block text-xs font-bold text-slate-700">
@@ -334,7 +461,10 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
                 </button>
                 <button
                   type="button"
-                  onClick={() => setLeaveUnscheduled(false)}
+                  onClick={() => {
+                    setLeaveUnscheduled(false);
+                    if (!storeTime) setStoreTime('09:00');
+                  }}
                   className={`min-h-[48px] px-3.5 py-2.5 rounded-xl border text-left text-xs sm:text-sm font-semibold flex items-center gap-2 cursor-pointer transition-colors ${
                     !leaveUnscheduled
                       ? 'bg-blue-50 border-blue-600 text-blue-950 ring-1 ring-blue-600'
@@ -348,9 +478,9 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
             </div>
 
             {!leaveUnscheduled && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
+              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
                 <label className="block">
-                  <span className="text-xs font-semibold text-slate-700">Fecha</span>
+                  <span className="text-xs font-semibold text-slate-700">Fecha de ejecución</span>
                   <input
                     type="date"
                     value={scheduledDate}
@@ -358,32 +488,22 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
                     className="mt-1 w-full min-h-[42px] px-3 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-xl"
                   />
                 </label>
-                <label className="block">
-                  <span className="text-xs font-semibold text-slate-700">Hora inicio</span>
-                  <input
-                    type="time"
-                    value={scheduledTime}
-                    onChange={(e) => setScheduledTime(e.target.value)}
-                    className="mt-1 w-full min-h-[42px] px-3 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-xl"
-                  />
-                </label>
-                <label className="block">
-                  <span className="text-xs font-semibold text-slate-700">Cuadrilla base</span>
-                  <select
-                    value={crewId}
-                    onChange={(e) => setCrewId(e.target.value)}
-                    className="mt-1 w-full min-h-[42px] px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-xl"
-                  >
-                    <option value="">Asignar luego</option>
-                    {crews.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
               </div>
             )}
+
+            {/* Crew & Individual Technician Assignment */}
+            <PersonnelAssignmentPicker
+              crews={crews}
+              users={users}
+              selectedCrewId={crewId}
+              selectedMemberUids={assignedMemberUids}
+              onChange={(nextCrew, nextUids) => {
+                setCrewId(nextCrew);
+                setAssignedMemberUids(nextUids);
+              }}
+              label="Cuadrilla y técnicos asignados (opcional)"
+              selectId="quick-create-crew-select"
+            />
 
             {showEmergencySection && (
               <EmergencyBriefingEditor

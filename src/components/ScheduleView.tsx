@@ -63,6 +63,11 @@ import {
 import { AccessRosterModal } from './AccessRosterModal';
 import { SmartSiteSelector } from './SmartSiteSelector';
 import { OperationCategorySelect } from './OperationCategorySelect';
+import { PersonnelAssignmentPicker } from './PersonnelAssignmentPicker';
+import {
+  formatWorkshopAndStoreTimes,
+  normalizeTimeHHMM,
+} from '../utils/activityPdfAttachments';
 
 interface ScheduleViewProps {
   companyName: string;
@@ -87,6 +92,8 @@ interface ScheduleViewProps {
     updates: {
       scheduledDate: string;
       scheduledTime: string;
+      workshopTime?: string;
+      storeTime?: string;
       estimatedDurationMin: number;
       assignedCrewId: string | null;
       assignedMemberUids?: string[];
@@ -98,6 +105,7 @@ interface ScheduleViewProps {
   onCreateScheduledOrder: (order: WorkOrder) => void;
   onMarkAccessRosterSent: (orderId: string) => void;
   onOpenRouteOnMap: (crewId: string | null, siteId: string) => void;
+  onUpdateSiteAddress?: (siteId: string, newAddress: string) => void;
   onAddCustomCategory?: (
     label: string
   ) => { ok: boolean; category?: string; reason?: string };
@@ -107,7 +115,8 @@ const WEEKDAY_HEADERS_MON_FIRST = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', '
 
 const SHORT_SERVICE_LABELS: Record<ServiceType, string> = {
   preventiva_cortinas: 'Mantención Preventiva',
-  correctiva_emergencia: 'Emergencia / Correctiva',
+  emergencia: 'Emergencia',
+  trabajo_correctivo: 'Trabajo Correctivo',
   instalacion_nueva: 'Instalación Nueva',
   ingenieria_electrica: 'Ingeniería Eléctrica',
   obras_civiles: 'Obras Civiles',
@@ -161,6 +170,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   onCreateScheduledOrder,
   onMarkAccessRosterSent,
   onOpenRouteOnMap,
+  onUpdateSiteAddress,
   onAddCustomCategory,
 }) => {
   const [selectedDate, setSelectedDate] = useState<string>(REFERENCE_DATE_ISO);
@@ -173,6 +183,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   const [rosterOrderId, setRosterOrderId] = useState<string | null>(null);
   const [editDate, setEditDate] = useState<string>(REFERENCE_DATE_ISO);
   const [editTime, setEditTime] = useState<string>('09:00');
+  const [editWorkshopTime, setEditWorkshopTime] = useState<string>('');
   const [editDuration, setEditDuration] = useState<number>(90);
   const [editCrewId, setEditCrewId] = useState<string>('');
   const [editMemberUids, setEditMemberUids] = useState<string[]>([]);
@@ -184,6 +195,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     schedulingOrderId
   );
   const [planTime, setPlanTime] = useState<string>('09:00');
+  const [planWorkshopTime, setPlanWorkshopTime] = useState<string>('');
   const [planDuration, setPlanDuration] = useState<number>(120);
   const [planSelectedTechIds, setPlanSelectedTechIds] = useState<string[]>([]);
   const [lastScheduledSummary, setLastScheduledSummary] = useState<string | null>(null);
@@ -195,7 +207,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   const [newServiceType, setNewServiceType] = useState<ServiceType>('preventiva_cortinas');
   const [newPurchaseOrder, setNewPurchaseOrder] = useState('');
   const [newPriority, setNewPriority] = useState<WorkOrderPriority>('Normal');
-  const [newCrewId, setNewCrewId] = useState<string>(crews[0]?.id ?? '');
+  const [newCrewId, setNewCrewId] = useState<string | null>(crews[0]?.id ?? null);
+  const [newMemberUids, setNewMemberUids] = useState<string[]>(crews[0]?.memberUids ?? []);
+  const [newWorkshopTime, setNewWorkshopTime] = useState('');
   const [newTime, setNewTime] = useState('10:00');
   const [newDuration, setNewDuration] = useState(90);
 
@@ -233,7 +247,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       : REFERENCE_DATE_ISO;
     setSelectedDate(targetDate);
     setCalendarMonth(parseYearMonthFromIso(targetDate));
-    setPlanTime(schedulingOrder.scheduledTime || '09:00');
+    setPlanTime(schedulingOrder.storeTime || schedulingOrder.scheduledTime || '09:00');
+    setPlanWorkshopTime(schedulingOrder.workshopTime || '');
     setPlanDuration(schedulingOrder.estimatedDurationMin || 120);
     const existingTechs = resolveOrderAssignedTechnicians(
       schedulingOrder,
@@ -500,6 +515,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     onRescheduleOrder(schedulingOrder.id, {
       scheduledDate: selectedDate,
       scheduledTime: planTime,
+      workshopTime: normalizeTimeHHMM(planWorkshopTime) || undefined,
+      storeTime: normalizeTimeHHMM(planTime) || undefined,
       estimatedDurationMin: planDuration,
       assignedCrewId: matchedCrewId,
       assignedMemberUids: planSelectedTechIds,
@@ -518,7 +535,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     const assignedTechs = resolveOrderAssignedTechnicians(order, technicianDirectory, crews);
     setEditingOrderId(order.id);
     setEditDate(isWorkOrderScheduled(order) ? order.scheduledDate : selectedDate);
-    setEditTime(order.scheduledTime || '09:00');
+    setEditTime(order.storeTime || order.scheduledTime || '09:00');
+    setEditWorkshopTime(order.workshopTime || '');
     setEditDuration(order.estimatedDurationMin || 90);
     setEditCrewId(order.assignedCrewId ?? '');
     setEditMemberUids(assignedTechs.map((t) => t.id));
@@ -531,6 +549,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     onRescheduleOrder(editingOrderId, {
       scheduledDate: editDate,
       scheduledTime: editTime,
+      workshopTime: normalizeTimeHHMM(editWorkshopTime) || undefined,
+      storeTime: normalizeTimeHHMM(editTime) || undefined,
       estimatedDurationMin: editDuration,
       assignedCrewId: matchedCrewId,
       assignedMemberUids: editMemberUids,
@@ -620,7 +640,6 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     e.preventDefault();
     if (!newTitle.trim() || !newSiteId) return;
     const site = siteMap.get(newSiteId);
-    const crew = newCrewId ? crewMap.get(newCrewId) : undefined;
     const existingFolios = [
       ...workOrders.map((w) => w.otFolio ?? ''),
       ...fieldReports.map((r) => r.otFolio),
@@ -628,8 +647,11 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     const { folio } = allocateNextOtFolio(nextOtFolio, existingFolios);
     const prefix = (codePrefix || 'OT').trim().toUpperCase();
     const year = selectedDate.slice(0, 4) || '2026';
+    const cleanStoreTime = normalizeTimeHHMM(newTime) || '10:00';
+    const cleanWorkshopTime = normalizeTimeHHMM(newWorkshopTime) || undefined;
+    const hasPersonnel = Boolean(newCrewId || newMemberUids.length > 0);
     const endTime = getOrderTimeWindow({
-      scheduledTime: newTime,
+      scheduledTime: cleanStoreTime,
       estimatedDurationMin: newDuration,
     }).endLabel;
 
@@ -637,6 +659,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       id: `wo-${Date.now()}`,
       code: `${prefix}-${year}-${folio}`,
       otFolio: folio,
+      isAutoSuggestedOtFolio: true,
       serviceType: newServiceType,
       purchaseOrderNumber: newPurchaseOrder.trim() || undefined,
       title: newTitle.trim(),
@@ -645,11 +668,13 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       category: newCategory,
       priority: newPriority,
       status: 'Pendiente',
-      assignedCrewId: crew ? crew.id : null,
-      assignedMemberUids: crew?.memberUids ?? [],
-      assignmentMode: crew ? 'Manual' : 'Sin asignar',
+      assignedCrewId: newCrewId,
+      assignedMemberUids: newMemberUids,
+      assignmentMode: hasPersonnel ? 'Manual' : 'Sin asignar',
       scheduledDate: selectedDate,
-      scheduledTime: newTime,
+      scheduledTime: cleanStoreTime,
+      ...(cleanWorkshopTime ? { workshopTime: cleanWorkshopTime } : {}),
+      storeTime: cleanStoreTime,
       estimatedDurationMin: newDuration,
       createdAt: new Date().toISOString(),
       photos: [],
@@ -657,7 +682,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         permitNumber: `PT-${year}-${895 + workOrders.length}`,
         status: 'Pendiente Firma',
         siteSupervisor: site?.contactName ?? 'Responsable de sede',
-        scheduledWindow: `${newTime} – ${endTime}`,
+        scheduledWindow: `${cleanStoreTime} – ${endTime}`,
         workTypeTags: [newCategory, SERVICE_TYPE_LABELS[newServiceType]],
         notes: site?.accessNotes ?? '',
         checklist: [
@@ -678,9 +703,10 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     onCreateScheduledOrder(newOrder);
     setNewTitle('');
     setNewPurchaseOrder('');
+    setNewWorkshopTime('');
     setShowNewModal(false);
     setFeedback(
-      `Trabajo ${newOrder.code} (Folio OT N° ${folio}) programado para las ${newTime} (${selectedDate}).`
+      `Trabajo ${newOrder.code} (Folio OT N° ${folio}) programado para las ${cleanStoreTime} (${selectedDate}).`
     );
   };
 
@@ -1206,9 +1232,19 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 </div>
 
                 {/* Time & Duration Picker + Quick Crew Pre-fill */}
-                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
                   <label className="block space-y-1 text-xs font-semibold text-slate-700">
-                    <span>Hora de inicio</span>
+                    <span>Hora de taller</span>
+                    <input
+                      type="time"
+                      value={planWorkshopTime}
+                      onChange={(e) => setPlanWorkshopTime(e.target.value)}
+                      className="w-full min-h-[42px] px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono text-sm text-slate-900"
+                    />
+                  </label>
+
+                  <label className="block space-y-1 text-xs font-semibold text-slate-700">
+                    <span>Hora en tienda</span>
                     <input
                       type="time"
                       value={planTime}
@@ -1576,6 +1612,11 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                           {site?.name ?? 'Local'}
                           {site?.storeCode ? ` (${site.storeCode})` : ''} · {order.title}
                         </p>
+                        {formatWorkshopAndStoreTimes(order) && (
+                          <p className="text-[11px] font-mono font-semibold text-blue-800">
+                            {formatWorkshopAndStoreTimes(order)}
+                          </p>
+                        )}
                         <p className="text-xs text-slate-600">
                           Técnicos:{' '}
                           <strong className="text-slate-800">
@@ -2259,11 +2300,21 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               </label>
 
               <label className="block space-y-1 text-xs font-medium text-slate-700">
-                <span>Hora de inicio</span>
+                <span>Hora en tienda</span>
                 <input
                   type="time"
                   value={editTime}
                   onChange={(e) => setEditTime(e.target.value)}
+                  className="w-full min-h-[42px] px-3 py-2 border border-slate-200 rounded-xl font-mono text-xs text-slate-900"
+                />
+              </label>
+
+              <label className="block space-y-1 text-xs font-medium text-slate-700">
+                <span>Hora de taller (opcional)</span>
+                <input
+                  type="time"
+                  value={editWorkshopTime}
+                  onChange={(e) => setEditWorkshopTime(e.target.value)}
                   className="w-full min-h-[42px] px-3 py-2 border border-slate-200 rounded-xl font-mono text-xs text-slate-900"
                 />
               </label>
@@ -2431,6 +2482,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 setNewSiteId(siteId);
                 setNewCategory(suggestPrimaryCategoryForSite(siteId, assets, newCategory));
               }}
+              onUpdateSiteAddress={onUpdateSiteAddress}
             />
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2452,7 +2504,17 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               </div>
 
               <label className="block space-y-1 text-xs font-medium text-slate-700">
-                <span>Hora inicio ({selectedDate})</span>
+                <span>Hora de taller (opcional)</span>
+                <input
+                  type="time"
+                  value={newWorkshopTime}
+                  onChange={(e) => setNewWorkshopTime(e.target.value)}
+                  className="w-full min-h-[42px] px-3 py-2 border border-slate-200 rounded-xl font-mono text-xs text-slate-900"
+                />
+              </label>
+
+              <label className="block space-y-1 text-xs font-medium text-slate-700">
+                <span>Hora en tienda ({selectedDate})</span>
                 <input
                   type="time"
                   value={newTime}
@@ -2476,26 +2538,19 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               </label>
 
               <label className="block space-y-1 text-xs font-medium text-slate-700">
-                <span>Cuadrilla</span>
-                <select
-                  value={newCrewId}
-                  onChange={(e) => setNewCrewId(e.target.value)}
-                  className="w-full min-h-[42px] px-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-900"
-                >
-                  <option value="">Sin asignar</option>
-                  {crews.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} ({c.shiftStart}–{c.shiftEnd})
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="block space-y-1 text-xs font-medium text-slate-700">
                 <span>Tipo de servicio / planilla</span>
                 <select
                   value={newServiceType}
-                  onChange={(e) => setNewServiceType(e.target.value as ServiceType)}
+                  onChange={(e) => {
+                    const next = e.target.value as ServiceType;
+                    setNewServiceType(next);
+                    if (next === 'emergencia' && newPriority === 'Normal') {
+                      setNewPriority('Urgente');
+                    }
+                    if (next === 'obras_civiles') {
+                      setNewCategory('Obras Civiles');
+                    }
+                  }}
                   className="w-full min-h-[42px] px-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-900"
                 >
                   {(Object.keys(SERVICE_TYPE_LABELS) as ServiceType[]).map((st) => (
@@ -2529,6 +2584,22 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   <option value="Urgente">Urgente</option>
                 </select>
               </label>
+
+              <div className="sm:col-span-2">
+                <PersonnelAssignmentPicker
+                  compact
+                  crews={crews}
+                  users={users}
+                  selectedCrewId={newCrewId}
+                  selectedMemberUids={newMemberUids}
+                  onChange={(nextCrewId, nextMemberUids) => {
+                    setNewCrewId(nextCrewId);
+                    setNewMemberUids(nextMemberUids);
+                  }}
+                  label="Cuadrilla y técnicos individuales"
+                  selectId="schedule-create-crew-select"
+                />
+              </div>
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2">

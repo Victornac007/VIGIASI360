@@ -9,7 +9,7 @@ import type {
   TechnicalClosureStage,
   WorkOrder,
 } from '../types/logistics';
-import { SERVICE_TYPE_LABELS } from './montelecConfigEngine.ts';
+import { getServiceTypeLabel } from './montelecConfigEngine.ts';
 import { resolveSelectedCollagePhotos } from './reportCurationEngine.ts';
 
 export interface ThreeDocPackageEvaluation {
@@ -107,7 +107,7 @@ export function evaluateThreeDocPackage(
   const hasQuote = quoteRaw.length > 0;
 
   const isEmergencyOrder =
-    order.serviceType === 'correctiva_emergencia' ||
+    order.serviceType === 'emergencia' ||
     order.priority === 'Urgente' ||
     Boolean(order.technicalClosure?.isEmergencyWithoutPriorOc);
 
@@ -328,7 +328,7 @@ export function buildTechnicalClosureEmailTemplate(params: {
   const oc = normalizeOcReference(params.order.purchaseOrderNumber || params.report?.purchaseOrderNumber);
   const quote = params.order.quoteNumber || params.report?.quoteNumber || 'Sin ref.';
   const siteName = params.site?.name || 'Sucursal atendida';
-  const serviceLabel = SERVICE_TYPE_LABELS[params.order.serviceType ?? 'preventiva_cortinas'];
+  const serviceLabel = getServiceTypeLabel(params.order.serviceType, params.order.priority);
   const contactName = params.client?.primaryContactName || params.site?.contactName || 'Equipo de Mantención';
   const to = params.client?.primaryContactEmail || '';
   const estimatedNet = getOrderEstimatedNetAmount(params.order);
@@ -445,7 +445,7 @@ export function buildOfficialClosureHtmlAttachment(params: {
   </div>
   <table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:16px;">
     <tr><td style="padding:6px;border:1px solid #cbd5e1;"><strong>Cliente:</strong> ${escapeHtml(params.client?.name || 'Cliente')}</td><td style="padding:6px;border:1px solid #cbd5e1;"><strong>Sucursal:</strong> ${escapeHtml(params.site?.name || '')}</td></tr>
-    <tr><td style="padding:6px;border:1px solid #cbd5e1;"><strong>Servicio:</strong> ${escapeHtml(SERVICE_TYPE_LABELS[params.order.serviceType ?? 'preventiva_cortinas'])}</td><td style="padding:6px;border:1px solid #cbd5e1;"><strong>Fecha:</strong> ${escapeHtml(params.report?.executionDate || params.order.scheduledDate)}</td></tr>
+    <tr><td style="padding:6px;border:1px solid #cbd5e1;"><strong>Servicio:</strong> ${escapeHtml(getServiceTypeLabel(params.order.serviceType, params.order.priority))}</td><td style="padding:6px;border:1px solid #cbd5e1;"><strong>Fecha:</strong> ${escapeHtml(params.report?.executionDate || params.order.scheduledDate)}</td></tr>
     <tr><td colspan="2" style="padding:6px;border:1px solid #cbd5e1;"><strong>Trabajo:</strong> ${escapeHtml(params.order.title)}</td></tr>
   </table>
   ${attendanceRows ? `<h3 style="font-size:13px;margin:12px 0 4px;">Técnicos asistentes</h3><ul style="font-size:12px;margin:0 0 12px 18px;">${attendanceRows}</ul>` : ''}

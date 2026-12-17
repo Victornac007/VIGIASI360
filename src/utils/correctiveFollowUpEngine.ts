@@ -351,7 +351,7 @@ export function buildCorrectiveWorkOrderFromFindings(params: {
     id: orderId,
     code,
     otFolio: folio,
-    serviceType: 'correctiva_emergencia',
+    serviceType: 'trabajo_correctivo',
     quoteNumber: '',
     purchaseOrderNumber: '',
     title,

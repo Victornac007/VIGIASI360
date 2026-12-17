@@ -13,9 +13,11 @@ import {
   getAllOperationCategories,
   mergeMissingDefaultTemplates,
   normalizeRut,
+  normalizeServiceType,
   removeChecklistItem,
   removeCustomOperationCategory,
   removeCustomOtField,
+  SERVICE_TYPE_LABELS,
   toggleChecklistItemActive,
 } from './montelecConfigEngine';
 import type { ClientAccount, CrewTeam, SiteLocation, UserProfile, WorkOrder } from '../types/logistics';
@@ -24,8 +26,19 @@ test('default AC MONTELEC template seeds all 22 mandatory preventive curtain ite
   const cfg = createDefaultCompanyTemplateConfig('emp_ac_montelec');
   assert.equal(cfg.nextOtFolio, 9419);
   assert.equal(formatOtFolio(cfg.nextOtFolio), '09419');
-  assert.equal(cfg.templates.length, 5);
+  assert.equal(cfg.templates.length, 6);
+  assert.ok(cfg.templates.some((t) => t.serviceType === 'emergencia'));
+  assert.ok(cfg.templates.some((t) => t.serviceType === 'trabajo_correctivo'));
   assert.ok(cfg.templates.some((t) => t.serviceType === 'obras_civiles'));
+  assert.equal(SERVICE_TYPE_LABELS.emergencia, 'Emergencia');
+  assert.equal(SERVICE_TYPE_LABELS.trabajo_correctivo, 'Trabajo Correctivo');
+  assert.ok(
+    !Object.values(SERVICE_TYPE_LABELS).some((label) =>
+      label.toLowerCase().includes('mantención correctiva / emergencia')
+    )
+  );
+  assert.equal(normalizeServiceType('correctiva_emergencia', 'Urgente'), 'emergencia');
+  assert.equal(normalizeServiceType('correctiva_emergencia', 'Normal'), 'trabajo_correctivo');
 
   const preventive = cfg.templates.find((t) => t.serviceType === 'preventiva_cortinas');
   assert.ok(preventive);
@@ -289,14 +302,42 @@ test('company operation categories include all 14 new specialties and allow admi
   const cleaned = removeCustomOperationCategory(added.config, 'Portones Automáticos Correderos');
   assert.equal(cleaned.customCategories?.length, 0);
 
-  // mergeMissingDefaultTemplates appends obras_civiles to older 4-template configs
+  // mergeMissingDefaultTemplates upgrades legacy configs (including legacy correctiva_emergencia -> emergencia + trabajo_correctivo)
   const legacyCfg = {
     ...cfg,
-    templates: cfg.templates.filter((t) => t.serviceType !== 'obras_civiles'),
+    templates: [
+      ...cfg.templates.filter(
+        (t) =>
+          t.serviceType !== 'obras_civiles' &&
+          t.serviceType !== 'emergencia' &&
+          t.serviceType !== 'trabajo_correctivo'
+      ),
+      {
+        serviceType: 'correctiva_emergencia' as unknown as (typeof cfg.templates)[number]['serviceType'],
+        name: 'Legacy Correctiva',
+        photoMode: 'antes_durante_despues' as const,
+        requirePhotoPerItem: false,
+        items: [
+          {
+            id: 'custom-legacy-1',
+            label: 'Verificación personalizada heredada',
+            isCore: false,
+            active: true,
+            requirePhoto: false,
+            order: 99,
+          },
+        ],
+      },
+    ],
     customCategories: undefined,
   };
   const upgraded = mergeMissingDefaultTemplates(legacyCfg, 'emp_ac_montelec');
-  assert.equal(upgraded.templates.length, 5);
+  assert.equal(upgraded.templates.length, 6);
+  assert.ok(upgraded.templates.some((t) => t.serviceType === 'emergencia'));
+  assert.ok(upgraded.templates.some((t) => t.serviceType === 'trabajo_correctivo'));
   assert.ok(upgraded.templates.some((t) => t.serviceType === 'obras_civiles'));
+  assert.ok(!upgraded.templates.some((t) => (t.serviceType as string) === 'correctiva_emergencia'));
+  const corrTpl = upgraded.templates.find((t) => t.serviceType === 'trabajo_correctivo');
+  assert.ok(corrTpl?.items.some((i) => i.id === 'custom-legacy-1'));
   assert.deepEqual(upgraded.customCategories, []);
 });

@@ -97,11 +97,45 @@ export function resolveCategoryPhotoKey(
 
 export const SERVICE_TYPE_LABELS: Record<ServiceType, string> = {
   preventiva_cortinas: 'Mantención Preventiva',
-  correctiva_emergencia: 'Mantención Correctiva / Emergencia',
+  emergencia: 'Emergencia',
+  trabajo_correctivo: 'Trabajo Correctivo',
   instalacion_nueva: 'Instalación Nueva',
   ingenieria_electrica: 'Ingeniería Eléctrica',
   obras_civiles: 'Obras Civiles',
 };
+
+const VALID_SERVICE_TYPES: readonly ServiceType[] = [
+  'preventiva_cortinas',
+  'emergencia',
+  'trabajo_correctivo',
+  'instalacion_nueva',
+  'ingenieria_electrica',
+  'obras_civiles',
+];
+
+/**
+ * Normalizes legacy or unknown serviceType strings (such as pre-existing 'correctiva_emergencia')
+ * into one of the current ServiceType values.
+ */
+export function normalizeServiceType(
+  raw?: string | null,
+  priority?: WorkOrder['priority']
+): ServiceType {
+  if (raw && (VALID_SERVICE_TYPES as readonly string[]).includes(raw)) {
+    return raw as ServiceType;
+  }
+  if (raw === 'correctiva_emergencia') {
+    return priority === 'Urgente' ? 'emergencia' : 'trabajo_correctivo';
+  }
+  return priority === 'Urgente' ? 'emergencia' : 'preventiva_cortinas';
+}
+
+export function getServiceTypeLabel(
+  serviceType?: string | null,
+  priority?: WorkOrder['priority']
+): string {
+  return SERVICE_TYPE_LABELS[normalizeServiceType(serviceType, priority)];
+}
 
 /**
  * 22 mandatory inspection points verbatim from AC MONTELEC's preventive curtain sheet.
@@ -158,8 +192,48 @@ export function createDefaultCompanyTemplateConfig(
       items: preventiveItems,
     },
     {
-      serviceType: 'correctiva_emergencia',
-      name: 'Planilla Mantención Correctiva / Reparaciones y Emergencias',
+      serviceType: 'emergencia',
+      name: 'Planilla Atención de Emergencia',
+      photoMode: 'antes_durante_despues',
+      requirePhotoPerItem: false,
+      items: [
+        {
+          id: 'emg-01',
+          label: 'Diagnóstico inmediato, control de riesgos y bloqueo eléctrico (LOTO)',
+          isCore: true,
+          active: true,
+          requirePhoto: true,
+          order: 1,
+        },
+        {
+          id: 'emg-02',
+          label: 'Contención / desbloqueo seguro de acceso o componente afectado',
+          isCore: true,
+          active: true,
+          requirePhoto: true,
+          order: 2,
+        },
+        {
+          id: 'emg-03',
+          label: 'Reparación de emergencia o habilitación provisoria operativa',
+          isCore: true,
+          active: true,
+          requirePhoto: true,
+          order: 3,
+        },
+        {
+          id: 'emg-04',
+          label: 'Pruebas de funcionamiento, cierre seguro y entrega a jefatura',
+          isCore: true,
+          active: true,
+          requirePhoto: true,
+          order: 4,
+        },
+      ],
+    },
+    {
+      serviceType: 'trabajo_correctivo',
+      name: 'Planilla Trabajo Correctivo y Reparaciones',
       photoMode: 'antes_durante_despues',
       requirePhotoPerItem: false,
       items: [
@@ -173,7 +247,7 @@ export function createDefaultCompanyTemplateConfig(
         },
         {
           id: 'corr-02',
-          label: 'Desbloqueo / desmontaje de componente dañado',
+          label: 'Desmontaje de componente dañado o defectuoso',
           isCore: true,
           active: true,
           requirePhoto: true,
@@ -355,13 +429,46 @@ export function mergeMissingDefaultTemplates(
   companyId: string
 ): CompanyTemplateConfig {
   const defaults = createDefaultCompanyTemplateConfig(companyId);
-  const existingTypes = new Set(config.templates.map((t) => t.serviceType));
-  const missing = defaults.templates.filter((t) => !existingTypes.has(t.serviceType));
+  const legacyCorrective = config.templates.find(
+    (t) => (t.serviceType as string) === 'correctiva_emergencia'
+  );
+  const legacyCustomItems = legacyCorrective
+    ? legacyCorrective.items.filter((item) => !item.isCore)
+    : [];
+
+  const cleanedTemplates = config.templates.filter((t) =>
+    (VALID_SERVICE_TYPES as readonly string[]).includes(t.serviceType as string)
+  );
+  const existingTypes = new Set(cleanedTemplates.map((t) => t.serviceType));
+  const missing = defaults.templates
+    .filter((t) => !existingTypes.has(t.serviceType))
+    .map((tpl) => {
+      if (tpl.serviceType === 'trabajo_correctivo' && legacyCustomItems.length > 0) {
+        const baseOrder = tpl.items.reduce((m, i) => Math.max(m, i.order), 0);
+        return {
+          ...tpl,
+          items: [
+            ...tpl.items,
+            ...legacyCustomItems.map((ci, idx) => ({ ...ci, order: baseOrder + idx + 1 })),
+          ],
+        };
+      }
+      return tpl;
+    });
+
   const hasCustomCategories = Array.isArray(config.customCategories);
-  if (missing.length === 0 && hasCustomCategories) return config;
+  const hadLegacyTemplate = Boolean(legacyCorrective);
+  if (missing.length === 0 && hasCustomCategories && !hadLegacyTemplate) return config;
+
+  const combined = missing.length > 0 ? [...cleanedTemplates, ...missing] : cleanedTemplates;
+  const orderMap = new Map(VALID_SERVICE_TYPES.map((st, idx) => [st, idx]));
+  combined.sort(
+    (a, b) => (orderMap.get(a.serviceType) ?? 99) - (orderMap.get(b.serviceType) ?? 99)
+  );
+
   return {
     ...config,
-    templates: missing.length > 0 ? [...config.templates, ...missing] : config.templates,
+    templates: combined,
     customCategories: hasCustomCategories ? config.customCategories : [],
   };
 }
@@ -762,7 +869,7 @@ export function buildAccessRosterDocument(params: {
   const siteCode = site?.storeCode ?? site?.code ?? '';
   const siteAddress = site?.address ?? '';
   const serviceLabel = order.serviceType
-    ? SERVICE_TYPE_LABELS[order.serviceType]
+    ? getServiceTypeLabel(order.serviceType, order.priority)
     : order.category;
   const scheduledWindow = order.permit?.scheduledWindow || order.scheduledTime;
   const crewName = crew?.name ?? 'Cuadrilla por asignar';
