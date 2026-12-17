@@ -27,7 +27,10 @@ import {
   getStoreAssetAlerts,
 } from '../utils/logisticsEngine';
 import { findPreventiveSchedulingCandidates } from '../utils/analyticsEngine';
-import { formatCurtainSpecsSummary } from '../utils/montelecConfigEngine';
+import {
+  formatCurtainSpecsSummary,
+  resolveCategoryPhotoKey,
+} from '../utils/montelecConfigEngine';
 import {
   findActiveWorkOrderForAsset,
   matchAssetByQrCode,
@@ -39,9 +42,11 @@ import { SafeImage } from './SafeImage';
 import { ClientLogoBadge } from './ClientLogoBadge';
 import { QrCameraScanner } from './QrCameraScanner';
 import { QrLabelPrintModal } from './QrLabelPrintModal';
+import { OperationCategorySelect } from './OperationCategorySelect';
 
 interface StoreAssetsViewProps {
   companyName?: string;
+  customCategories?: string[];
   clients: ClientAccount[];
   sites: SiteLocation[];
   assets: SiteAsset[];
@@ -57,28 +62,18 @@ interface StoreAssetsViewProps {
   onOpenFieldExecutionForAsset?: (order: WorkOrder, asset: SiteAsset) => void;
   onRegisterAsset: (asset: SiteAsset) => void;
   onUpdateAsset?: (asset: SiteAsset) => void;
+  onAddCustomCategory?: (
+    label: string
+  ) => { ok: boolean; category?: string; reason?: string };
 }
 
-const CATEGORIES: AssetCategory[] = [
-  'Puerta de Emergencia',
-  'Cortina Metálica',
-  'Aire Acondicionado',
-  'Sistema Eléctrico',
-  'Puerta de Seguridad',
-  'Iluminación',
-];
-
-const PHOTO_BY_CAT: Record<AssetCategory, string> = {
-  'Puerta de Emergencia': PHOTO_ASSETS.emergencyDoor,
-  'Puerta de Seguridad': PHOTO_ASSETS.emergencyDoor,
-  'Cortina Metálica': PHOTO_ASSETS.metalShutter,
-  'Aire Acondicionado': PHOTO_ASSETS.hvacUnit,
-  'Sistema Eléctrico': PHOTO_ASSETS.electricalPanel,
-  Iluminación: PHOTO_ASSETS.electricalPanel,
-};
+function getPhotoByCategory(category?: string): string {
+  return PHOTO_ASSETS[resolveCategoryPhotoKey(category)];
+}
 
 export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
   companyName = 'VigiaOps',
+  customCategories = [],
   clients,
   sites,
   assets,
@@ -89,6 +84,7 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
   onOpenFieldExecutionForAsset,
   onRegisterAsset,
   onUpdateAsset,
+  onAddCustomCategory,
 }) => {
   const [selectedClientId, setSelectedClientId] = useState<string>('ALL');
   const [selectedSiteId, setSelectedSiteId] = useState<string>('ALL');
@@ -323,7 +319,7 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
       lastInspectionDate: REFERENCE_DATE_ISO,
       nextInspectionDate: addDaysToIsoDate(REFERENCE_DATE_ISO, intervalNum),
       criticality: newCriticality,
-      photoUrl: PHOTO_BY_CAT[newCat],
+      photoUrl: getPhotoByCategory(newCat),
       history: [
         {
           id: `h-${Date.now()}`,
@@ -1178,20 +1174,14 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
                   </select>
                 </label>
 
-                <label className="block">
-                  <span className="text-xs font-semibold text-slate-700">Categoría</span>
-                  <select
-                    value={newCat}
-                    onChange={(e) => setNewCat(e.target.value as AssetCategory)}
-                    className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
-                  >
-                    {CATEGORIES.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <OperationCategorySelect
+                  label="Operación / Categoría"
+                  value={newCat}
+                  onChange={setNewCat}
+                  customCategories={customCategories}
+                  onAddCustomCategory={onAddCustomCategory}
+                  selectClassName="w-full min-h-[44px] px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white text-slate-900"
+                />
               </div>
 
               <label className="block">

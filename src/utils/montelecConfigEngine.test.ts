@@ -2,14 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   addChecklistItem,
+  addCustomOperationCategory,
   addCustomOtField,
+  ASSET_CATEGORY_OPTIONS,
   buildAccessRosterDocument,
   CORE_CURTAIN_CHECKLIST_LABELS,
   createDefaultCompanyTemplateConfig,
   formatCurtainSpecsSummary,
   formatOtFolio,
+  getAllOperationCategories,
+  mergeMissingDefaultTemplates,
   normalizeRut,
   removeChecklistItem,
+  removeCustomOperationCategory,
   removeCustomOtField,
   toggleChecklistItemActive,
 } from './montelecConfigEngine';
@@ -19,7 +24,8 @@ test('default AC MONTELEC template seeds all 22 mandatory preventive curtain ite
   const cfg = createDefaultCompanyTemplateConfig('emp_ac_montelec');
   assert.equal(cfg.nextOtFolio, 9419);
   assert.equal(formatOtFolio(cfg.nextOtFolio), '09419');
-  assert.equal(cfg.templates.length, 4);
+  assert.equal(cfg.templates.length, 5);
+  assert.ok(cfg.templates.some((t) => t.serviceType === 'obras_civiles'));
 
   const preventive = cfg.templates.find((t) => t.serviceType === 'preventiva_cortinas');
   assert.ok(preventive);
@@ -238,4 +244,59 @@ test('access roster builder generates RUT list, lead-time warning, WhatsApp text
   assert.ok(doc.whatsappMessage.includes('18.421.903-4'));
   assert.ok(doc.whatsappMessage.includes('RT-KP-42'));
   assert.ok(doc.csvContent.includes('19.305.412-K'));
+});
+
+test('company operation categories include all 14 new specialties and allow admins to add/remove custom ones', () => {
+  const requiredOps = [
+    'Cortina Metálica',
+    'Rampas Niveladoras de andén',
+    'Puertas de Salida de emergencias',
+    'Puertas alto impacto',
+    'Puertas de Acceso',
+    'Obras Civiles',
+    'Filtraciones de tuberías',
+    'Filtraciones de accesorios de baño',
+    'Puerta Mampara de vidrio con quisio',
+    'Puerta Mampara con marco de aluminio',
+    'Puerta Mampara Giratoria',
+    'Circuitos Eléctricos',
+    'Tendido Eléctrico',
+    'Tablero Eléctrico',
+    'Techumbre',
+  ];
+  for (const op of requiredOps) {
+    assert.ok(ASSET_CATEGORY_OPTIONS.includes(op), `Missing operation option: ${op}`);
+  }
+
+  const cfg = createDefaultCompanyTemplateConfig('emp_ac_montelec');
+
+  // Accent/case-insensitive duplicate rejected (e.g. "Filtraciones de tuberias" vs "Filtraciones de tuberías")
+  const dupBuiltIn = addCustomOperationCategory(cfg, 'Filtraciones de tuberias');
+  assert.equal(dupBuiltIn.ok, false);
+
+  const dupCircuitos = addCustomOperationCategory(cfg, 'circuitos electricos');
+  assert.equal(dupCircuitos.ok, false);
+
+  // Add new custom operation
+  const added = addCustomOperationCategory(cfg, 'Portones Automáticos Correderos');
+  assert.equal(added.ok, true);
+  assert.equal(added.category, 'Portones Automáticos Correderos');
+
+  const merged = getAllOperationCategories(added.config.customCategories);
+  assert.ok(merged.includes('Portones Automáticos Correderos'));
+
+  // Remove custom operation
+  const cleaned = removeCustomOperationCategory(added.config, 'Portones Automáticos Correderos');
+  assert.equal(cleaned.customCategories?.length, 0);
+
+  // mergeMissingDefaultTemplates appends obras_civiles to older 4-template configs
+  const legacyCfg = {
+    ...cfg,
+    templates: cfg.templates.filter((t) => t.serviceType !== 'obras_civiles'),
+    customCategories: undefined,
+  };
+  const upgraded = mergeMissingDefaultTemplates(legacyCfg, 'emp_ac_montelec');
+  assert.equal(upgraded.templates.length, 5);
+  assert.ok(upgraded.templates.some((t) => t.serviceType === 'obras_civiles'));
+  assert.deepEqual(upgraded.customCategories, []);
 });

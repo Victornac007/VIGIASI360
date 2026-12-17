@@ -45,13 +45,29 @@ export interface CompanyProfile {
 
 export type VenueType = 'Centro Comercial' | 'Banco' | 'Tienda Retail' | 'Edificio Corporativo';
 
-export type AssetCategory =
-  | 'Puerta de Emergencia'
+export type BuiltInAssetCategory =
   | 'Cortina Metálica'
-  | 'Aire Acondicionado'
+  | 'Rampas Niveladoras de andén'
+  | 'Puertas de Salida de emergencias'
+  | 'Puertas alto impacto'
+  | 'Puertas de Acceso'
+  | 'Obras Civiles'
+  | 'Filtraciones de tuberías'
+  | 'Filtraciones de accesorios de baño'
+  | 'Puerta Mampara de vidrio con quisio'
+  | 'Puerta Mampara con marco de aluminio'
+  | 'Puerta Mampara Giratoria'
+  | 'Circuitos Eléctricos'
+  | 'Tendido Eléctrico'
+  | 'Tablero Eléctrico'
+  | 'Techumbre'
   | 'Sistema Eléctrico'
+  | 'Iluminación'
   | 'Puerta de Seguridad'
-  | 'Iluminación';
+  | 'Aire Acondicionado'
+  | 'Puerta de Emergencia';
+
+export type AssetCategory = BuiltInAssetCategory | (string & {});
 
 export type WorkOrderPriority = 'Urgente' | 'Alta' | 'Normal';
 
@@ -105,7 +121,8 @@ export type ServiceType =
   | 'preventiva_cortinas'
   | 'correctiva_emergencia'
   | 'instalacion_nueva'
-  | 'ingenieria_electrica';
+  | 'ingenieria_electrica'
+  | 'obras_civiles';
 
 export type ChecklistItemStatus = 'OK' | 'R' | 'X' | 'NA';
 
@@ -172,6 +189,7 @@ export interface CompanyTemplateConfig {
   allowSkipPlanillaClientSignature: boolean;
   templates: ServiceChecklistTemplate[];
   customOtFields: CustomOtField[];
+  customCategories?: string[];
   updatedAt: string;
 }
 

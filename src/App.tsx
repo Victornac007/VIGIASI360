@@ -176,7 +176,10 @@ import {
   validatePasswordStrength,
   validateUsername,
 } from './utils/staffCredentials';
-import { createDefaultCompanyTemplateConfig } from './utils/montelecConfigEngine';
+import {
+  addCustomOperationCategory,
+  createDefaultCompanyTemplateConfig,
+} from './utils/montelecConfigEngine';
 import {
   getDefaultTaxRateForCurrency,
   normalizeOcReference,
@@ -2837,6 +2840,24 @@ export default function App() {
     recordAudit('plantillas', 'Plantilla / OT actualizada', 'templates', summary);
   };
 
+  const handleAddCustomCategory = (
+    rawLabel: string
+  ): { ok: boolean; category?: string; reason?: string } => {
+    if (!perms.canManageUsers) {
+      return {
+        ok: false,
+        reason: 'Solo administradores pueden agregar nuevas operaciones al catálogo.',
+      };
+    }
+    const res = addCustomOperationCategory(state.templateConfig, rawLabel);
+    if (!res.ok) return { ok: false, reason: res.reason };
+    handleUpdateTemplateConfig(
+      res.config,
+      `Operación / especialidad "${res.category}" añadida por administración.`
+    );
+    return { ok: true, category: res.category };
+  };
+
   const handleMarkAccessRosterSent = (orderId: string) => {
     if (!currentUser) return;
     const nowIso = new Date().toISOString();
@@ -3978,6 +3999,7 @@ export default function App() {
                 onResolveEmergencyMediaDataUrl={handleResolveEmergencyMediaDataUrl}
                 onOpenPermitsControl={() => setPermitsModalOpen(true)}
                 onUpdateWorkOrder={handleUpdateWorkOrder}
+                onAddCustomCategory={perms.canManageUsers ? handleAddCustomCategory : undefined}
               />
             ))}
 
@@ -4024,6 +4046,7 @@ export default function App() {
               codePrefix={activeCompany?.codePrefix}
               currency={activeCompany?.currency}
               nextOtFolio={state.templateConfig.nextOtFolio}
+              customCategories={state.templateConfig.customCategories}
               clients={state.clients}
               users={state.users}
               workOrders={state.workOrders}
@@ -4041,6 +4064,7 @@ export default function App() {
               onCreateScheduledOrder={handleCreateWorkOrder}
               onMarkAccessRosterSent={handleMarkAccessRosterSent}
               onOpenRouteOnMap={handleOpenRouteOnMap}
+              onAddCustomCategory={perms.canManageUsers ? handleAddCustomCategory : undefined}
             />
           )}
 
@@ -4059,6 +4083,7 @@ export default function App() {
           {activeTab === 'activos' && (
             <StoreAssetsView
               companyName={brandName}
+              customCategories={state.templateConfig.customCategories}
               clients={state.clients}
               sites={state.sites}
               assets={state.assets}
@@ -4072,6 +4097,7 @@ export default function App() {
               }}
               onRegisterAsset={handleRegisterAsset}
               onUpdateAsset={handleUpdateAsset}
+              onAddCustomCategory={perms.canManageUsers ? handleAddCustomCategory : undefined}
             />
           )}
 
@@ -4124,12 +4150,14 @@ export default function App() {
               onResolveApproval={handleResolveApproval}
               onCloseAttendanceLog={(logId, hhmm) => handleCloseAttendanceLog(logId, hhmm)}
               onOpenClientPortal={(clientId) => setPortalPreviewClientId(clientId)}
+              onAddCustomCategory={perms.canManageUsers ? handleAddCustomCategory : undefined}
             />
           )}
 
            {activeTab === 'finanzas' && perms.canViewFinance && (
             <FinanceInventoryView
               company={activeCompany}
+              customCategories={state.templateConfig.customCategories}
               clients={state.clients}
               fieldReports={state.fieldReports}
               invoices={state.invoices}
@@ -4153,6 +4181,7 @@ export default function App() {
               onOpenFieldReportPrint={(order, report) =>
                 setPrintPreviewState({ orderId: order.id, report })
               }
+              onAddCustomCategory={perms.canManageUsers ? handleAddCustomCategory : undefined}
             />
           )}
         </main>
@@ -4499,6 +4528,7 @@ export default function App() {
           workOrders={state.workOrders}
           fieldReports={state.fieldReports}
           defaultUnscheduled
+          onAddCustomCategory={perms.canManageUsers ? handleAddCustomCategory : undefined}
           onClose={() => setQuickCreateActivityOpen(false)}
           onCreated={(order, openCalendarNow) => {
             handleCreateWorkOrder(order);

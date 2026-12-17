@@ -62,12 +62,14 @@ import {
 } from '../utils/schedulingAvailabilityEngine';
 import { AccessRosterModal } from './AccessRosterModal';
 import { SmartSiteSelector } from './SmartSiteSelector';
+import { OperationCategorySelect } from './OperationCategorySelect';
 
 interface ScheduleViewProps {
   companyName: string;
   codePrefix?: string;
   currency?: CompanyCurrency;
   nextOtFolio?: number;
+  customCategories?: string[];
   clients: ClientAccount[];
   users: UserProfile[];
   workOrders: WorkOrder[];
@@ -96,16 +98,10 @@ interface ScheduleViewProps {
   onCreateScheduledOrder: (order: WorkOrder) => void;
   onMarkAccessRosterSent: (orderId: string) => void;
   onOpenRouteOnMap: (crewId: string | null, siteId: string) => void;
+  onAddCustomCategory?: (
+    label: string
+  ) => { ok: boolean; category?: string; reason?: string };
 }
-
-const CATEGORIES: AssetCategory[] = [
-  'Puerta de Emergencia',
-  'Cortina Metálica',
-  'Aire Acondicionado',
-  'Sistema Eléctrico',
-  'Puerta de Seguridad',
-  'Iluminación',
-];
 
 const WEEKDAY_HEADERS_MON_FIRST = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'] as const;
 
@@ -114,6 +110,7 @@ const SHORT_SERVICE_LABELS: Record<ServiceType, string> = {
   correctiva_emergencia: 'Emergencia / Correctiva',
   instalacion_nueva: 'Instalación Nueva',
   ingenieria_electrica: 'Ingeniería Eléctrica',
+  obras_civiles: 'Obras Civiles',
 };
 
 function formatReadableDateEs(isoDate: string): string {
@@ -146,6 +143,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   codePrefix = 'OT',
   currency = 'CLP',
   nextOtFolio = 9425,
+  customCategories = [],
   clients,
   users,
   workOrders,
@@ -163,6 +161,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   onCreateScheduledOrder,
   onMarkAccessRosterSent,
   onOpenRouteOnMap,
+  onAddCustomCategory,
 }) => {
   const [selectedDate, setSelectedDate] = useState<string>(REFERENCE_DATE_ISO);
   const [calendarMonth, setCalendarMonth] = useState<{ year: number; monthIndex: number }>(() =>
@@ -2435,20 +2434,22 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             />
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="block space-y-1 text-xs font-medium text-slate-700">
-                <span>Especialidad</span>
-                <select
+              <div className="sm:col-span-2">
+                <OperationCategorySelect
+                  label="Operación / Especialidad"
                   value={newCategory}
-                  onChange={(e) => setNewCategory(e.target.value as AssetCategory)}
-                  className="w-full min-h-[42px] px-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-900"
-                >
-                  {CATEGORIES.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  onChange={(nextCat) => {
+                    setNewCategory(nextCat);
+                    if (nextCat === 'Obras Civiles' && newServiceType === 'preventiva_cortinas') {
+                      setNewServiceType('obras_civiles');
+                    }
+                  }}
+                  customCategories={customCategories}
+                  onAddCustomCategory={onAddCustomCategory}
+                  selectClassName="w-full min-h-[42px] px-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-900 bg-white"
+                  labelClassName="text-xs font-medium text-slate-700"
+                />
+              </div>
 
               <label className="block space-y-1 text-xs font-medium text-slate-700">
                 <span>Hora inicio ({selectedDate})</span>

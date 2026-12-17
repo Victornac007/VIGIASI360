@@ -67,9 +67,11 @@ import {
 } from '../utils/fieldReportPdfEngine';
 import { REFERENCE_DATE_ISO } from '../data/seedData';
 import { PrintableDocumentModal } from './PrintableDocumentModal';
+import { OperationCategorySelect } from './OperationCategorySelect';
 
 interface FinanceInventoryViewProps {
   company: CompanyProfile | null;
+  customCategories?: string[];
   clients: ClientAccount[];
   fieldReports: FieldExecutionRecord[];
   invoices: InvoiceRecord[];
@@ -91,6 +93,9 @@ interface FinanceInventoryViewProps {
   onCancelPurchaseOrder?: (poId: string) => { ok: boolean; message: string };
   onOpenTechnicalClosure: (orderId: string) => void;
   onOpenFieldReportPrint: (order: WorkOrder, report: FieldExecutionRecord) => void;
+  onAddCustomCategory?: (
+    label: string
+  ) => { ok: boolean; category?: string; reason?: string };
 }
 
 const EXPENSE_CATEGORIES: ExpenseCategory[] = [
@@ -99,15 +104,6 @@ const EXPENSE_CATEGORIES: ExpenseCategory[] = [
   'Peajes y Estacionamiento',
   'Alquiler Equipos',
   'Viáticos',
-];
-
-const ASSET_CATEGORIES: AssetCategory[] = [
-  'Puerta de Emergencia',
-  'Cortina Metálica',
-  'Aire Acondicionado',
-  'Sistema Eléctrico',
-  'Puerta de Seguridad',
-  'Iluminación',
 ];
 
 type ClosureFilter =
@@ -119,6 +115,7 @@ type ClosureFilter =
 
 export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
   company,
+  customCategories = [],
   clients,
   fieldReports,
   invoices,
@@ -140,6 +137,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
   onCancelPurchaseOrder,
   onOpenTechnicalClosure,
   onOpenFieldReportPrint,
+  onAddCustomCategory,
 }) => {
   const currency = company?.currency ?? 'USD';
   const defaultTaxRate = getDefaultTaxRateForCurrency(currency);
@@ -2009,21 +2007,15 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                 />
               </label>
 
-              <div className="grid grid-cols-2 gap-3">
-                <label className="block">
-                  <span className="text-xs font-semibold text-slate-700">Categoría</span>
-                  <select
-                    value={partCat}
-                    onChange={(e) => setPartCat(e.target.value as AssetCategory)}
-                    className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
-                  >
-                    {ASSET_CATEGORIES.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <OperationCategorySelect
+                  label="Operación / Categoría"
+                  value={partCat}
+                  onChange={setPartCat}
+                  customCategories={customCategories}
+                  onAddCustomCategory={onAddCustomCategory}
+                  selectClassName="w-full min-h-[44px] px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white text-slate-900"
+                />
 
                 <label className="block">
                   <span className="text-xs font-semibold text-slate-700">Ubicación almacén</span>

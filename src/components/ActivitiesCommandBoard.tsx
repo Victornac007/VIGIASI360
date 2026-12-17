@@ -117,6 +117,7 @@ const SHORT_SERVICE_LABELS: Record<ServiceType, string> = {
   correctiva_emergencia: 'Emergencia / Correctiva',
   instalacion_nueva: 'Instalación Nueva',
   ingenieria_electrica: 'Ingeniería Eléctrica',
+  obras_civiles: 'Obras Civiles',
 };
 
 function getActivityTypeLabel(order: WorkOrder): string {
@@ -135,6 +136,9 @@ function getActivityTypeTextColor(order: WorkOrder): string {
   }
   if (order.serviceType === 'ingenieria_electrica') {
     return 'text-amber-800';
+  }
+  if (order.serviceType === 'obras_civiles') {
+    return 'text-teal-800';
   }
   return 'text-blue-800';
 }
@@ -751,10 +755,16 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
                       aria-expanded={expanded}
                       className="lg:col-span-4 text-left min-w-0 space-y-1 cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-lg"
                     >
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                         <span className={`text-sm sm:text-base font-bold ${activityTypeColor}`}>
                           {activityTypeLabel}
                         </span>
+                        {wo.category &&
+                          wo.category.toLowerCase() !== activityTypeLabel.toLowerCase() && (
+                            <span className="text-xs font-semibold text-slate-600">
+                              · {wo.category}
+                            </span>
+                          )}
                         {wo.priority === 'Urgente' && (
                           <span className="text-xs font-bold text-red-700">· Urgente</span>
                         )}

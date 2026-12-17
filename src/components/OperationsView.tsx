@@ -61,7 +61,10 @@ import {
   escalateOrderPriorityForPermit,
 } from '../utils/permitManagementEngine';
 import { allocateNextOtFolio } from '../utils/fieldExecutionEngine';
-import { SERVICE_TYPE_LABELS } from '../utils/montelecConfigEngine';
+import {
+  SERVICE_TYPE_LABELS,
+  resolveCategoryPhotoKey,
+} from '../utils/montelecConfigEngine';
 import {
   deriveTechnicalClosureStage,
   getTechnicalClosureStageMeta,
@@ -82,6 +85,7 @@ import { ActivityPdfAttachmentsInput } from './ActivityPdfAttachmentsInput';
 import { PdfAttachmentPreviewModal } from './PdfAttachmentPreviewModal';
 import { EmergencyBriefingEditor } from './EmergencyBriefingEditor';
 import { EmergencyBriefingViewer } from './EmergencyBriefingViewer';
+import { OperationCategorySelect } from './OperationCategorySelect';
 import {
   hasEmergencyBriefing,
   isEmergencyOrder,
@@ -133,6 +137,9 @@ interface OperationsViewProps {
   ) => Promise<string | null>;
   onOpenPermitsControl?: () => void;
   onUpdateWorkOrder?: (order: WorkOrder) => void;
+  onAddCustomCategory?: (
+    label: string
+  ) => { ok: boolean; category?: string; reason?: string };
 }
 
 type OrderStatusFilter =
@@ -146,23 +153,9 @@ type OrderStatusFilter =
 
 type AttentionTab = 'urgentes' | 'preventivas' | 'herramientas';
 
-const CATEGORIES: AssetCategory[] = [
-  'Puerta de Emergencia',
-  'Cortina Metálica',
-  'Aire Acondicionado',
-  'Sistema Eléctrico',
-  'Puerta de Seguridad',
-  'Iluminación',
-];
-
-const DEFAULT_PHOTO_BY_CATEGORY: Record<AssetCategory, string> = {
-  'Puerta de Emergencia': PHOTO_ASSETS.emergencyDoor,
-  'Puerta de Seguridad': PHOTO_ASSETS.emergencyDoor,
-  'Cortina Metálica': PHOTO_ASSETS.metalShutter,
-  'Aire Acondicionado': PHOTO_ASSETS.hvacUnit,
-  'Sistema Eléctrico': PHOTO_ASSETS.electricalPanel,
-  Iluminación: PHOTO_ASSETS.electricalPanel,
-};
+function getDefaultPhotoByCategory(category?: string): string {
+  return PHOTO_ASSETS[resolveCategoryPhotoKey(category)];
+}
 
 function formatReadableSpanishDate(isoDate: string): string {
   const parsed = new Date(`${isoDate}T12:00:00`);
@@ -219,6 +212,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   onResolveEmergencyMediaDataUrl,
   onOpenPermitsControl,
   onUpdateWorkOrder,
+  onAddCustomCategory,
 }) => {
   const [statusFilter, setStatusFilter] = useState<OrderStatusFilter>('Todas');
   const [searchTerm, setSearchTerm] = useState('');
@@ -625,7 +619,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
       ? crewMap[selectedOrder.assignedCrewId]
       : undefined;
     const imageUrl =
-      photoPreviewUrl || DEFAULT_PHOTO_BY_CATEGORY[selectedOrder.category] || PHOTO_ASSETS.emergencyDoor;
+      photoPreviewUrl || getDefaultPhotoByCategory(selectedOrder.category) || PHOTO_ASSETS.emergencyDoor;
 
     onAddPhoto(selectedOrder.id, {
       id: `ph-${Date.now()}`,
@@ -2605,6 +2599,9 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                       if (next === 'correctiva_emergencia' && newPriority === 'Normal') {
                         setNewPriority('Urgente');
                       }
+                      if (next === 'obras_civiles') {
+                        setNewCategory('Obras Civiles');
+                      }
                     }}
                     className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
                   >
@@ -2616,20 +2613,19 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                   </select>
                 </label>
 
-                <label className="block">
-                  <span className="text-xs font-semibold text-slate-700">Tipo de equipo</span>
-                  <select
-                    value={newCategory}
-                    onChange={(e) => setNewCategory(e.target.value as AssetCategory)}
-                    className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
-                  >
-                    {CATEGORIES.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <OperationCategorySelect
+                  label="Operación / Tipo de equipo"
+                  value={newCategory}
+                  onChange={(nextCat) => {
+                    setNewCategory(nextCat);
+                    if (nextCat === 'Obras Civiles' && newServiceType === 'preventiva_cortinas') {
+                      setNewServiceType('obras_civiles');
+                    }
+                  }}
+                  customCategories={templateConfig.customCategories}
+                  onAddCustomCategory={onAddCustomCategory}
+                  selectClassName="w-full min-h-[44px] px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white text-slate-900"
+                />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

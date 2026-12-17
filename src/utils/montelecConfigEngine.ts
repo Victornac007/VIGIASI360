@@ -1,4 +1,5 @@
 import type {
+  AssetCategory,
   ChecklistTemplateItem,
   ClientAccount,
   CompanyTemplateConfig,
@@ -12,11 +13,94 @@ import type {
   WorkOrder,
 } from '../types/logistics';
 
+export const ASSET_CATEGORY_OPTIONS: readonly AssetCategory[] = [
+  'Cortina Metálica',
+  'Rampas Niveladoras de andén',
+  'Puertas de Salida de emergencias',
+  'Puertas alto impacto',
+  'Puertas de Acceso',
+  'Obras Civiles',
+  'Filtraciones de tuberías',
+  'Filtraciones de accesorios de baño',
+  'Puerta Mampara de vidrio con quisio',
+  'Puerta Mampara con marco de aluminio',
+  'Puerta Mampara Giratoria',
+  'Circuitos Eléctricos',
+  'Tendido Eléctrico',
+  'Tablero Eléctrico',
+  'Techumbre',
+  'Sistema Eléctrico',
+  'Iluminación',
+  'Puerta de Seguridad',
+  'Aire Acondicionado',
+] as const;
+
+function normalizeCategoryKey(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+}
+
+export function getAllOperationCategories(
+  customCategories: readonly string[] = [],
+  current?: AssetCategory
+): AssetCategory[] {
+  const seen = new Set<string>();
+  const result: AssetCategory[] = [];
+
+  const pushUnique = (item?: string | null) => {
+    const clean = (item ?? '').trim();
+    if (!clean) return;
+    const key = normalizeCategoryKey(clean);
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(clean as AssetCategory);
+  };
+
+  for (const base of ASSET_CATEGORY_OPTIONS) pushUnique(base);
+  for (const custom of customCategories) pushUnique(custom);
+  if (current) pushUnique(current);
+
+  return result;
+}
+
+export function getAssetCategorySelectOptions(
+  current?: AssetCategory,
+  customCategories: readonly string[] = []
+): AssetCategory[] {
+  return getAllOperationCategories(customCategories, current);
+}
+
+export function resolveCategoryPhotoKey(
+  category?: string
+): 'emergencyDoor' | 'metalShutter' | 'electricalPanel' | 'hvacUnit' {
+  const key = normalizeCategoryKey(category ?? '');
+  if (key.includes('aire') || key.includes('hvac') || key.includes('clima')) {
+    return 'hvacUnit';
+  }
+  if (
+    key.includes('electric') ||
+    key.includes('circuito') ||
+    key.includes('tendido') ||
+    key.includes('tablero') ||
+    key.includes('iluminacion')
+  ) {
+    return 'electricalPanel';
+  }
+  if (key.includes('puerta') || key.includes('mampara')) {
+    return 'emergencyDoor';
+  }
+  return 'metalShutter';
+}
+
 export const SERVICE_TYPE_LABELS: Record<ServiceType, string> = {
-  preventiva_cortinas: 'Mantención Preventiva Cortinas',
+  preventiva_cortinas: 'Mantención Preventiva',
   correctiva_emergencia: 'Mantención Correctiva / Emergencia',
   instalacion_nueva: 'Instalación Nueva',
   ingenieria_electrica: 'Ingeniería Eléctrica',
+  obras_civiles: 'Obras Civiles',
 };
 
 /**
@@ -115,7 +199,7 @@ export function createDefaultCompanyTemplateConfig(
     },
     {
       serviceType: 'instalacion_nueva',
-      name: 'Planilla Instalación y Habilitación de Cortina Nueva',
+      name: 'Planilla Instalación y Habilitación Nueva (Cortinas / Puertas / Rampas)',
       photoMode: 'antes_durante_despues',
       requirePhotoPerItem: false,
       items: [
@@ -193,6 +277,46 @@ export function createDefaultCompanyTemplateConfig(
         },
       ],
     },
+    {
+      serviceType: 'obras_civiles',
+      name: 'Planilla Obras Civiles y Terminaciones',
+      photoMode: 'antes_durante_despues',
+      requirePhotoPerItem: false,
+      items: [
+        {
+          id: 'civil-01',
+          label: 'Replanteo de área, señalización de seguridad y protección de entorno',
+          isCore: true,
+          active: true,
+          requirePhoto: true,
+          order: 1,
+        },
+        {
+          id: 'civil-02',
+          label: 'Preparación de superficie, picado, radier o estructura base',
+          isCore: true,
+          active: true,
+          requirePhoto: true,
+          order: 2,
+        },
+        {
+          id: 'civil-03',
+          label: 'Ejecución de obra civil, albañilería, sellado o anclaje estructural',
+          isCore: true,
+          active: true,
+          requirePhoto: true,
+          order: 3,
+        },
+        {
+          id: 'civil-04',
+          label: 'Terminaciones, limpieza de zona intervenida y entrega conforme',
+          isCore: true,
+          active: true,
+          requirePhoto: true,
+          order: 4,
+        },
+      ],
+    },
   ];
 
   const customOtFields: CustomOtField[] = isMontelec
@@ -221,7 +345,88 @@ export function createDefaultCompanyTemplateConfig(
     allowSkipPlanillaClientSignature: true,
     templates,
     customOtFields,
+    customCategories: [],
     updatedAt: nowIso,
+  };
+}
+
+export function mergeMissingDefaultTemplates(
+  config: CompanyTemplateConfig,
+  companyId: string
+): CompanyTemplateConfig {
+  const defaults = createDefaultCompanyTemplateConfig(companyId);
+  const existingTypes = new Set(config.templates.map((t) => t.serviceType));
+  const missing = defaults.templates.filter((t) => !existingTypes.has(t.serviceType));
+  const hasCustomCategories = Array.isArray(config.customCategories);
+  if (missing.length === 0 && hasCustomCategories) return config;
+  return {
+    ...config,
+    templates: missing.length > 0 ? [...config.templates, ...missing] : config.templates,
+    customCategories: hasCustomCategories ? config.customCategories : [],
+  };
+}
+
+export function addCustomOperationCategory(
+  config: CompanyTemplateConfig,
+  rawLabel: string
+): { ok: boolean; config: CompanyTemplateConfig; category?: string; reason?: string } {
+  const cleanLabel = rawLabel.replace(/\s+/g, ' ').trim();
+  if (cleanLabel.length < 3) {
+    return {
+      ok: false,
+      config,
+      reason: 'El nombre de la operación debe tener al menos 3 caracteres.',
+    };
+  }
+  if (cleanLabel.length > 60) {
+    return {
+      ok: false,
+      config,
+      reason: 'El nombre de la operación no puede superar los 60 caracteres.',
+    };
+  }
+
+  const existingCustom = Array.isArray(config.customCategories) ? config.customCategories : [];
+  if (existingCustom.length >= 60) {
+    return {
+      ok: false,
+      config,
+      reason: 'Se alcanzó el máximo de 60 operaciones personalizadas para la empresa.',
+    };
+  }
+
+  const targetKey = normalizeCategoryKey(cleanLabel);
+  const allExisting = getAllOperationCategories(existingCustom);
+  const duplicate = allExisting.some((item) => normalizeCategoryKey(item) === targetKey);
+  if (duplicate) {
+    return {
+      ok: false,
+      config,
+      reason: `La operación "${cleanLabel}" ya existe en la lista de la empresa.`,
+    };
+  }
+
+  return {
+    ok: true,
+    category: cleanLabel,
+    config: {
+      ...config,
+      customCategories: [...existingCustom, cleanLabel],
+      updatedAt: new Date().toISOString(),
+    },
+  };
+}
+
+export function removeCustomOperationCategory(
+  config: CompanyTemplateConfig,
+  categoryLabel: string
+): CompanyTemplateConfig {
+  const targetKey = normalizeCategoryKey(categoryLabel);
+  const existingCustom = Array.isArray(config.customCategories) ? config.customCategories : [];
+  return {
+    ...config,
+    customCategories: existingCustom.filter((item) => normalizeCategoryKey(item) !== targetKey),
+    updatedAt: new Date().toISOString(),
   };
 }
 

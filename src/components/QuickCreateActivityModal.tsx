@@ -25,6 +25,7 @@ import { SmartSiteSelector } from './SmartSiteSelector';
 import { ActivityPdfAttachmentsInput } from './ActivityPdfAttachmentsInput';
 import { PdfAttachmentPreviewModal } from './PdfAttachmentPreviewModal';
 import { EmergencyBriefingEditor } from './EmergencyBriefingEditor';
+import { OperationCategorySelect } from './OperationCategorySelect';
 
 interface QuickCreateActivityModalProps {
   company: CompanyProfile | null;
@@ -36,18 +37,12 @@ interface QuickCreateActivityModalProps {
   workOrders: WorkOrder[];
   fieldReports: FieldExecutionRecord[];
   defaultUnscheduled?: boolean;
+  onAddCustomCategory?: (
+    label: string
+  ) => { ok: boolean; category?: string; reason?: string };
   onClose: () => void;
   onCreated: (order: WorkOrder, openCalendarNow: boolean) => void;
 }
-
-const CATEGORIES: AssetCategory[] = [
-  'Cortina Metálica',
-  'Puerta de Emergencia',
-  'Sistema Eléctrico',
-  'Aire Acondicionado',
-  'Puerta de Seguridad',
-  'Iluminación',
-];
 
 export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> = ({
   company,
@@ -59,6 +54,7 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
   workOrders,
   fieldReports,
   defaultUnscheduled = true,
+  onAddCustomCategory,
   onClose,
   onCreated,
 }) => {
@@ -220,6 +216,9 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
                     if (nextType === 'correctiva_emergencia' && priority === 'Normal') {
                       setPriority('Urgente');
                     }
+                    if (nextType === 'obras_civiles') {
+                      setCategory('Obras Civiles');
+                    }
                   }}
                   className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white text-slate-900"
                 >
@@ -282,26 +281,24 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
                 required
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="Ej. Mantención preventiva cortina metálica acceso principal"
+                placeholder="Ej. Mantención rampa niveladora andén / Puerta alto impacto / Cortina acceso"
                 className="mt-1 w-full min-h-[44px] px-3.5 py-2 text-sm border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </label>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="block">
-                <span className="text-xs font-semibold text-slate-700">Equipo / Especialidad</span>
-                <select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value as AssetCategory)}
-                  className="mt-1 w-full min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white text-slate-900"
-                >
-                  {CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <OperationCategorySelect
+                label="Operación / Especialidad"
+                value={category}
+                onChange={(nextCat) => {
+                  setCategory(nextCat);
+                  if (nextCat === 'Obras Civiles' && serviceType === 'preventiva_cortinas') {
+                    setServiceType('obras_civiles');
+                  }
+                }}
+                customCategories={templateConfig.customCategories}
+                onAddCustomCategory={onAddCustomCategory}
+              />
 
               <label className="block">
                 <span className="text-xs font-semibold text-slate-700">Prioridad</span>

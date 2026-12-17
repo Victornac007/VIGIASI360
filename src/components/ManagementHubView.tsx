@@ -43,6 +43,10 @@ import {
 } from '../utils/governanceEngine';
 import { formatCompanyCurrency } from '../utils/technicalClosureEngine';
 import {
+  addCustomOperationCategory,
+  getAllOperationCategories,
+} from '../utils/montelecConfigEngine';
+import {
   buildOperationalAnalyticsCsv,
   calculateOperationalAnalytics,
 } from '../utils/analyticsEngine';
@@ -122,16 +126,10 @@ interface ManagementHubViewProps {
   onResolveApproval: (requestId: string, decision: 'aprobado' | 'rechazado', notes: string) => void;
   onCloseAttendanceLog: (logId: string, checkOutTime: string) => void;
   onOpenClientPortal?: (clientId: string) => void;
+  onAddCustomCategory?: (
+    label: string
+  ) => { ok: boolean; category?: string; reason?: string };
 }
-
-const ALL_SPECIALTIES: AssetCategory[] = [
-  'Puerta de Emergencia',
-  'Cortina Metálica',
-  'Aire Acondicionado',
-  'Sistema Eléctrico',
-  'Puerta de Seguridad',
-  'Iluminación',
-];
 
 export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
   companyId,
@@ -167,6 +165,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
   onResolveApproval,
   onCloseAttendanceLog,
   onOpenClientPortal,
+  onAddCustomCategory,
 }) => {
   const perms = useMemo(() => getRolePermissions(effectiveRole), [effectiveRole]);
   const realPerms = useMemo(() => getRolePermissions(currentUser.role), [currentUser.role]);
@@ -183,7 +182,14 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
   const [crewShiftEnd, setCrewShiftEnd] = useState('17:00');
   const [crewLeadUid, setCrewLeadUid] = useState('');
   const [crewMemberUids, setCrewMemberUids] = useState<string[]>([]);
-  const [crewSpecialties, setCrewSpecialties] = useState<AssetCategory[]>(['Puerta de Emergencia']);
+  const [crewSpecialties, setCrewSpecialties] = useState<AssetCategory[]>(['Cortina Metálica']);
+  const [newCrewSpecDraft, setNewCrewSpecDraft] = useState('');
+  const [crewSpecError, setCrewSpecError] = useState<string | null>(null);
+
+  const allSpecialtyOptions = useMemo(
+    () => getAllOperationCategories(templateConfig.customCategories),
+    [templateConfig.customCategories]
+  );
 
   // Approvals note map & filter
   const [approvalNotes, setApprovalNotes] = useState<Record<string, string>>({});
@@ -1482,9 +1488,9 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
 
             {/* Specialties selector */}
             <div className="space-y-2">
-              <p className="text-xs font-semibold text-slate-700">Especialidades cubiertas</p>
+              <p className="text-xs font-semibold text-slate-700">Operaciones y especialidades cubiertas</p>
               <div className="flex flex-wrap gap-1.5">
-                {ALL_SPECIALTIES.map((spec) => {
+                {allSpecialtyOptions.map((spec) => {
                   const active = crewSpecialties.includes(spec);
                   return (
                     <button
@@ -1502,6 +1508,52 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
                   );
                 })}
               </div>
+              {perms.canManageUsers && (
+                <div className="pt-1 flex flex-col sm:flex-row sm:items-center gap-2">
+                  <input
+                    type="text"
+                    value={newCrewSpecDraft}
+                    onChange={(e) => setNewCrewSpecDraft(e.target.value)}
+                    placeholder="Añadir otra especialidad (ej. Cerrajería Industrial)"
+                    maxLength={60}
+                    className="flex-1 min-h-[36px] px-3 py-1 text-xs bg-white border border-slate-200 rounded-lg text-slate-900"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCrewSpecError(null);
+                      const res = onAddCustomCategory
+                        ? onAddCustomCategory(newCrewSpecDraft)
+                        : (() => {
+                            const r = addCustomOperationCategory(templateConfig, newCrewSpecDraft);
+                            if (r.ok) {
+                              onUpdateTemplateConfig(
+                                r.config,
+                                `Operación "${r.category}" agregada al catálogo de empresa.`
+                              );
+                            }
+                            return r;
+                          })();
+                      if (!res.ok) {
+                        setCrewSpecError(res.reason ?? 'No se pudo agregar la especialidad.');
+                        return;
+                      }
+                      if (res.category) {
+                        setCrewSpecialties((prev) =>
+                          prev.includes(res.category as AssetCategory)
+                            ? prev
+                            : [...prev, res.category as AssetCategory]
+                        );
+                      }
+                      setNewCrewSpecDraft('');
+                    }}
+                    className="min-h-[36px] px-3 py-1 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-lg whitespace-nowrap cursor-pointer"
+                  >
+                    + Añadir especialidad
+                  </button>
+                </div>
+              )}
+              {crewSpecError && <p className="text-[11px] text-red-700">{crewSpecError}</p>}
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2">

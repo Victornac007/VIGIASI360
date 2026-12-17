@@ -170,7 +170,9 @@ export function createDraftFieldExecution(params: {
   const nowIso = params.nowIso ?? new Date().toISOString();
   const serviceType: ServiceType =
     order.serviceType ??
-    (order.category === 'Sistema Eléctrico' || order.category === 'Iluminación'
+    (order.category === 'Obras Civiles'
+      ? 'obras_civiles'
+      : order.category === 'Sistema Eléctrico' || order.category === 'Iluminación'
       ? 'ingenieria_electrica'
       : order.priority === 'Urgente'
       ? 'correctiva_emergencia'
@@ -179,7 +181,8 @@ export function createDraftFieldExecution(params: {
   const template = getTemplateForService(templateConfig, serviceType);
   const linkedAsset = order.assetId
     ? assets.find((a) => a.id === order.assetId)
-    : assets.find((a) => a.siteId === order.siteId && a.category === 'Cortina Metálica');
+    : assets.find((a) => a.siteId === order.siteId && a.category === order.category) ??
+      assets.find((a) => a.siteId === order.siteId && a.category === 'Cortina Metálica');
 
   const initialSheet = buildBlankInspectionSheet({
     template,

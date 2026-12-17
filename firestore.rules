@@ -275,20 +275,31 @@ service cloud.firestore {
         allow delete: if hasTenantRole(companyId, ['admin']) && isValidId(clientId);
       }
 
-      // Company configuration (configurable checklist templates & custom OT fields)
+      // Company configuration (configurable checklist templates, custom OT fields & custom operations)
       match /config/{configId} {
+        function hasValidCustomCategories(data) {
+          return !('customCategories' in data)
+            || (
+              data.customCategories is list
+              && data.customCategories.size() <= 60
+              && (data.customCategories.size() == 0 || (data.customCategories[0] is string && data.customCategories[0].size() >= 2 && data.customCategories[0].size() <= 60))
+            );
+        }
+
         allow read: if hasTenantRole(companyId, ['admin', 'supervisor', 'operario']);
         allow create: if hasTenantRole(companyId, ['admin']) && isValidId(configId)
           && request.resource.data.id == configId && request.resource.data.orgId == companyId
           && request.resource.data.nextOtFolio is number && request.resource.data.nextOtFolio >= 1
           && request.resource.data.templates is list && request.resource.data.templates.size() <= 12
           && request.resource.data.customOtFields is list && request.resource.data.customOtFields.size() <= 40
+          && hasValidCustomCategories(request.resource.data)
           && request.resource.data.updatedAt == request.time;
         allow update: if isValidId(configId)
           && request.resource.data.id == resource.data.id && request.resource.data.orgId == companyId
           && request.resource.data.nextOtFolio is number && request.resource.data.nextOtFolio >= 1
           && request.resource.data.templates is list && request.resource.data.templates.size() <= 12
           && request.resource.data.customOtFields is list && request.resource.data.customOtFields.size() <= 40
+          && hasValidCustomCategories(request.resource.data)
           && request.resource.data.updatedAt == request.time
           && (
             hasTenantRole(companyId, ['admin'])
@@ -705,7 +716,7 @@ service cloud.firestore {
             && isValidId(data.workOrderId)
             && isValidId(data.siteId)
             && data.orgId == companyId
-            && data.serviceType in ['preventiva_cortinas', 'correctiva_emergencia', 'instalacion_nueva', 'ingenieria_electrica']
+            && data.serviceType in ['preventiva_cortinas', 'correctiva_emergencia', 'instalacion_nueva', 'ingenieria_electrica', 'obras_civiles']
             && data.otFolio is string && data.otFolio.size() >= 1 && data.otFolio.size() <= 24
             && data.executionDate is string && data.executionDate.size() == 10
             && data.status in ['Borrador', 'En Ejecución', 'Cerrado Técnico']

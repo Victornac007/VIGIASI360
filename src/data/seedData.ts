@@ -1781,7 +1781,7 @@ export const INITIAL_COMPANIES: CompanyProfile[] = [
     id: 'emp_ac_montelec',
     name: 'AC MONTELEC',
     codePrefix: 'ACM',
-    sector: 'Ingeniería Eléctrica & Cortinas Metálicas · Servicio Técnico Industrial',
+    sector: 'Cortinas Metálicas, Rampas Niveladoras, Puertas Industriales, Obras Civiles e Ingeniería Eléctrica',
     rut: AC_MONTELEC_COMPANY_METADATA.rut,
     address: AC_MONTELEC_COMPANY_METADATA.address,
     phone: AC_MONTELEC_COMPANY_METADATA.phone,

@@ -148,6 +148,7 @@
         "allowSkipPlanillaClientSignature": { "type": "boolean" },
         "templates": { "type": "array" },
         "customOtFields": { "type": "array" },
+        "customCategories": { "type": "array" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "orgId", "nextOtFolio", "templates", "customOtFields", "updatedAt"]
@@ -211,7 +212,7 @@
         "orgId": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "code": { "type": "string", "maxLength": 40 },
         "otFolio": { "type": "string", "maxLength": 24 },
-        "serviceType": { "type": "string", "enum": ["preventiva_cortinas", "correctiva_emergencia", "instalacion_nueva", "ingenieria_electrica"] },
+        "serviceType": { "type": "string", "enum": ["preventiva_cortinas", "correctiva_emergencia", "instalacion_nueva", "ingenieria_electrica", "obras_civiles"] },
         "title": { "type": "string", "maxLength": 180 },
         "description": { "type": "string", "maxLength": 1000 },
         "siteId": { "type": "string", "maxLength": 128 },
@@ -457,7 +458,7 @@
         "workOrderId": { "type": "string", "maxLength": 128 },
         "siteId": { "type": "string", "maxLength": 128 },
         "clientId": { "type": "string", "maxLength": 128 },
-        "serviceType": { "type": "string", "enum": ["preventiva_cortinas", "correctiva_emergencia", "instalacion_nueva", "ingenieria_electrica"] },
+        "serviceType": { "type": "string", "enum": ["preventiva_cortinas", "correctiva_emergencia", "instalacion_nueva", "ingenieria_electrica", "obras_civiles"] },
         "otFolio": { "type": "string", "maxLength": 24 },
         "executionDate": { "type": "string", "maxLength": 10 },
         "startTime": { "type": "string", "maxLength": 10 },

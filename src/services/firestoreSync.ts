@@ -59,7 +59,10 @@ import {
   MAX_EMERGENCY_THUMBNAIL_DATAURL_CHARS,
   sanitizeEmergencyBriefing,
 } from '../utils/emergencyBriefingEngine';
-import { createDefaultCompanyTemplateConfig } from '../utils/montelecConfigEngine';
+import {
+  createDefaultCompanyTemplateConfig,
+  mergeMissingDefaultTemplates,
+} from '../utils/montelecConfigEngine';
 import { INITIAL_COMPANIES, INITIAL_COMPANY_STATES } from '../data/seedData';
 import {
   AC_MONTELEC_COMPANY_METADATA,
@@ -1085,20 +1088,27 @@ export function subscribeCompanyState(
     (snap) => {
       if (snap.exists()) {
         const raw = snap.data() as Record<string, unknown>;
+        const parsedConfig: CompanyTemplateConfig = {
+          nextOtFolio: Number(raw.nextOtFolio ?? 100),
+          allowPhysicalFolioPhoto: Boolean(raw.allowPhysicalFolioPhoto ?? true),
+          allowSecondClientSignature: Boolean(raw.allowSecondClientSignature ?? true),
+          allowSkipPlanillaClientSignature: Boolean(raw.allowSkipPlanillaClientSignature ?? true),
+          templates: Array.isArray(raw.templates)
+            ? (raw.templates as CompanyTemplateConfig['templates'])
+            : createDefaultCompanyTemplateConfig(companyId).templates,
+          customOtFields: Array.isArray(raw.customOtFields)
+            ? (raw.customOtFields as CompanyTemplateConfig['customOtFields'])
+            : [],
+          customCategories: Array.isArray(raw.customCategories)
+            ? (raw.customCategories as unknown[])
+                .map((c) => (typeof c === 'string' ? c.trim() : ''))
+                .filter(Boolean)
+                .slice(0, 60)
+            : [],
+          updatedAt: tsToIso(raw.updatedAt),
+        };
         onPatch({
-          templateConfig: {
-            nextOtFolio: Number(raw.nextOtFolio ?? 100),
-            allowPhysicalFolioPhoto: Boolean(raw.allowPhysicalFolioPhoto ?? true),
-            allowSecondClientSignature: Boolean(raw.allowSecondClientSignature ?? true),
-            allowSkipPlanillaClientSignature: Boolean(raw.allowSkipPlanillaClientSignature ?? true),
-            templates: Array.isArray(raw.templates)
-              ? (raw.templates as CompanyTemplateConfig['templates'])
-              : createDefaultCompanyTemplateConfig(companyId).templates,
-            customOtFields: Array.isArray(raw.customOtFields)
-              ? (raw.customOtFields as CompanyTemplateConfig['customOtFields'])
-              : [],
-            updatedAt: tsToIso(raw.updatedAt),
-          },
+          templateConfig: mergeMissingDefaultTemplates(parsedConfig, companyId),
         });
       } else {
         onPatch({ templateConfig: createDefaultCompanyTemplateConfig(companyId) });
@@ -1334,6 +1344,10 @@ export async function upsertTemplateConfigDoc(
     allowSkipPlanillaClientSignature: Boolean(config.allowSkipPlanillaClientSignature),
     templates: config.templates.slice(0, 12),
     customOtFields: config.customOtFields.slice(0, 40),
+    customCategories: (config.customCategories ?? [])
+      .map((c) => clampStr(c, 60))
+      .filter((c) => c.length >= 2)
+      .slice(0, 60),
     updatedAt: serverTimestamp(),
   };
   try {
