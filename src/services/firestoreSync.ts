@@ -61,6 +61,16 @@ import {
 } from '../utils/emergencyBriefingEngine';
 import { createDefaultCompanyTemplateConfig } from '../utils/montelecConfigEngine';
 import { INITIAL_COMPANIES, INITIAL_COMPANY_STATES } from '../data/seedData';
+import {
+  AC_MONTELEC_COMPANY_METADATA,
+  AC_MONTELEC_CREWS,
+  AC_MONTELEC_STAFF,
+  LEGACY_AC_PLACEHOLDER_UIDS,
+} from '../data/acMontelecStaff';
+
+function normalizeRutDigits(rut: string | undefined | null): string {
+  return (rut ?? '').replace(/[^0-9kK]/g, '').toUpperCase();
+}
 
 function tsToIso(val: unknown, fallback: string = new Date().toISOString()): string {
   if (val instanceof Timestamp) return val.toDate().toISOString();
@@ -93,6 +103,11 @@ function mapCompanyDoc(id: string, raw: Record<string, unknown>): CompanyProfile
     name: String(raw.name ?? 'Empresa'),
     codePrefix: String(raw.codePrefix ?? 'OT'),
     sector: String(raw.sector ?? ''),
+    rut: typeof raw.rut === 'string' && raw.rut ? raw.rut : undefined,
+    address: typeof raw.address === 'string' && raw.address ? raw.address : undefined,
+    phone: typeof raw.phone === 'string' && raw.phone ? raw.phone : undefined,
+    officePhone: typeof raw.officePhone === 'string' && raw.officePhone ? raw.officePhone : undefined,
+    contactEmail: typeof raw.contactEmail === 'string' && raw.contactEmail ? raw.contactEmail : undefined,
     currency: (raw.currency as CompanyProfile['currency']) ?? 'USD',
     timezone: String(raw.timezone ?? 'America/Santiago'),
     accentColor: (raw.accentColor as CompanyProfile['accentColor']) ?? 'slate',
@@ -133,6 +148,10 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
     handleFirestoreError(error, OperationType.GET, `users/${uid}`);
   }
 
+  const matchedAcAdminStaff = isAcAdmin
+    ? AC_MONTELEC_STAFF.find((u) => (u.email ?? '').toLowerCase() === email)
+    : undefined;
+
   if (existingSnap.exists()) {
     let data = existingSnap.data();
     if (founder && (data.role !== 'superadmin' || data.status !== 'activo' || !data.isPermanentCreator)) {
@@ -146,14 +165,40 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
       }
-    } else if (isAcAdmin && (data.role !== 'admin' || data.orgId !== AC_MONTELEC_COMPANY_ID || data.status !== 'activo')) {
+    } else if (
+      isAcAdmin &&
+      (data.role !== 'admin' ||
+        data.orgId !== AC_MONTELEC_COMPANY_ID ||
+        data.status !== 'activo' ||
+        (matchedAcAdminStaff &&
+          (!data.rut || !data.mutual || !data.jobTitle || !data.username)))
+    ) {
+      const adminSyncPatch: Record<string, unknown> = {
+        role: 'admin',
+        orgId: AC_MONTELEC_COMPANY_ID,
+        status: 'activo',
+        updatedAt: serverTimestamp(),
+      };
+      if (matchedAcAdminStaff) {
+        if (!data.displayName || String(data.displayName).includes('@')) {
+          adminSyncPatch.displayName = clampStr(matchedAcAdminStaff.displayName, 120);
+        }
+        if (!data.username && matchedAcAdminStaff.username) {
+          adminSyncPatch.username = clampStr(matchedAcAdminStaff.username, 40);
+        }
+        if (!data.rut && matchedAcAdminStaff.rut) {
+          adminSyncPatch.rut = clampStr(matchedAcAdminStaff.rut, 24);
+        }
+        if (!data.mutual && matchedAcAdminStaff.mutual) {
+          adminSyncPatch.mutual = clampStr(matchedAcAdminStaff.mutual, 80);
+        }
+        if (!data.jobTitle && matchedAcAdminStaff.jobTitle) {
+          adminSyncPatch.jobTitle = clampStr(matchedAcAdminStaff.jobTitle, 100);
+        }
+      }
       try {
-        await updateDoc(userRef, {
-          role: 'admin',
-          orgId: AC_MONTELEC_COMPANY_ID,
-          status: 'activo',
-          updatedAt: serverTimestamp(),
-        });
+        await updateDoc(userRef, adminSyncPatch);
+        data = { ...data, ...adminSyncPatch };
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
       }
@@ -246,6 +291,7 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
       displayName: String(data.displayName ?? displayName),
       username: typeof data.username === 'string' ? data.username : undefined,
       rut: typeof data.rut === 'string' ? data.rut : undefined,
+      mutual: typeof data.mutual === 'string' ? data.mutual : undefined,
       jobTitle: typeof data.jobTitle === 'string' ? data.jobTitle : undefined,
       email,
       role: resolvedRole,
@@ -304,10 +350,16 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
   const shiftStart = matchedInvite ? String(matchedInvite.shiftStart ?? '08:00') : '08:00';
   const shiftEnd = matchedInvite ? String(matchedInvite.shiftEnd ?? '18:00') : '18:00';
 
+  const resolvedDisplayName = matchedAcAdminStaff
+    ? clampStr(matchedAcAdminStaff.displayName, 120)
+    : matchedInvite
+    ? clampStr(String(matchedInvite.displayName ?? displayName), 120)
+    : displayName;
+
   const profilePayload: Record<string, unknown> = {
     uid,
     orgId: assignedOrgId,
-    displayName: matchedInvite ? clampStr(String(matchedInvite.displayName ?? displayName), 120) : displayName,
+    displayName: resolvedDisplayName,
     role: assignedRole,
     status: assignedStatus,
     isPermanentCreator: founder,
@@ -318,6 +370,18 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
+  if (matchedAcAdminStaff?.username) {
+    profilePayload.username = clampStr(matchedAcAdminStaff.username, 40);
+  }
+  if (matchedAcAdminStaff?.rut) {
+    profilePayload.rut = clampStr(matchedAcAdminStaff.rut, 24);
+  }
+  if (matchedAcAdminStaff?.mutual) {
+    profilePayload.mutual = clampStr(matchedAcAdminStaff.mutual, 80);
+  }
+  if (matchedAcAdminStaff?.jobTitle) {
+    profilePayload.jobTitle = clampStr(matchedAcAdminStaff.jobTitle, 100);
+  }
   if (matchedInvite) {
     profilePayload.inviteId = inviteId;
   }
@@ -332,7 +396,7 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
     await setDoc(privateRef, {
       uid,
       email: clampStr(email, 200),
-      phone: '',
+      phone: matchedAcAdminStaff?.phone ? clampStr(matchedAcAdminStaff.phone, 40) : '',
       emergencyContact: '',
       updatedAt: serverTimestamp(),
     });
@@ -356,7 +420,12 @@ export async function resolveAuthenticatedProfile(fbUser: User): Promise<UserPro
     uid,
     companyId: assignedOrgId,
     displayName: String(profilePayload.displayName),
+    username: matchedAcAdminStaff?.username,
+    rut: matchedAcAdminStaff?.rut,
+    mutual: matchedAcAdminStaff?.mutual,
+    jobTitle: matchedAcAdminStaff?.jobTitle,
     email,
+    phone: matchedAcAdminStaff?.phone,
     role: assignedRole,
     status: assignedStatus,
     isPermanentCreator: founder,
@@ -383,6 +452,11 @@ export async function ensureDefaultCompaniesExist(actor: UserProfile): Promise<v
           name: clampStr(base.name, 140),
           codePrefix: clampStr(base.codePrefix.toUpperCase(), 8),
           sector: clampStr(base.sector, 160),
+          ...(base.rut ? { rut: clampStr(base.rut, 50) } : {}),
+          ...(base.address ? { address: clampStr(base.address, 240) } : {}),
+          ...(base.phone ? { phone: clampStr(base.phone, 40) } : {}),
+          ...(base.officePhone ? { officePhone: clampStr(base.officePhone, 40) } : {}),
+          ...(base.contactEmail ? { contactEmail: clampStr(base.contactEmail, 200) } : {}),
           currency: base.currency,
           timezone: clampStr(base.timezone, 64),
           accentColor: base.accentColor,
@@ -394,6 +468,19 @@ export async function ensureDefaultCompaniesExist(actor: UserProfile): Promise<v
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+      } else if (base.id === AC_MONTELEC_COMPANY_ID) {
+        const cur = snap.data() as Record<string, unknown>;
+        if (!cur.rut || !cur.address || !cur.phone || !cur.officePhone || !cur.contactEmail) {
+          await updateDoc(ref, {
+            rut: clampStr(AC_MONTELEC_COMPANY_METADATA.rut, 50),
+            address: clampStr(AC_MONTELEC_COMPANY_METADATA.address, 240),
+            phone: clampStr(AC_MONTELEC_COMPANY_METADATA.phone, 40),
+            officePhone: clampStr(AC_MONTELEC_COMPANY_METADATA.officePhone, 40),
+            contactEmail: clampStr(AC_MONTELEC_COMPANY_METADATA.emailOffice, 200),
+            adminName: clampStr(AC_MONTELEC_COMPANY_METADATA.managerName, 120),
+            updatedAt: serverTimestamp(),
+          });
+        }
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `companies/${base.id}`);
@@ -409,8 +496,8 @@ export async function ensureDefaultCompaniesExist(actor: UserProfile): Promise<v
       if (!invSnap.exists()) {
         const invDisplayName =
           adminEmail === 'acmontelec@gmail.com'
-            ? 'Administración AC MONTELEC'
-            : 'Víctor J. Herrera';
+            ? 'Alex Sandro Cifuentes Melo'
+            : 'Victor José Herrera Aguilar';
         await setDoc(invRef, {
           orgId: AC_MONTELEC_COMPANY_ID,
           email: adminEmail,
@@ -612,6 +699,11 @@ export async function createCompanyWorkspace(
       name: clampStr(company.name, 140),
       codePrefix: clampStr(company.codePrefix.toUpperCase().replace(/[^A-Z0-9]/g, '') || 'OT', 8),
       sector: clampStr(company.sector, 160),
+      ...(company.rut ? { rut: clampStr(company.rut, 50) } : {}),
+      ...(company.address ? { address: clampStr(company.address, 240) } : {}),
+      ...(company.phone ? { phone: clampStr(company.phone, 40) } : {}),
+      ...(company.officePhone ? { officePhone: clampStr(company.officePhone, 40) } : {}),
+      ...(company.contactEmail ? { contactEmail: clampStr(company.contactEmail, 200) } : {}),
       currency: company.currency,
       timezone: clampStr(company.timezone, 64),
       accentColor: company.accentColor,
@@ -651,6 +743,11 @@ export async function updateCompanyDoc(
     name: clampStr(company.name, 140),
     codePrefix: clampStr(company.codePrefix.toUpperCase().replace(/[^A-Z0-9]/g, '') || 'OT', 8),
     sector: clampStr(company.sector, 160),
+    ...(company.rut !== undefined ? { rut: clampStr(company.rut, 50) } : {}),
+    ...(company.address !== undefined ? { address: clampStr(company.address, 240) } : {}),
+    ...(company.phone !== undefined ? { phone: clampStr(company.phone, 40) } : {}),
+    ...(company.officePhone !== undefined ? { officePhone: clampStr(company.officePhone, 40) } : {}),
+    ...(company.contactEmail !== undefined ? { contactEmail: clampStr(company.contactEmail, 200) } : {}),
     currency: company.currency,
     timezone: clampStr(company.timezone, 64),
     accentColor: company.accentColor,
@@ -758,6 +855,130 @@ export async function seedInitialCatalogIfEmpty(
         for (let i = 0; i < sitesToUpsert.length; i += 40) {
           await Promise.all(sitesToUpsert.slice(i, i + 40).map((s) => upsertSiteDoc(companyId, s)));
         }
+      }
+
+      // Idempotent real AC MONTELEC personnel, crew, and company metadata reconciliation
+      try {
+        const [existingUsersSnap, existingCrewsSnap, existingInvitesSnap] = await Promise.all([
+          getDocs(query(collection(db, 'users'), where('orgId', '==', companyId))),
+          getDocs(query(companyCollection(companyId, 'crews'), where('orgId', '==', companyId))),
+          getDocs(query(collection(db, 'invitations'), where('orgId', '==', companyId))),
+        ]);
+
+        const existingUserByUid = new Map<string, Record<string, unknown>>();
+        const existingUserByRut = new Map<string, string>();
+        const existingUserByUsername = new Map<string, string>();
+        for (const docSnap of existingUsersSnap.docs) {
+          const data = docSnap.data() as Record<string, unknown>;
+          existingUserByUid.set(docSnap.id, data);
+          const normRut = normalizeRutDigits(String(data.rut ?? ''));
+          if (normRut) existingUserByRut.set(normRut, docSnap.id);
+          const uname = String(data.username ?? '').trim().toLowerCase();
+          if (uname) existingUserByUsername.set(uname, docSnap.id);
+        }
+
+        const acceptedEmails = new Set<string>();
+        for (const invSnap of existingInvitesSnap.docs) {
+          const invData = invSnap.data() as Record<string, unknown>;
+          if (invData.status === 'aceptada' && typeof invData.email === 'string') {
+            acceptedEmails.add(invData.email.trim().toLowerCase());
+          }
+        }
+        if (actor.email) {
+          acceptedEmails.add(actor.email.trim().toLowerCase());
+        }
+
+        // Remove or suspend legacy fictional placeholder users
+        const legacyUidSet = new Set<string>(LEGACY_AC_PLACEHOLDER_UIDS);
+        for (const legacyUid of LEGACY_AC_PLACEHOLDER_UIDS) {
+          const legacyData = existingUserByUid.get(legacyUid);
+          if (!legacyData) continue;
+          if (actor.role === 'superadmin') {
+            await deleteDoc(doc(db, 'users', legacyUid));
+          } else if (legacyData.status !== 'suspendido') {
+            await updateDoc(doc(db, 'users', legacyUid), {
+              status: 'suspendido',
+              crewId: '',
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+
+        // Upsert missing real AC MONTELEC workers without overwriting admin-customized Google users
+        for (const staff of AC_MONTELEC_STAFF) {
+          const staffEmail = (staff.email ?? '').trim().toLowerCase();
+          const normRut = normalizeRutDigits(staff.rut);
+          const matchedUid =
+            (existingUserByUid.has(staff.uid) ? staff.uid : undefined) ??
+            (normRut ? existingUserByRut.get(normRut) : undefined) ??
+            (staff.username ? existingUserByUsername.get(staff.username.toLowerCase()) : undefined);
+
+          if (!matchedUid) {
+            if (staffEmail && acceptedEmails.has(staffEmail)) {
+              // Admin/user already signed in via Google under Firebase Auth UID; avoid creating a duplicate card
+              continue;
+            }
+            if (staff.role === 'admin' && actor.role !== 'superadmin') {
+              // Only Superadmin can create other admin records or invitations per Firestore rules
+              continue;
+            }
+            await upsertUserProfileDoc(companyId, staff, true);
+            if (staffEmail) {
+              await upsertStaffPrivateContactDoc(staff.uid, staffEmail, staff.phone ?? '');
+              await ensureUserEmailInvitation(companyId, staff, actor.uid, actor.role);
+            }
+          } else {
+            const existingDoc = existingUserByUid.get(matchedUid)!;
+            const existingRole = String(existingDoc.role ?? '');
+            const canEditExisting =
+              actor.role === 'superadmin' ||
+              matchedUid === actor.uid ||
+              (actor.role === 'admin' && existingRole !== 'admin' && existingRole !== 'superadmin');
+
+            if (canEditExisting && (!existingDoc.rut || !existingDoc.mutual || !existingDoc.jobTitle)) {
+              await updateDoc(doc(db, 'users', matchedUid), {
+                ...(existingDoc.rut ? {} : { rut: clampStr(staff.rut, 24) }),
+                ...(existingDoc.mutual ? {} : { mutual: clampStr(staff.mutual, 80) }),
+                ...(existingDoc.jobTitle ? {} : { jobTitle: clampStr(staff.jobTitle, 100) }),
+                updatedAt: serverTimestamp(),
+              });
+            }
+          }
+        }
+
+        // Sync balanced AC MONTELEC crews if missing or still referencing legacy placeholder UIDs
+        const existingCrewById = new Map<string, Record<string, unknown>>();
+        for (const cSnap of existingCrewsSnap.docs) {
+          existingCrewById.set(cSnap.id, cSnap.data() as Record<string, unknown>);
+        }
+        for (const crew of AC_MONTELEC_CREWS) {
+          const existingCrew = existingCrewById.get(crew.id);
+          const existingMemberUids = Array.isArray(existingCrew?.memberUids)
+            ? (existingCrew!.memberUids as string[])
+            : [];
+          const hasLegacyMember = existingMemberUids.some((uid) => legacyUidSet.has(uid));
+          if (!existingCrew || hasLegacyMember || existingMemberUids.length === 0) {
+            await upsertCrewDoc(companyId, crew);
+          }
+        }
+
+        // Ensure company metadata fields are populated on /companies/emp_ac_montelec
+        const companySnap = await getDoc(doc(db, 'companies', companyId));
+        if (companySnap.exists()) {
+          const cData = companySnap.data() as Record<string, unknown>;
+          if (!cData.rut || !cData.address || !cData.phone || !cData.officePhone || !cData.contactEmail) {
+            await updateDoc(doc(db, 'companies', companyId), {
+              rut: clampStr(AC_MONTELEC_COMPANY_METADATA.rut, 50),
+              address: clampStr(AC_MONTELEC_COMPANY_METADATA.address, 240),
+              phone: clampStr(AC_MONTELEC_COMPANY_METADATA.phone, 40),
+              officePhone: clampStr(AC_MONTELEC_COMPANY_METADATA.officePhone, 40),
+              contactEmail: clampStr(AC_MONTELEC_COMPANY_METADATA.emailOffice, 200),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      } catch {
+        // Non-fatal if background reconciliation encounters a transient permission/network state
       }
     }
     return;
@@ -929,6 +1150,7 @@ export function subscribeCompanyState(
       displayName: String(raw.displayName ?? ''),
       username: typeof raw.username === 'string' ? raw.username : undefined,
       rut: typeof raw.rut === 'string' ? raw.rut : undefined,
+      mutual: typeof raw.mutual === 'string' ? raw.mutual : undefined,
       jobTitle: typeof raw.jobTitle === 'string' ? raw.jobTitle : undefined,
       role: raw.role as UserProfile['role'],
       status: raw.status as UserProfile['status'],
@@ -1646,6 +1868,7 @@ export async function upsertUserProfileDoc(
   const optionalMeta: Record<string, unknown> = {};
   if (profile.username !== undefined) optionalMeta.username = clampStr(profile.username.toLowerCase(), 40);
   if (profile.rut !== undefined) optionalMeta.rut = clampStr(profile.rut, 24);
+  if (profile.mutual !== undefined) optionalMeta.mutual = clampStr(profile.mutual, 80);
   if (profile.jobTitle !== undefined) optionalMeta.jobTitle = clampStr(profile.jobTitle, 100);
   if (profile.authMethod !== undefined) optionalMeta.authMethod = profile.authMethod;
   if (profile.hasPasswordConfigured !== undefined) {

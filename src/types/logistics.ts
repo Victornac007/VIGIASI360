@@ -26,6 +26,11 @@ export interface CompanyProfile {
   name: string;
   codePrefix: string; // e.g. 'DEMO', 'ACM'
   sector: string;
+  rut?: string;
+  address?: string;
+  phone?: string;
+  officePhone?: string;
+  contactEmail?: string;
   currency: CompanyCurrency;
   timezone: string;
   accentColor: CompanyAccent;
@@ -203,6 +208,7 @@ export interface UserProfile {
   displayName: string;
   username?: string;
   rut?: string;
+  mutual?: string;
   jobTitle?: string;
   email?: string;
   phone?: string;

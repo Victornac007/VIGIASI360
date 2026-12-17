@@ -25,6 +25,7 @@ import type {
   AuditModule,
   ClientAccount,
   CompanyCurrency,
+  CompanyProfile,
   CompanyTemplateConfig,
   CrewTeam,
   FieldExecutionRecord,
@@ -84,6 +85,7 @@ type HubTab =
 interface ManagementHubViewProps {
   companyId?: string;
   companyName: string;
+  companyProfile?: CompanyProfile;
   currency?: CompanyCurrency;
   currentUser: UserProfile;
   effectiveRole: UserRole;
@@ -134,6 +136,7 @@ const ALL_SPECIALTIES: AssetCategory[] = [
 export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
   companyId,
   companyName,
+  companyProfile,
   currency = 'USD',
   currentUser,
   effectiveRole,
@@ -1148,6 +1151,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
       {activeTab === 'planilla' && perms.canManageUsers && (
         <StaffRosterTab
           companyName={companyName}
+          companyProfile={companyProfile}
           currentUser={currentUser}
           effectiveRole={effectiveRole}
           users={users}

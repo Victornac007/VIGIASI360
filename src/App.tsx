@@ -2185,6 +2185,7 @@ export default function App() {
       displayName: input.displayName.trim(),
       username: usernameCheck.normalized,
       rut: input.rut?.trim() || undefined,
+      mutual: input.mutual?.trim() || undefined,
       jobTitle: input.jobTitle.trim() || ROLE_LABELS[input.role],
       email: input.email.trim().toLowerCase(),
       phone: input.phone.trim(),
@@ -2301,6 +2302,7 @@ export default function App() {
       displayName: updates.displayName?.trim() || target.displayName,
       username: nextUsername,
       rut: updates.rut !== undefined ? updates.rut.trim() : target.rut,
+      mutual: updates.mutual !== undefined ? updates.mutual.trim() : target.mutual,
       jobTitle: updates.jobTitle !== undefined ? updates.jobTitle.trim() : target.jobTitle,
       email: updates.email !== undefined ? updates.email.trim().toLowerCase() : target.email,
       phone: updates.phone !== undefined ? updates.phone.trim() : target.phone,
@@ -4091,6 +4093,7 @@ export default function App() {
             <ManagementHubView
               companyId={activeCompanyId}
               companyName={brandName}
+              companyProfile={activeCompany}
               currency={activeCompany?.currency}
               currentUser={currentUser}
               effectiveRole={effectiveRole}

@@ -204,6 +204,7 @@ export const AccessRosterModal: React.FC<AccessRosterModalProps> = ({
                       <th className="py-2.5 pl-4 pr-2">#</th>
                       <th className="py-2.5 px-2">Nombre completo</th>
                       <th className="py-2.5 px-2">RUT / Carnet</th>
+                      <th className="py-2.5 px-2">Mutual</th>
                       <th className="py-2.5 px-2">Cargo</th>
                       <th className="py-2.5 pl-2 pr-4">Teléfono</th>
                     </tr>
@@ -224,6 +225,7 @@ export const AccessRosterModal: React.FC<AccessRosterModalProps> = ({
                         >
                           {tech.rut || 'RUT PENDIENTE'}
                         </td>
+                        <td className="py-2.5 px-2 text-slate-600">{tech.mutual || '—'}</td>
                         <td className="py-2.5 px-2 text-slate-600">{tech.jobTitle}</td>
                         <td className="py-2.5 pl-2 pr-4 font-mono text-slate-600 whitespace-nowrap">
                           {tech.phone || '—'}

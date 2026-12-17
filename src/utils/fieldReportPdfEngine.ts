@@ -910,26 +910,28 @@ export function createAccessRosterPdfDocument(roster: AccessRosterDocument): jsP
   autoTable(doc, {
     startY: y,
     margin: { left: 14, right: 14, bottom: 22 },
-    head: [['#', 'Nombre Completo', 'RUT / Documento', 'Cargo / Especialidad', 'Teléfono Contacto']],
+    head: [['#', 'Nombre Completo', 'RUT / Documento', 'Mutualidad', 'Cargo / Especialidad', 'Teléfono']],
     body:
       roster.technicians.length > 0
         ? roster.technicians.map((t, idx) => [
             String(idx + 1),
             t.displayName,
             t.rut || 'POR COMPLETAR',
+            t.mutual || '—',
             t.jobTitle || 'Técnico de Terreno',
             t.phone || '—',
           ])
-        : [['—', 'Sin técnicos asignados a la cuadrilla', '—', '—', '—']],
-    styles: { fontSize: 8.2, cellPadding: 2.5, textColor: SLATE_900 },
+        : [['—', 'Sin técnicos asignados a la cuadrilla', '—', '—', '—', '—']],
+    styles: { fontSize: 7.8, cellPadding: 2.2, textColor: SLATE_900 },
     headStyles: { fillColor: SLATE_900, textColor: [255, 255, 255], fontStyle: 'bold' },
     alternateRowStyles: { fillColor: SLATE_50 },
     columnStyles: {
-      0: { cellWidth: 10, halign: 'center' },
-      1: { cellWidth: 52, fontStyle: 'bold' },
-      2: { cellWidth: 34 },
-      3: { cellWidth: 50 },
-      4: { cellWidth: 'auto' },
+      0: { cellWidth: 9, halign: 'center' },
+      1: { cellWidth: 42, fontStyle: 'bold' },
+      2: { cellWidth: 28 },
+      3: { cellWidth: 34 },
+      4: { cellWidth: 44 },
+      5: { cellWidth: 'auto' },
     },
   });
 

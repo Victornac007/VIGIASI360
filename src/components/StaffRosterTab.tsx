@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  CompanyProfile,
   CrewTeam,
   FixedInventoryCategory,
   FixedInventoryCondition,
@@ -64,6 +65,7 @@ export interface CreateStaffMemberInput {
   displayName: string;
   username: string;
   rut?: string;
+  mutual?: string;
   jobTitle: string;
   email: string;
   phone: string;
@@ -81,6 +83,7 @@ export interface UpdateStaffMemberInput {
   displayName?: string;
   username?: string;
   rut?: string;
+  mutual?: string;
   jobTitle?: string;
   email?: string;
   phone?: string;
@@ -113,6 +116,7 @@ export interface StaffActionResult {
 
 interface StaffRosterTabProps {
   companyName: string;
+  companyProfile?: CompanyProfile;
   currentUser: UserProfile;
   effectiveRole: UserRole;
   users: UserProfile[];
@@ -140,6 +144,7 @@ const STATUS_LABELS: Record<UserStatus, string> = {
 
 export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
   companyName,
+  companyProfile,
   currentUser,
   effectiveRole,
   users,
@@ -177,6 +182,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
   const [formName, setFormName] = useState('');
   const [formUsername, setFormUsername] = useState('');
   const [formRut, setFormRut] = useState('');
+  const [formMutual, setFormMutual] = useState('Asociación Chilena Seguridad');
   const [usernameTouched, setUsernameTouched] = useState(false);
   const [formJobTitle, setFormJobTitle] = useState('');
   const [formEmail, setFormEmail] = useState('');
@@ -250,6 +256,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
         u.displayName.toLowerCase().includes(q) ||
         username.includes(q) ||
         (u.rut ?? '').toLowerCase().includes(q) ||
+        (u.mutual ?? '').toLowerCase().includes(q) ||
         (u.email ?? '').toLowerCase().includes(q) ||
         (u.jobTitle ?? '').toLowerCase().includes(q) ||
         ROLE_LABELS[u.role].toLowerCase().includes(q)
@@ -270,6 +277,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
     setFormName('');
     setFormUsername('');
     setFormRut('');
+    setFormMutual('Asociación Chilena Seguridad');
     setUsernameTouched(false);
     setFormJobTitle('');
     setFormEmail('');
@@ -292,6 +300,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
     setFormName(user.displayName);
     setFormUsername(user.username || suggestUsername(user.displayName, user.email));
     setFormRut(user.rut ?? '');
+    setFormMutual(user.mutual ?? 'Asociación Chilena Seguridad');
     setUsernameTouched(true);
     setFormJobTitle(user.jobTitle ?? '');
     setFormEmail(user.email ?? '');
@@ -455,6 +464,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
         displayName: trimmedName,
         username: usernameCheck.normalized,
         rut: formRut.trim() ? normalizeRut(formRut) : '',
+        mutual: formMutual.trim(),
         jobTitle: formJobTitle.trim(),
         email: trimmedEmail || editingMember.email,
         phone: formPhone.trim(),
@@ -491,6 +501,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
         displayName: trimmedName,
         username: usernameCheck.normalized,
         rut: formRut.trim() ? normalizeRut(formRut) : '',
+        mutual: formMutual.trim(),
         jobTitle: formJobTitle.trim(),
         email: trimmedEmail,
         phone: formPhone.trim(),
@@ -721,6 +732,26 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
         </div>
       </div>
 
+      {(companyProfile?.rut || companyProfile?.address || companyProfile?.phone || companyProfile?.officePhone) && (
+        <div className="bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="font-bold text-slate-900">{companyProfile.name}</span>
+            {companyProfile.rut && (
+              <span className="font-mono text-slate-700">RUT {companyProfile.rut}</span>
+            )}
+            {companyProfile.address && (
+              <span className="text-slate-600">{companyProfile.address}</span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600 font-mono text-[11px]">
+            {companyProfile.phone && <span>Tel: {companyProfile.phone}</span>}
+            {companyProfile.officePhone && <span>Oficina: {companyProfile.officePhone}</span>}
+            {companyProfile.adminEmail && <span>{companyProfile.adminEmail}</span>}
+            {companyProfile.contactEmail && <span>{companyProfile.contactEmail}</span>}
+          </div>
+        </div>
+      )}
+
       {/* 4-KPI Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="bg-white border border-slate-200 rounded-2xl p-4">
@@ -941,11 +972,16 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                           {user.jobTitle && (
                             <p className="text-xs text-slate-600 mt-0.5">{user.jobTitle}</p>
                           )}
-                          <p className="text-[11px] text-slate-500 mt-0.5 font-mono truncate max-w-[260px]">
+                          <p className="text-[11px] text-slate-500 mt-0.5 font-mono truncate max-w-[290px]">
                             {user.rut ? `RUT ${user.rut}` : 'Sin RUT'}
                             {user.email ? ` · ${user.email}` : ''}
                             {user.phone ? ` · ${user.phone}` : ''}
                           </p>
+                          {user.mutual && (
+                            <p className="text-[11px] text-slate-500 mt-0.5">
+                              Mutual: <span className="text-slate-700 font-medium">{user.mutual}</span>
+                            </p>
+                          )}
                         </td>
 
                         <td className="py-3.5 px-3 min-w-[185px]">
@@ -1158,6 +1194,11 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                           {user.rut ? `RUT ${user.rut}` : 'Sin RUT'}
                           {user.email ? ` · ${user.email}` : ''}
                         </p>
+                        {user.mutual && (
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            Mutual: <span className="text-slate-700 font-medium">{user.mutual}</span>
+                          </p>
+                        )}
                       </div>
 
                       <span
@@ -1556,6 +1597,17 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                     }}
                     placeholder="Ej. 18.421.903-4"
                     className="w-full min-h-[42px] px-3 py-2 border border-slate-200 rounded-xl font-mono text-xs text-slate-900"
+                  />
+                </label>
+
+                <label className="block space-y-1 text-xs font-medium text-slate-700">
+                  <span>Mutualidad / Organismo Administrador</span>
+                  <input
+                    type="text"
+                    value={formMutual}
+                    onChange={(e) => setFormMutual(e.target.value)}
+                    placeholder="Ej. Asociación Chilena Seguridad"
+                    className="w-full min-h-[42px] px-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-900"
                   />
                 </label>
 
@@ -2264,6 +2316,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                 <tr className="border-b-2 border-slate-800 text-[11px] uppercase tracking-wider text-slate-600">
                   <th className="py-2 pr-3">Colaborador / Cargo</th>
                   <th className="py-2 px-2">RUT</th>
+                  <th className="py-2 px-2">Mutual</th>
                   <th className="py-2 px-2">Usuario</th>
                   <th className="py-2 px-2">Contacto</th>
                   <th className="py-2 px-2">Rol y Cuadrilla</th>
@@ -2275,7 +2328,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
               <tbody className="divide-y divide-slate-200">
                 {filteredUsers.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-6 text-center text-slate-500">
+                    <td colSpan={9} className="py-6 text-center text-slate-500">
                       Sin colaboradores para los filtros aplicados.
                     </td>
                   </tr>
@@ -2291,6 +2344,9 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                         </td>
                         <td className="py-2 px-2 font-mono tabular-nums whitespace-nowrap">
                           {u.rut || 'Sin RUT'}
+                        </td>
+                        <td className="py-2 px-2 text-[11px] text-slate-700">
+                          {u.mutual || '—'}
                         </td>
                         <td className="py-2 px-2 font-mono whitespace-nowrap">
                           {u.username ? `@${u.username}` : '-'}

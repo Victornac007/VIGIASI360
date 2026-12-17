@@ -473,8 +473,11 @@ export const CompaniesAdminView: React.FC<CompaniesAdminViewProps> = ({
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-400 block text-[11px]">Prefijo / Moneda</span>
+                      <span className="text-slate-400 block text-[11px]">
+                        {company.rut ? 'RUT · Prefijo / Moneda' : 'Prefijo / Moneda'}
+                      </span>
                       <span className="font-mono font-semibold text-slate-800">
+                        {company.rut ? `${company.rut} · ` : ''}
                         {company.codePrefix} · {company.currency}
                       </span>
                     </div>
@@ -485,6 +488,15 @@ export const CompaniesAdminView: React.FC<CompaniesAdminViewProps> = ({
                         <span className="truncate">{company.timezone}</span>
                       </span>
                     </div>
+                    {(company.address || company.phone || company.officePhone) && (
+                      <div className="col-span-2 sm:col-span-3 text-[11px] text-slate-600 flex flex-wrap items-center gap-x-3 gap-y-0.5 pt-1">
+                        {company.address && <span>{company.address}</span>}
+                        {company.phone && <span className="font-mono">Tel: {company.phone}</span>}
+                        {company.officePhone && (
+                          <span className="font-mono">Oficina: {company.officePhone}</span>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Primary Admin Box */}

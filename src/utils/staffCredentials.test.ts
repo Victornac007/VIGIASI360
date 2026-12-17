@@ -22,11 +22,12 @@ test('normalizeUsername and suggestUsername produce clean ASCII handles', () => 
 
 test('validateUsername enforces format and company uniqueness', () => {
   const existing = INITIAL_COMPANY_STATES[AC_MONTELEC_COMPANY_ID].users;
-  const claudio = existing.find((u) => u.username === 'claudio.morales')!;
+  const ramon = existing.find((u) => u.username === 'ramon.campos')!;
 
+  assert.ok(ramon, 'Real AC MONTELEC staff should include ramon.campos');
   assert.equal(validateUsername('ab', existing).valid, false);
-  assert.equal(validateUsername('claudio.morales', existing).valid, false);
-  assert.equal(validateUsername('claudio.morales', existing, claudio.uid).valid, true);
+  assert.equal(validateUsername('ramon.campos', existing).valid, false);
+  assert.equal(validateUsername('ramon.campos', existing, ramon.uid).valid, true);
   assert.equal(validateUsername('nuevo.tecnico', existing).valid, true);
 });
 
@@ -64,11 +65,12 @@ test('buildStaffRosterCsv exports roster safely and mitigates CSV formula inject
     {
       ...state.users[0],
       displayName: '=HYPERLINK("http://evil")',
-      username: 'claudio.morales',
+      username: 'ramon.campos',
     },
   ];
   const csv = buildStaffRosterCsv(usersWithFormula, state.crews);
-  assert.ok(csv.includes('Nombre Completo,RUT / Carnet,Usuario,Correo Corporativo'));
+  assert.ok(csv.includes('Nombre Completo,RUT / Carnet,Usuario,Correo Corporativo,Cargo,Mutualidad'));
+  assert.ok(csv.includes('Asociación Chilena Seguridad'));
   assert.ok(csv.includes("'=HYPERLINK"));
   assert.ok(!csv.includes('pbkdf2_sha256'));
 });

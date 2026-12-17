@@ -892,6 +892,7 @@ export function createStaffRosterPdfDocument({
     head: [[
       'Colaborador y Cargo',
       'RUT',
+      'Mutualidad',
       'Usuario',
       'Contacto',
       'Rol',
@@ -902,7 +903,7 @@ export function createStaffRosterPdfDocument({
     ]],
     body:
       users.length === 0
-        ? [['Sin colaboradores en este filtro', '-', '-', '-', '-', '-', '-', '-', '-']]
+        ? [['Sin colaboradores en este filtro', '-', '-', '-', '-', '-', '-', '-', '-', '-']]
         : users.map((u) => {
             const kit = summarizeFixedInventory(u.fixedInventory);
             const kitText =
@@ -914,6 +915,7 @@ export function createStaffRosterPdfDocument({
             return [
               pdfSafeText(u.jobTitle ? `${u.displayName}\n${u.jobTitle}` : u.displayName),
               pdfSafeText(u.rut || 'Sin RUT'),
+              pdfSafeText(u.mutual || '—'),
               pdfSafeText(u.username ? `@${u.username}` : '-'),
               pdfSafeText([u.email, u.phone].filter(Boolean).join('\n') || '-'),
               pdfSafeText(ROLE_LABELS[u.role] ?? u.role),
@@ -923,16 +925,17 @@ export function createStaffRosterPdfDocument({
               pdfSafeText(kitText),
             ];
           }),
-    styles: { fontSize: 7.5, cellPadding: 2.2, textColor: [30, 41, 59], valign: 'middle' },
+    styles: { fontSize: 7.3, cellPadding: 2, textColor: [30, 41, 59], valign: 'middle' },
     headStyles: { fillColor: [15, 23, 42], textColor: [255, 255, 255], fontStyle: 'bold' },
     alternateRowStyles: { fillColor: [248, 250, 252] },
     columnStyles: {
-      1: { cellWidth: 23 },
-      2: { cellWidth: 26 },
-      4: { cellWidth: 26 },
-      6: { cellWidth: 23, halign: 'center' },
-      7: { cellWidth: 20, halign: 'center' },
-      8: { cellWidth: 32 },
+      1: { cellWidth: 22 },
+      2: { cellWidth: 28 },
+      3: { cellWidth: 24 },
+      5: { cellWidth: 22 },
+      7: { cellWidth: 21, halign: 'center' },
+      8: { cellWidth: 19, halign: 'center' },
+      9: { cellWidth: 28 },
     },
   });
 

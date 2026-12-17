@@ -451,6 +451,7 @@ export interface AccessRosterTechnician {
   uid: string;
   displayName: string;
   rut: string;
+  mutual: string;
   jobTitle: string;
   phone: string;
 }
@@ -522,6 +523,7 @@ export function buildAccessRosterDocument(params: {
         uid: u.uid,
         displayName: u.displayName,
         rut: u.rut?.trim() || '',
+        mutual: u.mutual?.trim() || '',
         jobTitle: u.jobTitle?.trim() || 'Técnico de Terreno',
         phone: u.phone?.trim() || crew?.phone || '',
       });
@@ -536,6 +538,7 @@ export function buildAccessRosterDocument(params: {
         uid: matched?.uid ?? `name-${memberName}`,
         displayName: matched?.displayName ?? memberName,
         rut: matched?.rut?.trim() || '',
+        mutual: matched?.mutual?.trim() || '',
         jobTitle: matched?.jobTitle?.trim() || 'Técnico de Terreno',
         phone: matched?.phone?.trim() || crew.phone || '',
       });
@@ -565,7 +568,7 @@ export function buildAccessRosterDocument(params: {
     technicians.length > 0
       ? technicians.map(
           (t, i) =>
-            `${i + 1}. ${t.displayName} — RUT: ${t.rut || 'PENDIENTE'} (${t.jobTitle})`
+            `${i + 1}. ${t.displayName} — RUT: ${t.rut || 'PENDIENTE'} (${t.jobTitle}${t.mutual ? ` · ${t.mutual}` : ''})`
         )
       : ['(Sin técnicos asignados aún)'];
 
@@ -597,13 +600,14 @@ export function buildAccessRosterDocument(params: {
     'Patente Vehículo',
     'Nombre Técnico',
     'RUT / Carnet',
+    'Mutualidad',
     'Cargo',
     'Teléfono',
   ];
 
   const csvRows = (technicians.length > 0
     ? technicians
-    : [{ uid: 'empty', displayName: 'Sin asignar', rut: '', jobTitle: '', phone: '' }]
+    : [{ uid: 'empty', displayName: 'Sin asignar', rut: '', mutual: '', jobTitle: '', phone: '' }]
   ).map((t) =>
     [
       companyName,
@@ -616,6 +620,7 @@ export function buildAccessRosterDocument(params: {
       vehiclePlate,
       t.displayName,
       t.rut || 'PENDIENTE',
+      t.mutual || '',
       t.jobTitle,
       t.phone,
     ]

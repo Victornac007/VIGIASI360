@@ -405,14 +405,26 @@ test('assignAvailableCrewsForDate iteratively assigns open slots without double-
     priority: 'Normal',
     assignedCrewId: null,
     scheduledDate: '2026-12-05',
-    scheduledTime: '09:00', // third simultaneous job with only 2 crews available!
+    scheduledTime: '09:00',
+    estimatedDurationMin: 90,
+  };
+  const o4: WorkOrder = {
+    ...templateOrder,
+    id: 'wo-batch-4',
+    code: 'ACM-2026-9904',
+    status: 'Pendiente',
+    priority: 'Normal',
+    assignedCrewId: null,
+    scheduledDate: '2026-12-05',
+    scheduledTime: '09:00', // fourth simultaneous job exceeding the 3 available crews
     estimatedDurationMin: 90,
   };
 
-  const plan = assignAvailableCrewsForDate([o1, o2, o3], crews, sites, '2026-12-05');
-  assert.equal(plan.assignments.length, 2);
-  assert.deepEqual(plan.unresolvedOrderIds, ['wo-batch-3']);
-  assert.notEqual(plan.assignments[0].crew.id, plan.assignments[1].crew.id);
+  const plan = assignAvailableCrewsForDate([o1, o2, o3, o4], crews, sites, '2026-12-05');
+  assert.equal(plan.assignments.length, crews.length);
+  assert.deepEqual(plan.unresolvedOrderIds, ['wo-batch-4']);
+  const assignedCrewIds = new Set(plan.assignments.map((a) => a.crew.id));
+  assert.equal(assignedCrewIds.size, crews.length);
 });
 
 test('AC MONTELEC administrator emails recognize acmontelec@gmail.com and vjha71@gmail.com with tenant access', () => {
