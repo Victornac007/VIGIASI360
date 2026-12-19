@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CalendarClock,
   Check,
@@ -86,6 +86,8 @@ type HubTab =
   | 'auditoria'
   | 'analitica';
 
+type HubGroup = 'operacion' | 'turnos' | 'control';
+
 interface ManagementHubViewProps {
   companyId?: string;
   companyName: string;
@@ -129,6 +131,7 @@ interface ManagementHubViewProps {
   onAddCustomCategory?: (
     label: string
   ) => { ok: boolean; category?: string; reason?: string };
+  initialSubTab?: HubTab;
 }
 
 export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
@@ -166,11 +169,18 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
   onCloseAttendanceLog,
   onOpenClientPortal,
   onAddCustomCategory,
+  initialSubTab,
 }) => {
   const perms = useMemo(() => getRolePermissions(effectiveRole), [effectiveRole]);
   const realPerms = useMemo(() => getRolePermissions(currentUser.role), [currentUser.role]);
-  const [subTab, setSubTab] = useState<HubTab>('clientes');
+  const [subTab, setSubTab] = useState<HubTab>(initialSubTab ?? 'clientes');
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialSubTab) {
+      setSubTab(initialSubTab);
+    }
+  }, [initialSubTab]);
 
   // Crew builder state
   const [showCrewForm, setShowCrewForm] = useState(false);
@@ -401,41 +411,101 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
     );
   };
 
-  const tabItems: Array<{ id: HubTab; label: string; count?: number; visible: boolean }> = [
+  const tabItems: Array<{
+    id: HubTab;
+    group: HubGroup;
+    label: string;
+    count?: number;
+    alertCount?: number;
+    visible: boolean;
+  }> = [
     {
       id: 'clientes',
+      group: 'operacion',
       label: 'Clientes y Sucursales',
       count: clients.length,
       visible: perms.canManageCrews,
     },
     {
-      id: 'plantillas',
-      label: 'Plantillas y Campos',
-      count: templateConfig.templates.length,
+      id: 'equipos',
+      group: 'operacion',
+      label: 'Equipos y Operarios',
+      count: crews.length,
+      visible: perms.canManageCrews,
+    },
+    {
+      id: 'planilla',
+      group: 'operacion',
+      label: 'Planilla de Personal',
+      count: users.length,
       visible: perms.canManageUsers,
     },
-    { id: 'equipos', label: 'Equipos y Operarios', count: crews.length, visible: perms.canManageCrews },
-    { id: 'planilla', label: 'Planilla de Personal', count: users.length, visible: perms.canManageUsers },
     {
       id: 'asistencia',
+      group: 'turnos',
       label: 'Asistencia GPS',
       count: attendanceSummary.totalActiveCheckIns,
       visible: perms.canManageSchedule,
     },
     {
       id: 'aprobaciones',
+      group: 'turnos',
       label: 'Aprobaciones',
       count: pendingApprovalsCount,
+      alertCount: pendingApprovalsCount,
       visible: perms.canApproveRequests,
     },
-    { id: 'auditoria', label: 'Auditoría', count: auditLogs.length, visible: perms.canViewAudit },
-    { id: 'analitica', label: 'Analítica y SLAs', visible: perms.canViewAudit },
+    {
+      id: 'plantillas',
+      group: 'control',
+      label: 'Plantillas y Campos',
+      count: templateConfig.templates.length,
+      visible: perms.canManageUsers,
+    },
+    {
+      id: 'auditoria',
+      group: 'control',
+      label: 'Auditoría',
+      count: auditLogs.length,
+      visible: perms.canViewAudit,
+    },
+    {
+      id: 'analitica',
+      group: 'control',
+      label: 'Analítica y SLAs',
+      visible: perms.canViewAudit,
+    },
   ];
 
   const availableTabs = tabItems.filter((t) => t.visible);
   const activeTab: HubTab = availableTabs.some((t) => t.id === subTab)
     ? subTab
     : availableTabs[0]?.id ?? 'equipos';
+
+  const groupMeta: Array<{
+    id: HubGroup;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    { id: 'operacion', label: 'Operación y Personal', icon: Users },
+    { id: 'turnos', label: 'Turnos y Aprobaciones', icon: CalendarClock },
+    { id: 'control', label: 'Configuración y Control', icon: Shield },
+  ];
+
+  const availableGroups = groupMeta
+    .map((g) => {
+      const tabs = availableTabs.filter((t) => t.group === g.id);
+      const alertTotal = tabs.reduce((sum, t) => sum + (t.alertCount ?? 0), 0);
+      return { ...g, tabs, alertTotal };
+    })
+    .filter((g) => g.tabs.length > 0);
+
+  const activeGroup: HubGroup =
+    availableTabs.find((t) => t.id === activeTab)?.group ??
+    availableGroups[0]?.id ??
+    'operacion';
+
+  const activeGroupTabs = availableTabs.filter((t) => t.group === activeGroup);
 
   return (
     <div className="space-y-6">
@@ -482,34 +552,81 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
         </section>
       )}
 
-      {/* Segmented Sub-Navigation */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-        {availableTabs.map((tab) => {
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setSubTab(tab.id)}
-              className={`min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
-                active
-                  ? 'bg-slate-900 text-white'
-                  : 'bg-white border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-              }`}
-            >
-              <span>{tab.label}</span>
-              {tab.count !== undefined && (
-                <span
-                  className={`font-mono tabular-nums text-[11px] ${
-                    active ? 'text-amber-300' : 'text-slate-500'
+      {/* Grouped Two-Tier Sub-Navigation */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-2.5 space-y-2.5">
+        {availableGroups.length > 1 && (
+          <div
+            role="tablist"
+            aria-label="Categorías de gestión"
+            className="grid grid-cols-1 sm:inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-auto"
+          >
+            {availableGroups.map((group) => {
+              const Icon = group.icon;
+              const isSelected = activeGroup === group.id;
+              return (
+                <button
+                  key={group.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => {
+                    if (activeGroup !== group.id && group.tabs[0]) {
+                      setSubTab(group.tabs[0].id);
+                    }
+                  }}
+                  className={`min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center sm:justify-start gap-2 transition-colors whitespace-nowrap cursor-pointer ${
+                    isSelected
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {tab.count}
-                </span>
-              )}
-            </button>
-          );
-        })}
+                  <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{group.label}</span>
+                  {group.alertTotal > 0 && (
+                    <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-600 text-white font-mono text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
+                      {group.alertTotal}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <div
+          role="tablist"
+          aria-label="Secciones de la categoría"
+          className="flex flex-wrap items-center gap-1.5"
+        >
+          {activeGroupTabs.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setSubTab(tab.id)}
+                className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  active
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-slate-50 border border-slate-200 text-slate-700 hover:text-slate-900 hover:bg-slate-100'
+                }`}
+              >
+                <span>{tab.label}</span>
+                {tab.count !== undefined && (
+                  <span
+                    className={`font-mono tabular-nums text-[11px] ${
+                      active ? 'text-amber-300' : 'text-slate-500'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {notice && (

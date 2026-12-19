@@ -2444,70 +2444,20 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 </select>
               </label>
 
-              <label className="block space-y-1 text-xs font-medium text-slate-700">
-                <span>Cuadrilla base (opcional)</span>
-                <select
-                  value={editCrewId}
-                  onChange={(e) => {
-                    const nextCrewId = e.target.value;
-                    setEditCrewId(nextCrewId);
-                    if (nextCrewId) {
-                      const crew = crewMap.get(nextCrewId);
-                      if (crew) {
-                        const ids = technicianDirectory
-                          .filter(
-                            (t) =>
-                              t.crewId === crew.id ||
-                              (crew.memberUids ?? []).includes(t.id)
-                          )
-                          .map((t) => t.id);
-                        setEditMemberUids(ids);
-                      }
-                    }
+              <div className="sm:col-span-2">
+                <PersonnelAssignmentPicker
+                  compact
+                  crews={crews}
+                  users={users}
+                  selectedCrewId={editCrewId || null}
+                  selectedMemberUids={editMemberUids}
+                  onChange={(nextCrewId, nextMemberUids) => {
+                    setEditCrewId(nextCrewId ?? '');
+                    setEditMemberUids(nextMemberUids);
                   }}
-                  className="w-full min-h-[42px] px-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-900"
-                >
-                  <option value="">Equipo personalizado</option>
-                  {crews.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} ({c.shiftStart}–{c.shiftEnd})
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-
-            <div className="space-y-2">
-              <p className="text-xs font-semibold text-slate-700">
-                Técnicos individuales asignados ({editMemberUids.length})
-              </p>
-              <div className="max-h-44 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl px-3">
-                {technicianDirectory.map((tech) => {
-                  const checked = editMemberUids.includes(tech.id);
-                  return (
-                    <label
-                      key={tech.id}
-                      className="py-2 flex items-center justify-between gap-2 text-xs cursor-pointer"
-                    >
-                      <span className="font-medium text-slate-900">
-                        {tech.displayName}{' '}
-                        <span className="text-slate-500 font-normal">· {tech.crewName}</span>
-                      </span>
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() =>
-                          setEditMemberUids((prev) =>
-                            prev.includes(tech.id)
-                              ? prev.filter((id) => id !== tech.id)
-                              : [...prev, tech.id]
-                          )
-                        }
-                        className="h-4 w-4 rounded border-slate-300 text-blue-700"
-                      />
-                    </label>
-                  );
-                })}
+                  label="Cuadrilla y técnicos asignados"
+                  selectId="schedule-edit-crew-select"
+                />
               </div>
             </div>
 

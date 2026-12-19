@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CalendarDays,
@@ -30,7 +30,9 @@ import {
   Zap,
 } from 'lucide-react';
 import type {
+  ApprovalRequest,
   AssetCategory,
+  AttendanceLog,
   ClientAccount,
   ClosureAttachmentRef,
   CompanyProfile,
@@ -46,6 +48,7 @@ import type {
   SiteAsset,
   SiteLocation,
   UserProfile,
+  UserRole,
   WorkOrder,
   WorkOrderPriority,
   WorkOrderStatus,
@@ -158,6 +161,10 @@ interface OperationsViewProps {
   onAddCustomCategory?: (
     label: string
   ) => { ok: boolean; category?: string; reason?: string };
+  effectiveRole?: UserRole;
+  attendanceLogs?: AttendanceLog[];
+  approvalRequests?: ApprovalRequest[];
+  onOpenManagementSection?: (section: 'asistencia' | 'aprobaciones') => void;
 }
 
 type OrderStatusFilter =
@@ -233,6 +240,10 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   onOpenPermitsControl,
   onUpdateWorkOrder,
   onAddCustomCategory,
+  effectiveRole,
+  attendanceLogs = [],
+  approvalRequests = [],
+  onOpenManagementSection,
 }) => {
   const [statusFilter, setStatusFilter] = useState<OrderStatusFilter>('Todas');
   const [searchTerm, setSearchTerm] = useState('');
@@ -247,6 +258,22 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     () => workOrders.some((wo) => wo.priority === 'Urgente' && wo.status !== 'Completada')
   );
   const [showAllAttentionItems, setShowAllAttentionItems] = useState<boolean>(false);
+  const [workspaceListView, setWorkspaceListView] = useState<'cuadro' | 'detalle'>(
+    effectiveRole === 'supervisor' ? 'detalle' : 'cuadro'
+  );
+
+  useEffect(() => {
+    setWorkspaceListView(effectiveRole === 'supervisor' ? 'detalle' : 'cuadro');
+  }, [effectiveRole]);
+
+  const supervisorShiftMetrics = useMemo(() => {
+    const todayLogs = attendanceLogs.filter((l) => l.date === REFERENCE_DATE_ISO);
+    const activeCheckIns = todayLogs.filter((l) => !l.checkOutTime).length;
+    const lateArrivals = todayLogs.filter((l) => (l.delayMinutes ?? 0) > 10).length;
+    const pendingApprovals = approvalRequests.filter((r) => r.status === 'pendiente').length;
+    const activeCrews = crews.filter((c) => c.status !== 'Descanso').length;
+    return { activeCheckIns, lateArrivals, pendingApprovals, activeCrews };
+  }, [attendanceLogs, approvalRequests, crews]);
 
   const ordersSectionRef = useRef<HTMLElement | null>(null);
   const attentionSectionRef = useRef<HTMLElement | null>(null);
@@ -425,7 +452,10 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   const jumpToOrdersWithFilter = (nextFilter: OrderStatusFilter) => {
     setStatusFilter(nextFilter);
     setSearchTerm('');
-    scrollToSection(ordersSectionRef);
+    setWorkspaceListView('detalle');
+    window.setTimeout(() => {
+      ordersSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 40);
   };
 
   const openAttentionPanel = (tab?: AttentionTab) => {
@@ -792,6 +822,108 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
           )}
         </div>
 
+        {effectiveRole === 'supervisor' && (
+          <div
+            aria-label="Control de turno del día"
+            className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 sm:p-4 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Clock className="w-4 h-4 text-blue-700 shrink-0" aria-hidden="true" />
+                <h2 className="text-sm font-bold text-slate-900">Control de Turno del Día</h2>
+              </div>
+              <span className="text-xs font-medium text-slate-600 tabular-nums">
+                {supervisorShiftMetrics.activeCrews} de {crews.length} cuadrillas activas
+              </span>
+            </div>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+              <button
+                type="button"
+                onClick={() => onOpenManagementSection?.('asistencia')}
+                className="min-h-[60px] px-3.5 py-2.5 rounded-xl bg-white hover:bg-blue-50/60 border border-slate-200 hover:border-blue-300 text-left transition-colors cursor-pointer"
+              >
+                <span className="block text-[11px] font-semibold text-slate-600">
+                  En turno ahora
+                </span>
+                <span className="block text-xl font-bold text-slate-900 tabular-nums mt-0.5">
+                  {supervisorShiftMetrics.activeCheckIns}
+                </span>
+                <span className="block text-[11px] text-blue-700 font-medium">
+                  Ver asistencia →
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onOpenManagementSection?.('asistencia')}
+                className={`min-h-[60px] px-3.5 py-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                  supervisorShiftMetrics.lateArrivals > 0
+                    ? 'bg-amber-50 hover:bg-amber-100/80 border-amber-300'
+                    : 'bg-white hover:bg-slate-100 border-slate-200'
+                }`}
+              >
+                <span className="block text-[11px] font-semibold text-slate-700">
+                  Atrasos (&gt;10 min)
+                </span>
+                <span
+                  className={`block text-xl font-bold tabular-nums mt-0.5 ${
+                    supervisorShiftMetrics.lateArrivals > 0 ? 'text-amber-800' : 'text-emerald-700'
+                  }`}
+                >
+                  {supervisorShiftMetrics.lateArrivals}
+                </span>
+                <span className="block text-[11px] text-slate-600 font-medium">
+                  {supervisorShiftMetrics.lateArrivals > 0 ? 'Revisar atrasos →' : 'Sin atrasos hoy'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onOpenManagementSection?.('aprobaciones')}
+                className={`min-h-[60px] px-3.5 py-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                  supervisorShiftMetrics.pendingApprovals > 0
+                    ? 'bg-rose-50 hover:bg-rose-100/80 border-rose-300'
+                    : 'bg-white hover:bg-slate-100 border-slate-200'
+                }`}
+              >
+                <span className="block text-[11px] font-semibold text-slate-700">
+                  Aprobaciones pendientes
+                </span>
+                <span
+                  className={`block text-xl font-bold tabular-nums mt-0.5 ${
+                    supervisorShiftMetrics.pendingApprovals > 0
+                      ? 'text-rose-700'
+                      : 'text-emerald-700'
+                  }`}
+                >
+                  {supervisorShiftMetrics.pendingApprovals}
+                </span>
+                <span className="block text-[11px] text-slate-600 font-medium">
+                  {supervisorShiftMetrics.pendingApprovals > 0
+                    ? 'Ir a bandeja →'
+                    : 'Todo al día'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigateTab?.('mapa')}
+                className="min-h-[60px] px-3.5 py-2.5 rounded-xl bg-white hover:bg-blue-50/60 border border-slate-200 hover:border-blue-300 text-left transition-colors cursor-pointer"
+              >
+                <span className="block text-[11px] font-semibold text-slate-600">
+                  Cuadrillas activas
+                </span>
+                <span className="block text-xl font-bold text-slate-900 tabular-nums mt-0.5">
+                  {supervisorShiftMetrics.activeCrews}
+                </span>
+                <span className="block text-[11px] text-blue-700 font-medium">
+                  Ubicar en mapa →
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* 1-Click Quick Action Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
           {/* 1. Primary Action: Nueva Actividad */}
@@ -903,11 +1035,18 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
             </span>
             <span className="min-w-0 flex-1">
               <span className="block text-base font-bold text-slate-900 leading-snug">
-                Informes y Cierres
+                {onOpenTechnicalClosure ? 'Informes y Cierres' : 'Informes PDF'}
               </span>
               <span className="block text-xs sm:text-sm text-slate-600 mt-0.5 leading-snug tabular-nums">
-                {closureReadyCount}{' '}
-                {closureReadyCount === 1 ? 'orden con informe o PDF' : 'órdenes con informe o PDF'}
+                {onOpenTechnicalClosure
+                  ? `${closureReadyCount} ${
+                      closureReadyCount === 1
+                        ? 'orden con informe o PDF'
+                        : 'órdenes con informe o PDF'
+                    }`
+                  : `${closureReadyCount} ${
+                      closureReadyCount === 1 ? 'informe disponible' : 'informes disponibles'
+                    }`}
               </span>
             </span>
             <ChevronRight className="w-5 h-5 text-slate-400 shrink-0" aria-hidden="true" />
@@ -1450,49 +1589,93 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
         </section>
       )}
 
+      {/* Segmented View Toggle: Cuadro de Mando vs Lista Detallada (eliminates vertical duplication) */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-slate-200 rounded-2xl p-2">
+        <div
+          role="tablist"
+          aria-label="Modo de visualización de actividades"
+          className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-auto"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={workspaceListView === 'cuadro'}
+            onClick={() => setWorkspaceListView('cuadro')}
+            className={`min-h-[42px] px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+              workspaceListView === 'cuadro'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Cuadro de Mando ({activeOrdersCount})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={workspaceListView === 'detalle'}
+            onClick={() => setWorkspaceListView('detalle')}
+            className={`min-h-[42px] px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+              workspaceListView === 'detalle'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Lista detallada y cuadrillas ({workOrders.length})
+          </button>
+        </div>
+        <p className="text-xs text-slate-500 px-2 hidden md:block">
+          {workspaceListView === 'cuadro'
+            ? 'Vista ejecutiva rápida para programar y seguir estados.'
+            : 'Vista operativa con filtros, asignación individual y cuadrillas en terreno.'}
+        </p>
+      </div>
+
       {/* ZONE 3.5: Cuadro de Mando de Actividades (1. Tipo · 2. OC · 3. OT + PROGRAMAR) */}
-      <ActivitiesCommandBoard
-        mode="embedded"
-        workOrders={workOrders}
-        sites={sites}
-        clients={clients}
-        crews={crews}
-        users={users}
-        fieldReports={fieldReports}
-        invoices={invoices}
-        canManageSchedule={canManageSchedule}
-        onScheduleOrder={(order) => {
-          if (onScheduleOrder) {
-            onScheduleOrder(order);
-          } else {
-            onNavigateTab?.('agenda');
+      {workspaceListView === 'cuadro' && (
+        <ActivitiesCommandBoard
+          mode="embedded"
+          workOrders={workOrders}
+          sites={sites}
+          clients={clients}
+          crews={crews}
+          users={users}
+          fieldReports={fieldReports}
+          invoices={invoices}
+          canManageSchedule={canManageSchedule}
+          onScheduleOrder={(order) => {
+            if (onScheduleOrder) {
+              onScheduleOrder(order);
+            } else {
+              onNavigateTab?.('agenda');
+            }
+          }}
+          onCreateNewOrder={(unscheduled) => {
+            if (onOpenCreateActivity) {
+              onOpenCreateActivity();
+            } else {
+              openCreateModal(false, unscheduled ?? true);
+            }
+          }}
+          onOpenFullScreenBoard={
+            onOpenCommandBoardTab ?? (() => onNavigateTab?.('cuadro_mando'))
           }
-        }}
-        onCreateNewOrder={(unscheduled) => {
-          if (onOpenCreateActivity) {
-            onOpenCreateActivity();
-          } else {
-            openCreateModal(false, unscheduled ?? true);
-          }
-        }}
-        onOpenFullScreenBoard={
-          onOpenCommandBoardTab ?? (() => onNavigateTab?.('cuadro_mando'))
-        }
-        onOpenCalendarView={() => onNavigateTab?.('agenda')}
-        onOpenOrderDetail={(order, tab) => openOrderDetail(order, tab ?? 'resumen')}
-        onOpenFieldExecution={onOpenFieldExecution}
-        onOpenFieldReportPrint={onOpenFieldReportPrint}
-        onOpenTechnicalClosure={onOpenTechnicalClosure}
-        onGenerateCorrectiveOrder={onGenerateCorrectiveOrder}
-        onOpenRouteOnMap={onOpenRouteOnMap}
-        onAttachOrderPdf={onAttachOrderPdf}
-        onResolveOrderPdfDataUrl={onResolveOrderPdfDataUrl}
-        onResolveEmergencyMediaDataUrl={onResolveEmergencyMediaDataUrl}
-        onOpenPermitsControl={onOpenPermitsControl}
-        onUpdateWorkOrder={onUpdateWorkOrder}
-      />
+          onOpenCalendarView={() => onNavigateTab?.('agenda')}
+          onOpenOrderDetail={(order, tab) => openOrderDetail(order, tab ?? 'resumen')}
+          onOpenFieldExecution={onOpenFieldExecution}
+          onOpenFieldReportPrint={onOpenFieldReportPrint}
+          onOpenTechnicalClosure={onOpenTechnicalClosure}
+          onGenerateCorrectiveOrder={onGenerateCorrectiveOrder}
+          onOpenRouteOnMap={onOpenRouteOnMap}
+          onAttachOrderPdf={onAttachOrderPdf}
+          onResolveOrderPdfDataUrl={onResolveOrderPdfDataUrl}
+          onResolveEmergencyMediaDataUrl={onResolveEmergencyMediaDataUrl}
+          onOpenPermitsControl={onOpenPermitsControl}
+          onUpdateWorkOrder={onUpdateWorkOrder}
+        />
+      )}
 
       {/* ZONE 4: Main Split — Cleaner Work Orders List (2 cols) + Active Crews (1 col) */}
+      {workspaceListView === 'detalle' && (
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
         {/* Work Orders Column */}
         <section
@@ -2056,6 +2239,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
           </div>
         </aside>
       </div>
+      )}
 
       {/* Work Order Detail Modal (Summary + Photo Reports + Work Permit) */}
       {selectedOrder && (

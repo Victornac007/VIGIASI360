@@ -10,6 +10,7 @@ import {
   reconcileAutoSuggestedOtOnClosure,
 } from './utils/activityPdfAttachments';
 import {
+  AlertTriangle,
   Building2,
   CalendarClock,
   ClipboardList,
@@ -459,6 +460,9 @@ export default function App() {
   const [cloudState, setCloudState] = useState<OperationsState>(() => createEmptyOperationsState());
 
   const [activeTab, setActiveTab] = useState<NavTab>('operaciones');
+  const [managementInitialSubTab, setManagementInitialSubTab] = useState<
+    'clientes' | 'plantillas' | 'equipos' | 'planilla' | 'asistencia' | 'aprobaciones' | 'auditoria' | 'analitica'
+  >('clientes');
   const [mapFocusCrewId, setMapFocusCrewId] = useState<string | null>(null);
   const [mapFocusSiteId, setMapFocusSiteId] = useState<string | null>(null);
   const [mobileMoreOpen, setMobileMoreOpen] = useState<boolean>(false);
@@ -859,6 +863,10 @@ export default function App() {
     ? (previewRole ?? 'admin')
     : (previewRole ?? currentUser?.role ?? 'operario');
   const perms = useMemo(() => getRolePermissions(effectiveRole), [effectiveRole]);
+  const realPerms = useMemo(
+    () => getRolePermissions(currentUser?.role ?? 'operario'),
+    [currentUser?.role]
+  );
 
   // Ensure activeTab stays valid when switching role preview
   useEffect(() => {
@@ -3501,12 +3509,15 @@ export default function App() {
     if (!portalCompany || !portalClient) {
       return (
         <div className="min-h-screen bg-[#F6F7F9] flex items-center justify-center p-6">
-          <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-6 text-center space-y-2">
+          <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-6 text-center space-y-3">
+            <div className="w-11 h-11 rounded-2xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-5 h-5" aria-hidden="true" />
+            </div>
             <h1 className="text-base font-bold text-slate-900">
-              Enlace de Portal Cliente no encontrado
+              Enlace de Portal Cliente no disponible
             </h1>
-            <p className="text-xs text-slate-600">
-              Verifica el enlace compartido por el equipo técnico o solicita un nuevo enlace de consulta de solo lectura.
+            <p className="text-xs text-slate-600 leading-relaxed">
+              No pudimos encontrar la cuenta mandante asociada a este enlace. Verifica la dirección compartida o solicita un nuevo enlace de consulta de solo lectura a tu coordinador técnico.
             </p>
           </div>
         </div>
@@ -3716,9 +3727,11 @@ export default function App() {
 
   const navItems = allNavItems.filter((item) => perms.allowedTabs.includes(item.id));
 
-  // Mobile thumb nav: Operario uses 4 focused items directly; Managers use 4 primary + "Más" sheet
+  // Mobile thumb nav: Operario uses 4 focused items; Superadmin puts Empresas up front; Managers use 4 primary + "Más" sheet
   const mobilePrimaryIds: NavTab[] = perms.isOperarioFocused
     ? ['operaciones', 'mapa', 'activos', 'herramientas']
+    : realPerms.canManageCompanies && !previewRole
+    ? ['empresas', 'operaciones', 'cuadro_mando', 'agenda']
     : ['operaciones', 'cuadro_mando', 'agenda', 'gestion'];
 
   const mobilePrimaryItems = navItems.filter((item) => mobilePrimaryIds.includes(item.id));
@@ -3751,28 +3764,59 @@ export default function App() {
           </div>
         </div>
 
-        {/* Superadmin-only Workspace Switcher (completely hidden for company users) */}
-        {perms.canManageCompanies && companies.length > 0 && (
-          <div className="px-3 pt-3 pb-1 border-b border-slate-100">
-            <label
-              htmlFor="desktop-company-switcher"
-              className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-1 mb-1"
-            >
-              Espacio de empresa
-            </label>
-            <select
-              id="desktop-company-switcher"
-              aria-label="Cambiar empresa activa"
-              value={activeCompanyId}
-              onChange={(e) => handleSelectCompany(e.target.value, false)}
-              className="w-full min-h-[38px] px-2.5 py-1.5 mb-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-            >
-              {companies.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} ({c.codePrefix})
-                </option>
-              ))}
-            </select>
+        {/* Superadmin-only Workspace Switcher & Global Role Preview (completely hidden for company users) */}
+        {realPerms.canPreviewRoles && !isDemoSandboxMode && (
+          <div className="px-3 pt-3 pb-2 border-b border-slate-100 space-y-2">
+            {perms.canManageCompanies && companies.length > 0 && (
+              <div>
+                <label
+                  htmlFor="desktop-company-switcher"
+                  className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-1 mb-1"
+                >
+                  Espacio de empresa
+                </label>
+                <select
+                  id="desktop-company-switcher"
+                  aria-label="Cambiar empresa activa"
+                  value={activeCompanyId}
+                  onChange={(e) => handleSelectCompany(e.target.value, false)}
+                  className="w-full min-h-[38px] px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                >
+                  {companies.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.codePrefix})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div>
+              <label
+                htmlFor="desktop-role-preview"
+                className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-1 mb-1"
+              >
+                Vista por rol
+              </label>
+              <select
+                id="desktop-role-preview"
+                aria-label="Previsualizar vista por rol"
+                value={previewRole ?? currentUser.role}
+                onChange={(e) => {
+                  const next = e.target.value as UserRole;
+                  setPreviewRole(next === currentUser.role ? null : next);
+                }}
+                className={`w-full min-h-[36px] px-2.5 py-1.5 border rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-600/20 ${
+                  previewRole
+                    ? 'bg-amber-50 border-amber-300 text-amber-900'
+                    : 'bg-slate-50 border-slate-200 text-slate-700'
+                }`}
+              >
+                <option value="superadmin">Superadmin (Creador)</option>
+                <option value="admin">Administrador</option>
+                <option value="supervisor">Supervisor</option>
+                <option value="operario">Operario (Terreno)</option>
+              </select>
+            </div>
           </div>
         )}
 
@@ -4086,6 +4130,13 @@ export default function App() {
                 onOpenPermitsControl={() => setPermitsModalOpen(true)}
                 onUpdateWorkOrder={handleUpdateWorkOrder}
                 onAddCustomCategory={perms.canManageUsers ? handleAddCustomCategory : undefined}
+                effectiveRole={effectiveRole}
+                attendanceLogs={state.attendanceLogs}
+                approvalRequests={state.approvalRequests}
+                onOpenManagementSection={(section) => {
+                  setManagementInitialSubTab(section);
+                  setActiveTab('gestion');
+                }}
               />
             ))}
 
@@ -4238,6 +4289,7 @@ export default function App() {
               onCloseAttendanceLog={(logId, hhmm) => handleCloseAttendanceLog(logId, hhmm)}
               onOpenClientPortal={(clientId) => setPortalPreviewClientId(clientId)}
               onAddCustomCategory={perms.canManageUsers ? handleAddCustomCategory : undefined}
+              initialSubTab={managementInitialSubTab}
             />
           )}
 
@@ -4361,30 +4413,58 @@ export default function App() {
               </button>
             </div>
 
-            {perms.canManageCompanies && companies.length > 0 && (
-              <div className="space-y-1 pb-2 border-b border-slate-100">
-                <label
-                  htmlFor="mobile-company-switcher"
-                  className="block text-[11px] font-semibold text-slate-500"
-                >
-                  Cambiar espacio de empresa
-                </label>
-                <select
-                  id="mobile-company-switcher"
-                  aria-label="Cambiar empresa activa móvil"
-                  value={activeCompanyId}
-                  onChange={(e) => {
-                    handleSelectCompany(e.target.value, false);
-                    setMobileMoreOpen(false);
-                  }}
-                  className="w-full min-h-[42px] px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-900"
-                >
-                  {companies.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} ({c.codePrefix})
-                    </option>
-                  ))}
-                </select>
+            {realPerms.canPreviewRoles && !isDemoSandboxMode && (
+              <div className="space-y-2 pb-2 border-b border-slate-100">
+                {perms.canManageCompanies && companies.length > 0 && (
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="mobile-company-switcher"
+                      className="block text-[11px] font-semibold text-slate-500"
+                    >
+                      Cambiar espacio de empresa
+                    </label>
+                    <select
+                      id="mobile-company-switcher"
+                      aria-label="Cambiar empresa activa móvil"
+                      value={activeCompanyId}
+                      onChange={(e) => {
+                        handleSelectCompany(e.target.value, false);
+                        setMobileMoreOpen(false);
+                      }}
+                      className="w-full min-h-[42px] px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-900"
+                    >
+                      {companies.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} ({c.codePrefix})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <div className="space-y-1">
+                  <label
+                    htmlFor="mobile-role-preview"
+                    className="block text-[11px] font-semibold text-slate-500"
+                  >
+                    Vista por rol
+                  </label>
+                  <select
+                    id="mobile-role-preview"
+                    aria-label="Previsualizar vista por rol móvil"
+                    value={previewRole ?? currentUser.role}
+                    onChange={(e) => {
+                      const next = e.target.value as UserRole;
+                      setPreviewRole(next === currentUser.role ? null : next);
+                      setMobileMoreOpen(false);
+                    }}
+                    className="w-full min-h-[42px] px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-900"
+                  >
+                    <option value="superadmin">Superadmin (Creador)</option>
+                    <option value="admin">Administrador</option>
+                    <option value="supervisor">Supervisor</option>
+                    <option value="operario">Operario (Terreno)</option>
+                  </select>
+                </div>
               </div>
             )}
 

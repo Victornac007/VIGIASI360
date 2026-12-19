@@ -311,31 +311,59 @@ export const CompaniesAdminView: React.FC<CompaniesAdminViewProps> = ({
         </button>
       </div>
 
-      {/* KPI Strip */}
+      {/* Interactive KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
+        <button
+          type="button"
+          onClick={() => setStatusFilter('activa')}
+          className={`bg-white border rounded-2xl p-4 text-left transition-colors cursor-pointer ${
+            statusFilter === 'activa'
+              ? 'border-emerald-600 ring-1 ring-emerald-600/20'
+              : 'border-slate-200 hover:border-slate-300'
+          }`}
+        >
           <p className="text-xs font-medium text-slate-500">Empresas activas</p>
           <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
             {stats.active}
           </p>
           <p className="text-[11px] text-emerald-700 mt-1">Operando con aislamiento total</p>
-        </div>
+        </button>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
+        <button
+          type="button"
+          onClick={() => setStatusFilter('suspendida')}
+          className={`bg-white border rounded-2xl p-4 text-left transition-colors cursor-pointer ${
+            statusFilter === 'suspendida'
+              ? 'border-red-600 ring-1 ring-red-600/20'
+              : 'border-slate-200 hover:border-slate-300'
+          }`}
+        >
           <p className="text-xs font-medium text-slate-500">Suspendidas</p>
-          <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
+          <p
+            className={`text-2xl font-bold font-mono tabular-nums mt-1 ${
+              stats.suspended > 0 ? 'text-red-700' : 'text-slate-900'
+            }`}
+          >
             {stats.suspended}
           </p>
           <p className="text-[11px] text-slate-500 mt-1">Bloqueadas a nivel de base de datos</p>
-        </div>
+        </button>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
+        <button
+          type="button"
+          onClick={() => setStatusFilter('todas')}
+          className={`bg-white border rounded-2xl p-4 text-left transition-colors cursor-pointer ${
+            statusFilter === 'todas'
+              ? 'border-slate-900 ring-1 ring-slate-900/15'
+              : 'border-slate-200 hover:border-slate-300'
+          }`}
+        >
           <p className="text-xs font-medium text-slate-500">Espacios registrados</p>
           <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
             {stats.total}
           </p>
-          <p className="text-[11px] text-slate-500 mt-1">Aprovisionamiento solo Superadmin</p>
-        </div>
+          <p className="text-[11px] text-slate-500 mt-1">Ver todas las empresas</p>
+        </button>
 
         <div className="bg-white border border-slate-200 rounded-2xl p-4">
           <p className="text-xs font-medium text-slate-500">Espacio en inspección</p>
@@ -385,8 +413,18 @@ export const CompaniesAdminView: React.FC<CompaniesAdminViewProps> = ({
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Buscar empresa, prefijo, sector o correo..."
             aria-label="Buscar empresas"
-            className="w-full min-h-[44px] pl-10 pr-4 py-2 bg-white border border-slate-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+            className="w-full min-h-[44px] pl-10 pr-9 py-2 bg-white border border-slate-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
           />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch('')}
+              aria-label="Limpiar búsqueda de empresas"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          )}
         </div>
 
         <div className="inline-flex items-center bg-white border border-slate-200 rounded-xl p-1 self-start sm:self-auto">
@@ -395,7 +433,7 @@ export const CompaniesAdminView: React.FC<CompaniesAdminViewProps> = ({
               key={status}
               type="button"
               onClick={() => setStatusFilter(status)}
-              className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold capitalize transition-colors ${
+              className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold capitalize transition-colors cursor-pointer ${
                 statusFilter === status
                   ? 'bg-slate-900 text-white'
                   : 'text-slate-600 hover:text-slate-900'
@@ -409,12 +447,24 @@ export const CompaniesAdminView: React.FC<CompaniesAdminViewProps> = ({
 
       {/* Company Directory Grid */}
       {filteredCompanies.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-2">
+        <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-2.5">
           <Building2 className="w-8 h-8 text-slate-400 mx-auto" aria-hidden="true" />
           <p className="text-sm font-semibold text-slate-900">No se encontraron empresas</p>
           <p className="text-xs text-slate-500">
             Ajusta el filtro de búsqueda o crea una nueva empresa aislada desde el botón superior.
           </p>
+          {(search.trim() || statusFilter !== 'todas') && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setStatusFilter('todas');
+              }}
+              className="mt-1 min-h-[38px] px-4 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-900 text-xs font-semibold rounded-xl cursor-pointer"
+            >
+              Restablecer filtros
+            </button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

@@ -8,8 +8,10 @@ import {
   Clock,
   CloudOff,
   FileText,
+  Info,
   MapPin,
   Navigation,
+  Phone,
   Receipt,
   RotateCcw,
   ScanLine,
@@ -174,6 +176,7 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
   const [qrReturnTargetTool, setQrReturnTargetTool] = useState<WorkshopTool | null>(null);
   const [qrReturnError, setQrReturnError] = useState<string | null>(null);
   const [expandedPermitOrderIds, setExpandedPermitOrderIds] = useState<Record<string, boolean>>({});
+  const [jobListFilter, setJobListFilter] = useState<'todas' | 'pendientes' | 'completadas'>('todas');
 
   const siteMap = useMemo(() => new Map(sites.map((s) => [s.id, s])), [sites]);
   const reportByOrderId = useMemo(
@@ -234,6 +237,26 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
     () => sortedOrders.filter((o) => o.status !== 'Completada').length,
     [sortedOrders]
   );
+
+  const completedOrdersCount = useMemo(
+    () => sortedOrders.filter((o) => o.status === 'Completada').length,
+    [sortedOrders]
+  );
+
+  const dayProgressPercent = useMemo(() => {
+    if (sortedOrders.length === 0) return 0;
+    return Math.round((completedOrdersCount / sortedOrders.length) * 100);
+  }, [sortedOrders.length, completedOrdersCount]);
+
+  const displayedOrders = useMemo(() => {
+    if (jobListFilter === 'pendientes') {
+      return sortedOrders.filter((o) => o.status !== 'Completada');
+    }
+    if (jobListFilter === 'completadas') {
+      return sortedOrders.filter((o) => o.status === 'Completada');
+    }
+    return sortedOrders;
+  }, [sortedOrders, jobListFilter]);
 
   const getCurrentHHMM = () => {
     const now = new Date();
@@ -412,44 +435,75 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
   return (
     <div className="space-y-5">
       {/* Operative Shift Header Card */}
-      <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <p className="text-xs text-slate-500">
-            Mi jornada · {crew ? `${crew.name} (${crew.vehiclePlate})` : 'Operario en campo'}
-          </p>
-          <h2 className="text-lg font-bold text-slate-900">{operario.displayName}</h2>
-          <p className="text-xs text-slate-600 font-mono tabular-nums">
-            Turno {operario.shiftStart} – {operario.shiftEnd} · {sortedOrders.filter((o) => o.status !== 'Completada').length} obras activas
-          </p>
-        </div>
+      <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <p className="text-xs text-slate-500">
+              Mi jornada · {crew ? `${crew.name} (${crew.vehiclePlate})` : 'Operario en campo'}
+            </p>
+            <h2 className="text-lg sm:text-xl font-bold text-slate-900 truncate">
+              {operario.displayName}
+            </h2>
+            <p className="text-xs text-slate-600 font-mono tabular-nums">
+              Turno {operario.shiftStart} – {operario.shiftEnd} · {pendingActiveOrdersCount}{' '}
+              {pendingActiveOrdersCount === 1 ? 'obra pendiente' : 'obras pendientes'}
+              {custodySummary.allPending.length > 0 && (
+                <>
+                  {' · '}
+                  <span className="text-amber-700 font-semibold font-sans">
+                    {custodySummary.allPending.length} herram. a cargo
+                  </span>
+                </>
+              )}
+            </p>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <PWAInstallButton variant="compact" />
-          {assets.length > 0 && (
+          <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2 shrink-0">
+            <PWAInstallButton variant="compact" />
+            {assets.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQrScanError(null);
+                  setShowQrScanner(true);
+                }}
+                className="min-h-[48px] sm:min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ScanLine className="w-4 h-4" aria-hidden="true" />
+                Escanear QR / Equipo
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
-                setQrScanError(null);
-                setShowQrScanner(true);
+                setExpWorkOrderId(nextActiveOrder?.id ?? sortedOrders[0]?.id ?? '');
+                setShowExpenseModal(true);
               }}
-              className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[48px] sm:min-h-[44px] px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-900 text-xs font-semibold rounded-xl inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <ScanLine className="w-4 h-4" aria-hidden="true" />
-              Escanear QR / Equipo
+              <Receipt className="w-4 h-4" aria-hidden="true" />
+              Reportar gasto de obra
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              setExpWorkOrderId(nextActiveOrder?.id ?? sortedOrders[0]?.id ?? '');
-              setShowExpenseModal(true);
-            }}
-            className="min-h-[44px] px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-900 text-xs font-semibold rounded-xl inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Receipt className="w-4 h-4" aria-hidden="true" />
-            Reportar gasto de obra
-          </button>
+          </div>
         </div>
+
+        {sortedOrders.length > 0 && (
+          <div className="pt-3 border-t border-slate-100 space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-slate-700">Avance del día</span>
+              <span className="font-mono tabular-nums text-slate-600">
+                <strong className="text-slate-900">{completedOrdersCount}</strong> de{' '}
+                {sortedOrders.length} completadas ({dayProgressPercent}%)
+              </span>
+            </div>
+            <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
+              <div
+                className="h-full bg-emerald-600 rounded-full transition-all"
+                style={{ width: `${dayProgressPercent}%` }}
+              />
+            </div>
+          </div>
+        )}
       </section>
 
       {feedback && (
@@ -468,7 +522,11 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
 
       {/* Focused Next Job Highlight */}
       {nextActiveOrder && (
-        <section className="bg-slate-900 text-white rounded-2xl p-5 space-y-4">
+        <section
+          className={`bg-slate-900 text-white rounded-2xl p-5 space-y-4 ${
+            nextActiveOrder.priority === 'Urgente' ? 'ring-2 ring-red-500/80' : ''
+          }`}
+        >
           {(() => {
             const site = siteMap.get(nextActiveOrder.siteId);
             const win = getOrderTimeWindow(nextActiveOrder);
@@ -485,13 +543,21 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
               offlineQueue,
               localDraftKeys
             );
+            const nextWorkshopStoreLabel = formatWorkshopAndStoreTimes(nextActiveOrder);
 
             return (
               <>
                 <div className="flex items-start justify-between gap-3">
-                  <div className="space-y-1 min-w-0">
+                  <div className="space-y-1.5 min-w-0">
                     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-300 font-mono tabular-nums">
-                      <span className="font-sans text-slate-300">Siguiente intervención</span>
+                      {nextActiveOrder.priority === 'Urgente' ? (
+                        <span className="font-sans font-bold text-red-300 inline-flex items-center gap-1">
+                          <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                          EMERGENCIA
+                        </span>
+                      ) : (
+                        <span className="font-sans text-slate-300">Siguiente intervención</span>
+                      )}
                       <span aria-hidden="true">·</span>
                       <span className="whitespace-nowrap font-semibold text-white">
                         {win.startLabel}–{win.endLabel}
@@ -507,15 +573,53 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
                         </>
                       )}
                     </div>
-                    <h3 className="text-base font-bold leading-snug">{nextActiveOrder.title}</h3>
-                    <p className="text-xs text-slate-300">
-                      {site?.name ?? 'Sede cliente'} · {site?.address ?? ''}
+                    <h3 className="text-base sm:text-lg font-bold leading-snug">
+                      {nextActiveOrder.title}
+                    </h3>
+                    <p className="text-xs sm:text-sm text-slate-200">
+                      <strong className="text-white">{site?.name ?? 'Sede cliente'}</strong>
+                      {site?.address ? ` · ${site.address}` : ''}
                     </p>
+                    {nextWorkshopStoreLabel && (
+                      <p className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-sky-200 bg-sky-500/15 border border-sky-400/30 px-2.5 py-1 rounded-lg">
+                        <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        {nextWorkshopStoreLabel}
+                      </p>
+                    )}
+                    {openLog && (
+                      <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-200 bg-emerald-500/20 border border-emerald-400/30 px-2.5 py-1 rounded-lg ml-0 sm:ml-2">
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        En sitio desde {openLog.checkInTime}
+                      </p>
+                    )}
                   </div>
-                  <span className="text-xs font-semibold text-amber-300 whitespace-nowrap">
+                  <span className="text-xs font-semibold text-amber-300 whitespace-nowrap shrink-0">
                     {nextActiveOrder.status}
                   </span>
                 </div>
+
+                {/* Store Contact & Access Instructions for fast arrival */}
+                {(site?.contactPhone || site?.accessNotes) && (
+                  <div className="bg-white/5 border border-white/10 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                    {site.accessNotes && (
+                      <p className="text-slate-200 leading-snug flex items-start gap-2 min-w-0">
+                        <Info className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" aria-hidden="true" />
+                        <span>
+                          <strong className="text-white">Acceso:</strong> {site.accessNotes}
+                        </span>
+                      </p>
+                    )}
+                    {site.contactPhone && (
+                      <a
+                        href={`tel:${site.contactPhone.replace(/\s+/g, '')}`}
+                        className="min-h-[40px] px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+                      >
+                        <Phone className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>Llamar {site.contactName || 'al local'}</span>
+                      </a>
+                    )}
+                  </div>
+                )}
 
                 {/* Live Planilla/OT progress strip inside focused hero */}
                 <div className="bg-white/10 rounded-xl px-3.5 py-2.5 space-y-1.5">
@@ -616,17 +720,64 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
 
       {/* Assigned Schedule List */}
       <section className="space-y-3">
-        <h3 className="text-sm font-bold text-slate-900">
-          Mis trabajos asignados ({sortedOrders.length})
-        </h3>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <h3 className="text-sm font-bold text-slate-900">
+            Mis trabajos asignados ({displayedOrders.length})
+          </h3>
+          {sortedOrders.length > 0 && (
+            <div
+              role="tablist"
+              aria-label="Filtrar mis trabajos"
+              className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl w-full sm:w-auto"
+            >
+              {(
+                [
+                  { id: 'todas' as const, label: `Todas (${sortedOrders.length})` },
+                  { id: 'pendientes' as const, label: `Pendientes (${pendingActiveOrdersCount})` },
+                  { id: 'completadas' as const, label: `Listas (${completedOrdersCount})` },
+                ]
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={jobListFilter === tab.id}
+                  onClick={() => setJobListFilter(tab.id)}
+                  className={`min-h-[38px] px-3 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap cursor-pointer transition-colors ${
+                    jobListFilter === tab.id
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
 
-        {sortedOrders.length === 0 ? (
-          <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-500">
-            No tienes órdenes de trabajo asignadas para hoy. Tu supervisor te notificará cuando se programe una obra.
+        {displayedOrders.length === 0 ? (
+          <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-500 space-y-2">
+            <p>
+              {sortedOrders.length === 0
+                ? 'No tienes órdenes de trabajo asignadas para hoy. Tu supervisor te notificará cuando se programe una obra.'
+                : jobListFilter === 'pendientes'
+                ? '¡Buen trabajo! Ya completaste todas tus obras pendientes.'
+                : 'Aún no has finalizado ninguna obra hoy.'}
+            </p>
+            {sortedOrders.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setJobListFilter('todas')}
+                className="text-blue-700 hover:text-blue-800 font-semibold cursor-pointer"
+              >
+                Ver todas las órdenes ({sortedOrders.length})
+              </button>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {sortedOrders.map((order) => {
+            {displayedOrders.map((order) => {
               const site = siteMap.get(order.siteId);
               const win = getOrderTimeWindow(order);
               const openLog = activeOrderLogMap.get(order.id);
@@ -662,9 +813,23 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
                       </div>
                       <h4 className="text-sm font-bold text-slate-900">{order.title}</h4>
                       <p className="text-xs text-slate-600">{site?.name ?? 'Sede'}</p>
-                      {formatWorkshopAndStoreTimes(order) && (
-                        <p className="text-xs font-mono font-semibold text-blue-800 mt-0.5">
-                          {formatWorkshopAndStoreTimes(order)}
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                        {formatWorkshopAndStoreTimes(order) && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-blue-800 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-lg">
+                            <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            {formatWorkshopAndStoreTimes(order)}
+                          </span>
+                        )}
+                        {openLog && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-lg">
+                            <CheckCircle2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            En sitio desde {openLog.checkInTime}
+                          </span>
+                        )}
+                      </div>
+                      {site?.accessNotes && order.status !== 'Completada' && (
+                        <p className="text-[11px] text-slate-600 mt-1 line-clamp-2">
+                          <strong className="text-slate-800">Acceso:</strong> {site.accessNotes}
                         </p>
                       )}
                     </div>
@@ -872,6 +1037,17 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
                       <Navigation className="w-3.5 h-3.5" aria-hidden="true" />
                       Ruta
                     </button>
+
+                    {site?.contactPhone && (
+                      <a
+                        href={`tel:${site.contactPhone.replace(/\s+/g, '')}`}
+                        aria-label={`Llamar a ${site.contactName || site.name}`}
+                        className="min-h-[44px] px-3 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap"
+                      >
+                        <Phone className="w-3.5 h-3.5" aria-hidden="true" />
+                        Llamar
+                      </a>
+                    )}
                   </div>
                 </div>
               );

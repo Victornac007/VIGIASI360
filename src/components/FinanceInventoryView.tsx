@@ -555,9 +555,17 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
         </div>
       )}
 
-      {/* Financial & Technical Closure Summary Strip */}
+      {/* Interactive Financial & Technical Closure Summary Strip */}
       <section aria-label="Resumen financiero y cierre técnico" className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('cierres')}
+          className={`bg-white border rounded-2xl p-4 text-left transition-colors cursor-pointer ${
+            activeSubTab === 'cierres'
+              ? 'border-slate-900 ring-1 ring-slate-900/15'
+              : 'border-slate-200 hover:border-slate-300'
+          }`}
+        >
           <p className="text-xs font-medium text-slate-500">Por cerrar / cobrar (Neto)</p>
           <p className="text-xl sm:text-2xl font-bold text-slate-900 mt-1 font-mono tabular-nums">
             {fmtMoney(pipelineSummary.pendingBillingEstimate)}
@@ -565,9 +573,17 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
           <p className="text-xs text-slate-500 mt-1 tabular-nums">
             {pipelineSummary.listoCierreCount} listas cierre · {pipelineSummary.esperandoOcCount} esperando OC
           </p>
-        </div>
+        </button>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('facturas')}
+          className={`bg-white border rounded-2xl p-4 text-left transition-colors cursor-pointer ${
+            activeSubTab === 'facturas'
+              ? 'border-blue-600 ring-1 ring-blue-600/20'
+              : 'border-slate-200 hover:border-slate-300'
+          }`}
+        >
           <p className="text-xs font-medium text-slate-500">Facturado emitido</p>
           <p className="text-xl sm:text-2xl font-bold text-blue-800 mt-1 font-mono tabular-nums">
             {fmtMoney(summary.totalBilled)}
@@ -575,9 +591,17 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
           <p className="text-xs text-slate-500 mt-1 tabular-nums">
             Cobrado: {fmtMoney(summary.totalCollected)}
           </p>
-        </div>
+        </button>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('gastos')}
+          className={`bg-white border rounded-2xl p-4 text-left transition-colors cursor-pointer ${
+            activeSubTab === 'gastos'
+              ? 'border-amber-600 ring-1 ring-amber-600/20'
+              : 'border-slate-200 hover:border-slate-300'
+          }`}
+        >
           <p className="text-xs font-medium text-slate-500">Gastos operativos</p>
           <p className="text-xl sm:text-2xl font-bold text-amber-700 mt-1 font-mono tabular-nums">
             {fmtMoney(summary.totalExpenses)}
@@ -585,9 +609,19 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
           <p className="text-xs text-slate-500 mt-1 tabular-nums">
             Margen neto: {fmtMoney(summary.netMargin)}
           </p>
-        </div>
+        </button>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('repuestos')}
+          className={`bg-white border rounded-2xl p-4 text-left transition-colors cursor-pointer ${
+            activeSubTab === 'repuestos' || activeSubTab === 'kardex' || activeSubTab === 'ordenes_compra'
+              ? 'border-slate-900 ring-1 ring-slate-900/15'
+              : summary.lowStockCount > 0
+              ? 'border-red-300 hover:border-red-400'
+              : 'border-slate-200 hover:border-slate-300'
+          }`}
+        >
           <p className="text-xs font-medium text-slate-500">Valor stock repuestos</p>
           <p className="text-xl sm:text-2xl font-bold text-slate-900 mt-1 font-mono tabular-nums">
             {fmtMoney(summary.inventoryValue)}
@@ -599,116 +633,105 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
           >
             {summary.lowStockCount} {summary.lowStockCount === 1 ? 'ítem' : 'ítems'} en stock bajo
           </p>
-        </div>
+        </button>
       </section>
 
-      {/* Main Panel with Sub-Tabs */}
+      {/* Main Panel with Grouped Two-Tier Sub-Tabs */}
       <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-        <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div
-            role="tablist"
-            aria-label="Módulos de cierre técnico, finanzas e inventario"
-            className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl overflow-x-auto"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeSubTab === 'cierres'}
-              onClick={() => setActiveSubTab('cierres')}
-              className={`min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
-                activeSubTab === 'cierres'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Mail className="w-4 h-4" aria-hidden="true" />
-              Cierre Técnico y Cobro ({workOrders.length})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeSubTab === 'rentabilidad'}
-              onClick={() => setActiveSubTab('rentabilidad')}
-              className={`min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
-                activeSubTab === 'rentabilidad'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <BarChart3 className="w-4 h-4" aria-hidden="true" />
-              Rentabilidad OT ({profitability.rows.length})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeSubTab === 'facturas'}
-              onClick={() => setActiveSubTab('facturas')}
-              className={`min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
-                activeSubTab === 'facturas'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Receipt className="w-4 h-4" aria-hidden="true" />
-              Facturación ({invoices.length})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeSubTab === 'gastos'}
-              onClick={() => setActiveSubTab('gastos')}
-              className={`min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
-                activeSubTab === 'gastos'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Wallet className="w-4 h-4" aria-hidden="true" />
-              Gastos ({expenses.length})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeSubTab === 'repuestos'}
-              onClick={() => setActiveSubTab('repuestos')}
-              className={`min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
-                activeSubTab === 'repuestos'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Package className="w-4 h-4" aria-hidden="true" />
-              Repuestos ({spareParts.length})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeSubTab === 'kardex'}
-              onClick={() => setActiveSubTab('kardex')}
-              className={`min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                activeSubTab === 'kardex'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <History className="w-4 h-4" aria-hidden="true" />
-              Kardex de Stock ({sparePartMovements.length})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeSubTab === 'ordenes_compra'}
-              onClick={() => setActiveSubTab('ordenes_compra')}
-              className={`min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
-                activeSubTab === 'ordenes_compra'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <ShoppingCart className="w-4 h-4" aria-hidden="true" />
-              Órdenes de Compra ({purchaseOrders.length})
-            </button>
-          </div>
+        <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          {(() => {
+            const isInventoryGroup =
+              activeSubTab === 'repuestos' ||
+              activeSubTab === 'kardex' ||
+              activeSubTab === 'ordenes_compra';
+            const financeTabs = [
+              { id: 'cierres' as const, label: `Cierre Técnico y Cobro (${workOrders.length})`, icon: Mail },
+              { id: 'rentabilidad' as const, label: `Rentabilidad OT (${profitability.rows.length})`, icon: BarChart3 },
+              { id: 'facturas' as const, label: `Facturación (${invoices.length})`, icon: Receipt },
+              { id: 'gastos' as const, label: `Gastos (${expenses.length})`, icon: Wallet },
+            ];
+            const inventoryTabs = [
+              { id: 'repuestos' as const, label: `Repuestos (${spareParts.length})`, icon: Package },
+              { id: 'kardex' as const, label: `Kardex de Stock (${sparePartMovements.length})`, icon: History },
+              { id: 'ordenes_compra' as const, label: `Órdenes de Compra (${purchaseOrders.length})`, icon: ShoppingCart },
+            ];
+            const visibleTabs = isInventoryGroup ? inventoryTabs : financeTabs;
+            return (
+              <div className="space-y-2.5 min-w-0 flex-1">
+                <div
+                  role="tablist"
+                  aria-label="Categorías de finanzas e inventario"
+                  className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-auto"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={!isInventoryGroup}
+                    onClick={() => {
+                      if (isInventoryGroup) setActiveSubTab('cierres');
+                    }}
+                    className={`min-h-[40px] px-3.5 py-2 text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                      !isInventoryGroup
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Receipt className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Facturación y Costos</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={isInventoryGroup}
+                    onClick={() => {
+                      if (!isInventoryGroup) setActiveSubTab('repuestos');
+                    }}
+                    className={`min-h-[40px] px-3.5 py-2 text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                      isInventoryGroup
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Package className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Inventario y Compras</span>
+                    {summary.lowStockCount > 0 && (
+                      <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-red-600 text-white font-mono text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
+                        {summary.lowStockCount}
+                      </span>
+                    )}
+                  </button>
+                </div>
+
+                <div
+                  role="tablist"
+                  aria-label="Módulos de la categoría seleccionada"
+                  className="flex flex-wrap items-center gap-1.5"
+                >
+                  {visibleTabs.map((tab) => {
+                    const Icon = tab.icon;
+                    const active = activeSubTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setActiveSubTab(tab.id)}
+                        className={`min-h-[40px] px-3.5 py-2 text-xs font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-slate-900 text-white'
+                            : 'bg-slate-50 border border-slate-200 text-slate-700 hover:text-slate-900 hover:bg-slate-100'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>{tab.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
 
           <div className="shrink-0">
             {activeSubTab === 'rentabilidad' && (

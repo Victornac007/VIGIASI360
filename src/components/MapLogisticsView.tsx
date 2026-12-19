@@ -639,16 +639,16 @@ export const MapLogisticsView: React.FC<MapLogisticsViewProps> = ({
               Traza la secuencia multi-parada del día, compara distancia por horario o cercanía y busca locales.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0 w-full lg:w-auto">
             <div
               role="group"
               aria-label="Modo de cálculo de ruta"
-              className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl"
+              className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-auto"
             >
               <button
                 type="button"
                 onClick={() => setRouteMode('crew-day')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                className={`min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   routeMode === 'crew-day'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -659,7 +659,7 @@ export const MapLogisticsView: React.FC<MapLogisticsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setRouteMode('point-to-point')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                className={`min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   routeMode === 'point-to-point'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -672,7 +672,7 @@ export const MapLogisticsView: React.FC<MapLogisticsViewProps> = ({
             <button
               type="button"
               onClick={handleLocateDeviceGps}
-              className="min-h-[40px] px-3 py-2 border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              className="min-h-[42px] px-3 py-2 border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs font-medium rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer flex-1 sm:flex-initial"
             >
               <LocateFixed className="w-4 h-4 text-blue-700" aria-hidden="true" />
               Actualizar GPS
@@ -686,7 +686,7 @@ export const MapLogisticsView: React.FC<MapLogisticsViewProps> = ({
               onClick={(e) => {
                 if (!canNavigateExternal) e.preventDefault();
               }}
-              className={`min-h-[40px] px-3.5 py-2 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+              className={`min-h-[42px] px-3.5 py-2 text-xs font-semibold rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors flex-1 sm:flex-initial ${
                 canNavigateExternal
                   ? 'bg-blue-700 hover:bg-blue-800 text-white'
                   : 'bg-slate-200 text-slate-500 cursor-not-allowed'
@@ -729,18 +729,33 @@ export const MapLogisticsView: React.FC<MapLogisticsViewProps> = ({
               </select>
             </label>
 
-            <label className="block md:col-span-3 min-w-0">
-              <span className="text-xs font-semibold text-slate-600 inline-flex items-center gap-1">
-                <Calendar className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
-                Fecha de jornada
-              </span>
+            <div className="md:col-span-3 min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="map-route-date"
+                  className="text-xs font-semibold text-slate-600 inline-flex items-center gap-1"
+                >
+                  <Calendar className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                  Fecha de jornada
+                </label>
+                {routeDate !== REFERENCE_DATE_ISO && (
+                  <button
+                    type="button"
+                    onClick={() => setRouteDate(REFERENCE_DATE_ISO)}
+                    className="text-[11px] font-semibold text-blue-700 hover:text-blue-800 cursor-pointer"
+                  >
+                    Ir a hoy
+                  </button>
+                )}
+              </div>
               <input
+                id="map-route-date"
                 type="date"
                 value={routeDate}
                 onChange={(e) => setRouteDate(e.target.value)}
                 className="mt-1 w-full max-w-full min-w-0 min-h-[44px] px-3 py-2 text-sm font-medium bg-slate-50 border border-slate-200 rounded-xl text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
-            </label>
+            </div>
 
             <div className="md:col-span-4 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 min-w-0">
               <div
