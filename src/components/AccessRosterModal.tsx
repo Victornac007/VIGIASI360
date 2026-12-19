@@ -94,7 +94,7 @@ export const AccessRosterModal: React.FC<AccessRosterModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="access-roster-title"
-      className="print-modal-backdrop fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="print-modal-backdrop fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={onClose}
     >
       <div

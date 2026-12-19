@@ -221,24 +221,24 @@ export const PermitsManagementModal: React.FC<PermitsManagementModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="permits-modal-title"
-      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-5 overflow-y-auto"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-5xl max-h-[92vh] flex flex-col bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-slate-200 overflow-hidden"
+        className="w-full max-w-5xl max-h-[92vh] flex flex-col bg-white rounded-t-3xl sm:rounded-3xl shadow-[var(--shadow-modal)] border border-slate-200 overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="px-5 py-4 sm:px-6 bg-slate-900 text-white flex items-start justify-between gap-4 shrink-0">
           <div className="space-y-1">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="p-1.5 rounded-lg bg-blue-600/30 text-blue-300">
                 <ShieldCheck className="w-5 h-5" aria-hidden="true" />
               </span>
               <h2 id="permits-modal-title" className="text-base sm:text-lg font-bold tracking-tight">
                 Control y Gestión de Permisos de Obra
               </h2>
-              <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">
+              <span className="text-xs font-mono px-2 py-0.5 rounded-md bg-slate-800 text-slate-300">
                 Fecha Ref: {referenceDateIso}
               </span>
             </div>
@@ -276,7 +276,7 @@ export const PermitsManagementModal: React.FC<PermitsManagementModalProps> = ({
                     ? `¡Atención! ${summary.expiredCount} permiso${summary.expiredCount === 1 ? '' : 's'} vencido${summary.expiredCount === 1 ? '' : 's'} y ${summary.expiringSoonCount + summary.expiringTodayCount} por vencer.`
                     : `Hay ${summary.expiringSoonCount + summary.expiringTodayCount} permisos con vencimiento próximo (<48h).`}
                 </strong>
-                <p className="text-rose-800 text-[11px] leading-snug">
+                <p className="text-rose-800 text-xs leading-snug">
                   Las cuadrillas podrían ser rebotadas en garita si los permisos caducan antes de la faena.
                 </p>
               </div>
@@ -307,11 +307,11 @@ export const PermitsManagementModal: React.FC<PermitsManagementModalProps> = ({
                   : 'bg-white/80 border-slate-200 hover:bg-white'
               }`}
             >
-              <span className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+              <span className="block text-xs font-semibold text-slate-500 uppercase tracking-wider">
                 Total Obras
               </span>
               <span className="text-lg font-mono font-bold text-slate-900">{summary.total}</span>
-              <span className="block text-[10px] text-slate-500 mt-0.5">Todas las faenas</span>
+              <span className="block text-xs text-slate-500 mt-0.5">Todas las faenas</span>
             </button>
 
             <button
@@ -323,12 +323,12 @@ export const PermitsManagementModal: React.FC<PermitsManagementModalProps> = ({
                   : 'bg-white/80 border-slate-200 hover:bg-rose-50/50'
               }`}
             >
-              <span className="block text-[11px] font-semibold text-rose-700 uppercase tracking-wider flex items-center gap-1">
+              <span className="block text-xs font-semibold text-rose-700 uppercase tracking-wider flex items-center gap-1">
                 <ShieldAlert className="w-3 h-3" aria-hidden="true" />
                 Vencidos
               </span>
               <span className="text-lg font-mono font-bold text-rose-800">{summary.expiredCount}</span>
-              <span className="block text-[10px] text-rose-600 mt-0.5">Acceso bloqueado</span>
+              <span className="block text-xs text-rose-600 mt-0.5">Acceso bloqueado</span>
             </button>
 
             <button
@@ -340,14 +340,14 @@ export const PermitsManagementModal: React.FC<PermitsManagementModalProps> = ({
                   : 'bg-white/80 border-slate-200 hover:bg-amber-50/50'
               }`}
             >
-              <span className="block text-[11px] font-semibold text-amber-800 uppercase tracking-wider flex items-center gap-1">
+              <span className="block text-xs font-semibold text-amber-800 uppercase tracking-wider flex items-center gap-1">
                 <Clock className="w-3 h-3" aria-hidden="true" />
                 Vence &lt; 48h
               </span>
               <span className="text-lg font-mono font-bold text-amber-900">
                 {summary.expiringTodayCount + summary.expiringSoonCount}
               </span>
-              <span className="block text-[10px] text-amber-700 mt-0.5">Riesgo inminente</span>
+              <span className="block text-xs text-amber-700 mt-0.5">Riesgo inminente</span>
             </button>
 
             <button
@@ -359,14 +359,14 @@ export const PermitsManagementModal: React.FC<PermitsManagementModalProps> = ({
                   : 'bg-white/80 border-slate-200 hover:bg-yellow-50/50'
               }`}
             >
-              <span className="block text-[11px] font-semibold text-yellow-800 uppercase tracking-wider flex items-center gap-1">
+              <span className="block text-xs font-semibold text-yellow-800 uppercase tracking-wider flex items-center gap-1">
                 <AlertCircle className="w-3 h-3" aria-hidden="true" />
                 Pend. Firma
               </span>
               <span className="text-lg font-mono font-bold text-yellow-900">
                 {summary.pendingApprovalCount}
               </span>
-              <span className="block text-[10px] text-yellow-700 mt-0.5">Por visar local</span>
+              <span className="block text-xs text-yellow-700 mt-0.5">Por visar local</span>
             </button>
 
             <button
@@ -378,12 +378,12 @@ export const PermitsManagementModal: React.FC<PermitsManagementModalProps> = ({
                   : 'bg-white/80 border-slate-200 hover:bg-emerald-50/50'
               }`}
             >
-              <span className="block text-[11px] font-semibold text-emerald-700 uppercase tracking-wider flex items-center gap-1">
+              <span className="block text-xs font-semibold text-emerald-700 uppercase tracking-wider flex items-center gap-1">
                 <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
                 Vigentes
               </span>
               <span className="text-lg font-mono font-bold text-emerald-800">{summary.validCount}</span>
-              <span className="block text-[10px] text-emerald-600 mt-0.5">En regla</span>
+              <span className="block text-xs text-emerald-600 mt-0.5">En regla</span>
             </button>
           </div>
 
@@ -465,17 +465,17 @@ export const PermitsManagementModal: React.FC<PermitsManagementModalProps> = ({
                           {order.code}
                         </span>
                         {order.otFolio && (
-                          <span className="font-mono text-[11px] text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded">
+                          <span className="font-mono text-xs text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded">
                             Folio {order.otFolio}
                           </span>
                         )}
                         {order.purchaseOrderNumber && (
-                          <span className="font-mono text-[11px] text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded">
+                          <span className="font-mono text-xs text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded">
                             {order.purchaseOrderNumber}
                           </span>
                         )}
                         <span
-                          className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                          className={`text-xs font-bold px-2 py-0.5 rounded-full ${
                             isUrgent
                               ? 'bg-rose-100 text-rose-800'
                               : order.priority === 'Alta'
@@ -499,12 +499,12 @@ export const PermitsManagementModal: React.FC<PermitsManagementModalProps> = ({
                           {site?.storeCode ? ` (${site.storeCode})` : ''}
                         </span>
                         {client && (
-                          <span className="text-[11px] font-medium text-slate-600">
+                          <span className="text-xs font-medium text-slate-600">
                             Mandante: {client.name}
                           </span>
                         )}
                         {site?.address && (
-                          <span className="text-[11px] text-slate-500 truncate max-w-xs">
+                          <span className="text-xs text-slate-500 truncate max-w-xs">
                             {site.address}
                           </span>
                         )}
@@ -571,7 +571,7 @@ export const PermitsManagementModal: React.FC<PermitsManagementModalProps> = ({
                         </div>
 
                         {/* Recommendation Note */}
-                        <p className="text-[11px] text-slate-600 flex items-center gap-1.5 pt-0.5">
+                        <p className="text-xs text-slate-600 flex items-center gap-1.5 pt-0.5">
                           <span className="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0" />
                           <span>{evalRes.recommendation}</span>
                         </p>
@@ -685,7 +685,7 @@ export const PermitsManagementModal: React.FC<PermitsManagementModalProps> = ({
           onClick={() => setRenewingOrderId(null)}
         >
           <div
-            className="w-full max-w-lg bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-2xl"
+            className="w-full max-w-lg bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-[var(--shadow-modal)]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">

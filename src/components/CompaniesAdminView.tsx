@@ -80,14 +80,56 @@ const ACCENT_OPTIONS: Array<{ value: CompanyAccent; label: string; swatchClass: 
 
 export const COMPANY_ACCENT_STYLES: Record<
   CompanyAccent,
-  { badgeBg: string; iconBg: string; border: string }
+  { badgeBg: string; iconBg: string; border: string; navActiveBg: string; mobileActiveText: string; dotBg: string }
 > = {
-  crimson: { badgeBg: 'bg-red-50 text-red-800', iconBg: 'bg-red-700', border: 'border-red-300' },
-  slate: { badgeBg: 'bg-slate-100 text-slate-800', iconBg: 'bg-slate-900', border: 'border-slate-300' },
-  blue: { badgeBg: 'bg-blue-50 text-blue-800', iconBg: 'bg-blue-700', border: 'border-blue-300' },
-  emerald: { badgeBg: 'bg-emerald-50 text-emerald-800', iconBg: 'bg-emerald-700', border: 'border-emerald-300' },
-  indigo: { badgeBg: 'bg-indigo-50 text-indigo-800', iconBg: 'bg-indigo-700', border: 'border-indigo-300' },
-  amber: { badgeBg: 'bg-amber-50 text-amber-800', iconBg: 'bg-amber-600', border: 'border-amber-300' },
+  crimson: {
+    badgeBg: 'bg-red-50 text-red-800',
+    iconBg: 'bg-red-700',
+    border: 'border-red-300',
+    navActiveBg: 'bg-red-700',
+    mobileActiveText: 'text-red-700',
+    dotBg: 'bg-red-600',
+  },
+  slate: {
+    badgeBg: 'bg-slate-100 text-slate-800',
+    iconBg: 'bg-slate-900',
+    border: 'border-slate-300',
+    navActiveBg: 'bg-slate-900',
+    mobileActiveText: 'text-blue-700',
+    dotBg: 'bg-slate-700',
+  },
+  blue: {
+    badgeBg: 'bg-blue-50 text-blue-800',
+    iconBg: 'bg-blue-700',
+    border: 'border-blue-300',
+    navActiveBg: 'bg-blue-700',
+    mobileActiveText: 'text-blue-700',
+    dotBg: 'bg-blue-600',
+  },
+  emerald: {
+    badgeBg: 'bg-emerald-50 text-emerald-800',
+    iconBg: 'bg-emerald-700',
+    border: 'border-emerald-300',
+    navActiveBg: 'bg-emerald-700',
+    mobileActiveText: 'text-emerald-700',
+    dotBg: 'bg-emerald-600',
+  },
+  indigo: {
+    badgeBg: 'bg-indigo-50 text-indigo-800',
+    iconBg: 'bg-indigo-700',
+    border: 'border-indigo-300',
+    navActiveBg: 'bg-indigo-700',
+    mobileActiveText: 'text-indigo-700',
+    dotBg: 'bg-indigo-600',
+  },
+  amber: {
+    badgeBg: 'bg-amber-50 text-amber-800',
+    iconBg: 'bg-amber-600',
+    border: 'border-amber-300',
+    navActiveBg: 'bg-amber-700',
+    mobileActiveText: 'text-amber-700',
+    dotBg: 'bg-amber-500',
+  },
 };
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -304,7 +346,7 @@ export const CompaniesAdminView: React.FC<CompaniesAdminViewProps> = ({
         <button
           type="button"
           onClick={openCreateModal}
-          className="min-h-[44px] px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-2 shrink-0 transition-colors"
+          className="min-h-[44px] px-4 py-2.5 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-2 shrink-0 transition-colors"
         >
           <Plus className="w-4 h-4" aria-hidden="true" />
           Nueva empresa
@@ -326,7 +368,7 @@ export const CompaniesAdminView: React.FC<CompaniesAdminViewProps> = ({
           <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
             {stats.active}
           </p>
-          <p className="text-[11px] text-emerald-700 mt-1">Operando con aislamiento total</p>
+          <p className="text-xs text-emerald-700 mt-1">Operando con aislamiento total</p>
         </button>
 
         <button
@@ -346,7 +388,7 @@ export const CompaniesAdminView: React.FC<CompaniesAdminViewProps> = ({
           >
             {stats.suspended}
           </p>
-          <p className="text-[11px] text-slate-500 mt-1">Bloqueadas a nivel de base de datos</p>
+          <p className="text-xs text-slate-500 mt-1">Bloqueadas a nivel de base de datos</p>
         </button>
 
         <button
@@ -362,7 +404,7 @@ export const CompaniesAdminView: React.FC<CompaniesAdminViewProps> = ({
           <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
             {stats.total}
           </p>
-          <p className="text-[11px] text-slate-500 mt-1">Ver todas las empresas</p>
+          <p className="text-xs text-slate-500 mt-1">Ver todas las empresas</p>
         </button>
 
         <div className="bg-white border border-slate-200 rounded-2xl p-4">
@@ -370,7 +412,7 @@ export const CompaniesAdminView: React.FC<CompaniesAdminViewProps> = ({
           <p className="text-sm font-bold text-slate-900 mt-1.5 truncate">
             {activeCompany?.name ?? '—'}
           </p>
-          <p className="text-[11px] font-mono text-slate-500 mt-1 truncate">
+          <p className="text-xs font-mono text-slate-500 mt-1 truncate">
             {activeCompany ? `${activeCompany.codePrefix} · ${activeCompany.currency}` : 'Sin seleccionar'}
           </p>
         </div>
@@ -524,13 +566,13 @@ export const CompaniesAdminView: React.FC<CompaniesAdminViewProps> = ({
                   {/* Metadata Table */}
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-3 border-t border-slate-100 text-xs">
                     <div>
-                      <span className="text-slate-400 block text-[11px]">ID aislado</span>
+                      <span className="text-slate-400 block text-xs">ID aislado</span>
                       <span className="font-mono font-medium text-slate-800 break-all">
                         {company.id}
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-400 block text-[11px]">
+                      <span className="text-slate-400 block text-xs">
                         {company.rut ? 'RUT · Prefijo / Moneda' : 'Prefijo / Moneda'}
                       </span>
                       <span className="font-mono font-semibold text-slate-800">
@@ -539,14 +581,14 @@ export const CompaniesAdminView: React.FC<CompaniesAdminViewProps> = ({
                       </span>
                     </div>
                     <div className="col-span-2 sm:col-span-1">
-                      <span className="text-slate-400 block text-[11px]">Zona horaria</span>
+                      <span className="text-slate-400 block text-xs">Zona horaria</span>
                       <span className="text-slate-700 inline-flex items-center gap-1 truncate max-w-full">
                         <Globe className="w-3 h-3 text-slate-400 shrink-0" aria-hidden="true" />
                         <span className="truncate">{company.timezone}</span>
                       </span>
                     </div>
                     {(company.address || company.phone || company.officePhone) && (
-                      <div className="col-span-2 sm:col-span-3 text-[11px] text-slate-600 flex flex-wrap items-center gap-x-3 gap-y-0.5 pt-1">
+                      <div className="col-span-2 sm:col-span-3 text-xs text-slate-600 flex flex-wrap items-center gap-x-3 gap-y-0.5 pt-1">
                         {company.address && <span>{company.address}</span>}
                         {company.phone && <span className="font-mono">Tel: {company.phone}</span>}
                         {company.officePhone && (
@@ -559,9 +601,9 @@ export const CompaniesAdminView: React.FC<CompaniesAdminViewProps> = ({
                   {/* Primary Admin Box */}
                   <div className="bg-slate-50 border border-slate-200/80 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
                     <div className="min-w-0">
-                      <span className="text-[11px] text-slate-500 block">Administrador asignado</span>
+                      <span className="text-xs text-slate-500 block">Administrador asignado</span>
                       <p className="font-semibold text-slate-900 truncate">{company.adminName}</p>
-                      <p className="font-mono text-[11px] text-slate-600 inline-flex items-center gap-1 truncate max-w-full">
+                      <p className="font-mono text-xs text-slate-600 inline-flex items-center gap-1 truncate max-w-full">
                         <Mail className="w-3 h-3 shrink-0 text-slate-400" aria-hidden="true" />
                         <span className="truncate">{company.adminEmail}</span>
                       </p>
@@ -643,13 +685,14 @@ export const CompaniesAdminView: React.FC<CompaniesAdminViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="create-company-title"
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={() => setCreateOpen(false)}
         >
           <div
-            className="w-full max-w-lg bg-white border border-slate-200 rounded-2xl shadow-xl max-h-[90vh] overflow-y-auto"
+            className="w-full max-w-lg bg-white border border-slate-200 rounded-t-3xl sm:rounded-2xl shadow-[var(--shadow-modal)] max-h-[92vh] sm:max-h-[90vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
+            <div className="sm:hidden w-10 h-1.5 bg-slate-300 rounded-full mx-auto mt-2.5" aria-hidden="true" />
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <div>
                 <h3 id="create-company-title" className="text-base font-bold text-slate-900">
@@ -832,7 +875,7 @@ export const CompaniesAdminView: React.FC<CompaniesAdminViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="min-h-[42px] px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold"
+                  className="min-h-[42px] px-5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold transition-colors"
                 >
                   Crear empresa
                 </button>
@@ -848,13 +891,14 @@ export const CompaniesAdminView: React.FC<CompaniesAdminViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="edit-company-title"
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={() => setEditingCompany(null)}
         >
           <div
-            className="w-full max-w-lg bg-white border border-slate-200 rounded-2xl shadow-xl max-h-[90vh] overflow-y-auto"
+            className="w-full max-w-lg bg-white border border-slate-200 rounded-t-3xl sm:rounded-2xl shadow-[var(--shadow-modal)] max-h-[92vh] sm:max-h-[90vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
+            <div className="sm:hidden w-10 h-1.5 bg-slate-300 rounded-full mx-auto mt-2.5" aria-hidden="true" />
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <div>
                 <h3 id="edit-company-title" className="text-base font-bold text-slate-900">
@@ -1018,7 +1062,7 @@ export const CompaniesAdminView: React.FC<CompaniesAdminViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="min-h-[42px] px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold"
+                  className="min-h-[42px] px-5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold transition-colors"
                 >
                   Guardar cambios
                 </button>
@@ -1034,13 +1078,14 @@ export const CompaniesAdminView: React.FC<CompaniesAdminViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="confirm-company-status-title"
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={() => setConfirmStatusCompany(null)}
         >
           <div
-            className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-xl p-5 sm:p-6 space-y-4"
+            className="w-full max-w-md bg-white border border-slate-200 rounded-t-3xl sm:rounded-2xl shadow-[var(--shadow-modal)] p-5 sm:p-6 space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
+            <div className="sm:hidden w-10 h-1.5 bg-slate-300 rounded-full mx-auto -mt-2 mb-1" aria-hidden="true" />
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-start gap-3">
                 <span

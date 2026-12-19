@@ -755,7 +755,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
               <span className="text-slate-600">{companyProfile.address}</span>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600 font-mono text-[11px]">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600 font-mono text-xs">
             {companyProfile.phone && <span>Tel: {companyProfile.phone}</span>}
             {companyProfile.officePhone && <span>Oficina: {companyProfile.officePhone}</span>}
             {companyProfile.adminEmail && <span>{companyProfile.adminEmail}</span>}
@@ -827,20 +827,20 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
 
           <div className="bg-white border border-emerald-200/80 rounded-xl p-3.5 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
             <div>
-              <span className="text-slate-500 block text-[11px]">Usuario corporativo</span>
+              <span className="text-slate-500 block text-xs">Usuario corporativo</span>
               <span className="font-mono font-semibold text-slate-900">
                 @{oneTimeCredentials.username}
               </span>
             </div>
             <div>
-              <span className="text-slate-500 block text-[11px]">Correo asignado</span>
+              <span className="text-slate-500 block text-xs">Correo asignado</span>
               <span className="font-mono text-slate-800 break-all">
                 {oneTimeCredentials.email || 'Sin correo configurado'}
               </span>
             </div>
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <span className="text-slate-500 block text-[11px]">Contraseña temporal (única vez)</span>
+                <span className="text-slate-500 block text-xs">Contraseña temporal (única vez)</span>
                 <span className="font-mono font-bold text-slate-900 select-all break-all">
                   {oneTimeCredentials.password}
                 </span>
@@ -951,7 +951,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                  <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500 uppercase tracking-wider">
                     <th className="py-3 pl-5 pr-3">Miembro y cargo</th>
                     <th className="py-3 px-3">Usuario y credenciales</th>
                     <th className="py-3 px-3">Rol y cuadrilla</th>
@@ -975,7 +975,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                               {user.displayName}
                             </span>
                             {user.isPermanentCreator && (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700">
+                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700">
                                 <Lock className="w-3 h-3" aria-hidden="true" />
                                 Creador
                               </span>
@@ -984,13 +984,13 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                           {user.jobTitle && (
                             <p className="text-xs text-slate-600 mt-0.5">{user.jobTitle}</p>
                           )}
-                          <p className="text-[11px] text-slate-500 mt-0.5 font-mono truncate max-w-[290px]">
+                          <p className="text-xs text-slate-500 mt-0.5 font-mono truncate max-w-[290px]">
                             {user.rut ? `RUT ${user.rut}` : 'Sin RUT'}
                             {user.email ? ` · ${user.email}` : ''}
                             {user.phone ? ` · ${user.phone}` : ''}
                           </p>
                           {user.mutual && (
-                            <p className="text-[11px] text-slate-500 mt-0.5">
+                            <p className="text-xs text-slate-500 mt-0.5">
                               Mutual: <span className="text-slate-700 font-medium">{user.mutual}</span>
                             </p>
                           )}
@@ -998,11 +998,11 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
 
                         <td className="py-3.5 px-3 min-w-[185px]">
                           <p className="font-mono font-semibold text-slate-900">@{username}</p>
-                          <p className="text-[11px] text-slate-500 mt-0.5">
+                          <p className="text-xs text-slate-500 mt-0.5">
                             {AUTH_METHOD_LABELS[authMethod]}
                           </p>
                           <p
-                            className={`text-[11px] font-medium mt-0.5 ${
+                            className={`text-xs font-medium mt-0.5 ${
                               user.hasPasswordConfigured
                                 ? user.mustChangePassword
                                   ? 'text-amber-700'
@@ -1052,7 +1052,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                                 onChange={(e) =>
                                   handleInlineUpdate(user, user.role, user.status, e.target.value)
                                 }
-                                className="w-full min-h-[32px] px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-[11px] text-slate-700 disabled:opacity-60"
+                                className="w-full min-h-[32px] px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 disabled:opacity-60"
                               >
                                 <option value="">Sin cuadrilla</option>
                                 {crews.map((c) => (
@@ -1062,7 +1062,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                                 ))}
                               </select>
                             ) : (
-                              <p className="text-[11px] text-slate-400 px-1">
+                              <p className="text-xs text-slate-400 px-1">
                                 {crewName ?? 'Gestión / Supervisión'}
                               </p>
                             )}
@@ -1095,13 +1095,13 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                               <option value="pendiente">Pendiente</option>
                               <option value="suspendido">Suspendido</option>
                             </select>
-                            <p className="font-mono tabular-nums text-[11px] text-slate-500 px-1 whitespace-nowrap">
+                            <p className="font-mono tabular-nums text-xs text-slate-500 px-1 whitespace-nowrap">
                               Turno {user.shiftStart}–{user.shiftEnd}
                             </p>
                             {(() => {
                               const kit = summarizeFixedInventory(user.fixedInventory);
                               return (
-                                <p className="text-[11px] px-1 text-slate-600">
+                                <p className="text-xs px-1 text-slate-600">
                                   {kit.distinctItems > 0 ? (
                                     <>
                                       Kit fijo:{' '}
@@ -1192,7 +1192,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <h4 className="text-sm font-bold text-slate-900">{user.displayName}</h4>
                           {user.isPermanentCreator && (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700">
+                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700">
                               <Lock className="w-3 h-3" aria-hidden="true" />
                               Creador
                             </span>
@@ -1202,12 +1202,12 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                           {user.jobTitle ? `${user.jobTitle} · ` : ''}
                           <span className="font-mono text-slate-800">@{username}</span>
                         </p>
-                        <p className="text-[11px] font-mono text-slate-500 truncate mt-0.5">
+                        <p className="text-xs font-mono text-slate-500 truncate mt-0.5">
                           {user.rut ? `RUT ${user.rut}` : 'Sin RUT'}
                           {user.email ? ` · ${user.email}` : ''}
                         </p>
                         {user.mutual && (
-                          <p className="text-[11px] text-slate-500 mt-0.5">
+                          <p className="text-xs text-slate-500 mt-0.5">
                             Mutual: <span className="text-slate-700 font-medium">{user.mutual}</span>
                           </p>
                         )}
@@ -1226,7 +1226,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                       </span>
                     </div>
 
-                    <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <span>{AUTH_METHOD_LABELS[authMethod]}</span>
                       <span aria-hidden="true">·</span>
                       <span
@@ -1492,13 +1492,14 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="staff-member-modal-title"
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
           onClick={() => !formSubmitting && setMemberModalOpen(false)}
         >
           <div
-            className="w-full max-w-2xl bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 my-auto max-h-[90vh] overflow-y-auto space-y-5"
+            className="w-full max-w-2xl bg-white border border-slate-200 rounded-t-3xl sm:rounded-2xl shadow-[var(--shadow-modal)] p-5 sm:p-6 sm:my-auto max-h-[92vh] sm:max-h-[90vh] overflow-y-auto space-y-5"
             onClick={(e) => e.stopPropagation()}
           >
+            <div className="sm:hidden w-10 h-1.5 bg-slate-300 rounded-full mx-auto -mt-2 mb-1" aria-hidden="true" />
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 id="staff-member-modal-title" className="text-base font-bold text-slate-900">
@@ -1708,7 +1709,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                       <h4 className="text-xs font-bold text-slate-900">
                         Contraseña inicial del colaborador
                       </h4>
-                      <p className="text-[11px] text-slate-500">
+                      <p className="text-xs text-slate-500">
                         Se cifra automáticamente con PBKDF2-SHA256 antes de guardarse.
                       </p>
                     </div>
@@ -1752,7 +1753,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
 
                   {formPasswordStrength && (
                     <p
-                      className={`text-[11px] font-medium ${
+                      className={`text-xs font-medium ${
                         formPasswordStrength.score === 'fuerte'
                           ? 'text-emerald-700'
                           : formPasswordStrength.score === 'media'
@@ -1812,13 +1813,14 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="staff-password-modal-title"
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
           onClick={() => !resetSubmitting && setPasswordModalUser(null)}
         >
           <div
-            className="w-full max-w-lg bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 my-auto space-y-5"
+            className="w-full max-w-lg bg-white border border-slate-200 rounded-t-3xl sm:rounded-2xl shadow-[var(--shadow-modal)] p-5 sm:p-6 sm:my-auto space-y-5"
             onClick={(e) => e.stopPropagation()}
           >
+            <div className="sm:hidden w-10 h-1.5 bg-slate-300 rounded-full mx-auto -mt-2 mb-1" aria-hidden="true" />
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 id="staff-password-modal-title" className="text-base font-bold text-slate-900">
@@ -1852,7 +1854,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                   ? ` · Última rotación ${passwordModalUser.passwordUpdatedAt.slice(0, 10)}`
                   : ''}
               </p>
-              <p className="text-[11px] text-slate-500 leading-relaxed">
+              <p className="text-xs text-slate-500 leading-relaxed">
                 Por seguridad, las contraseñas nunca se almacenan ni se muestran en texto plano. Puedes asignar una nueva clave temporal o enviar un enlace de restablecimiento al correo corporativo.
               </p>
             </div>
@@ -1881,7 +1883,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                       setResetPasswordValue(generateSecurePassword(12));
                       setShowResetPassword(true);
                     }}
-                    className="min-h-[32px] px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                    className="min-h-[32px] px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <RefreshCw className="w-3 h-3" aria-hidden="true" />
                     Generar clave segura
@@ -1915,7 +1917,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
 
                 {resetPasswordStrength && (
                   <p
-                    className={`text-[11px] font-medium ${
+                    className={`text-xs font-medium ${
                       resetPasswordStrength.score === 'fuerte'
                         ? 'text-emerald-700'
                         : resetPasswordStrength.score === 'media'
@@ -1998,7 +2000,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="staff-fixed-inventory-title"
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
           onClick={() => setFixedModalUser(null)}
         >
           <div
@@ -2030,19 +2032,19 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
               return (
                 <div className="grid grid-cols-3 gap-2.5 bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs">
                   <div>
-                    <span className="text-[11px] text-slate-500 block">Ítems asignados</span>
+                    <span className="text-xs text-slate-500 block">Ítems asignados</span>
                     <span className="font-mono font-bold text-slate-900 tabular-nums text-sm">
                       {summary.distinctItems}
                     </span>
                   </div>
                   <div>
-                    <span className="text-[11px] text-slate-500 block">Unidades totales</span>
+                    <span className="text-xs text-slate-500 block">Unidades totales</span>
                     <span className="font-mono font-bold text-slate-900 tabular-nums text-sm">
                       {summary.totalUnits}
                     </span>
                   </div>
                   <div>
-                    <span className="text-[11px] text-slate-500 block">Requieren reposición</span>
+                    <span className="text-xs text-slate-500 block">Requieren reposición</span>
                     <span
                       className={`font-mono font-bold tabular-nums text-sm ${
                         summary.attentionCount > 0 ? 'text-red-700' : 'text-emerald-700'
@@ -2166,7 +2168,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                 <h4 className="text-xs font-bold text-slate-900">
                   Dotación asignada actualmente ({fixedDraftItems.length})
                 </h4>
-                <span className="text-[11px] text-slate-500">
+                <span className="text-xs text-slate-500">
                   Editable antes de guardar
                 </span>
               </div>
@@ -2183,7 +2185,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                       className="p-3.5 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
                       <div className="min-w-0 space-y-0.5 flex-1">
-                        <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500">
+                        <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
                           {item.code && (
                             <span className="font-mono font-semibold text-slate-800">
                               {item.code}
@@ -2197,7 +2199,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                         </div>
                         <p className="text-xs font-bold text-slate-900">{item.name}</p>
                         {item.notes && (
-                          <p className="text-[11px] text-slate-500">{item.notes}</p>
+                          <p className="text-xs text-slate-500">{item.notes}</p>
                         )}
                       </div>
 
@@ -2297,23 +2299,23 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
         >
           <div className="print-avoid-break grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="border border-slate-200 rounded-lg p-3">
-              <p className="text-[11px] text-slate-500">Personal listado</p>
+              <p className="text-xs text-slate-500">Personal listado</p>
               <p className="text-lg font-bold font-mono tabular-nums">{filteredUsers.length}</p>
             </div>
             <div className="border border-slate-200 rounded-lg p-3">
-              <p className="text-[11px] text-slate-500">Cuentas activas</p>
+              <p className="text-xs text-slate-500">Cuentas activas</p>
               <p className="text-lg font-bold font-mono tabular-nums">
                 {filteredUsers.filter((u) => u.status === 'activo').length}
               </p>
             </div>
             <div className="border border-slate-200 rounded-lg p-3">
-              <p className="text-[11px] text-slate-500">Con clave configurada</p>
+              <p className="text-xs text-slate-500">Con clave configurada</p>
               <p className="text-lg font-bold font-mono tabular-nums">
                 {filteredUsers.filter((u) => u.hasPasswordConfigured).length}
               </p>
             </div>
             <div className="border border-slate-200 rounded-lg p-3">
-              <p className="text-[11px] text-slate-500">Con kit fijo asignado</p>
+              <p className="text-xs text-slate-500">Con kit fijo asignado</p>
               <p className="text-lg font-bold font-mono tabular-nums">
                 {filteredUsers.filter((u) => (u.fixedInventory?.length ?? 0) > 0).length}
               </p>
@@ -2323,7 +2325,7 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="border-b-2 border-slate-800 text-[11px] uppercase tracking-wider text-slate-600">
+                <tr className="border-b-2 border-slate-800 text-xs uppercase tracking-wider text-slate-600">
                   <th className="py-2 pr-3">Colaborador / Cargo</th>
                   <th className="py-2 px-2">RUT</th>
                   <th className="py-2 px-2">Mutual</th>
@@ -2350,30 +2352,30 @@ export const StaffRosterTab: React.FC<StaffRosterTabProps> = ({
                       <tr key={u.uid} className="print-avoid-break align-top">
                         <td className="py-2 pr-3">
                           <p className="font-semibold text-slate-900">{u.displayName}</p>
-                          {u.jobTitle && <p className="text-[11px] text-slate-500">{u.jobTitle}</p>}
+                          {u.jobTitle && <p className="text-xs text-slate-500">{u.jobTitle}</p>}
                         </td>
                         <td className="py-2 px-2 font-mono tabular-nums whitespace-nowrap">
                           {u.rut || 'Sin RUT'}
                         </td>
-                        <td className="py-2 px-2 text-[11px] text-slate-700">
+                        <td className="py-2 px-2 text-xs text-slate-700">
                           {u.mutual || '—'}
                         </td>
                         <td className="py-2 px-2 font-mono whitespace-nowrap">
                           {u.username ? `@${u.username}` : '-'}
                         </td>
-                        <td className="py-2 px-2 text-[11px]">
+                        <td className="py-2 px-2 text-xs">
                           {u.email && <p>{u.email}</p>}
                           {u.phone && <p className="font-mono">{u.phone}</p>}
                           {!u.email && !u.phone && <span>-</span>}
                         </td>
                         <td className="py-2 px-2">
                           <p className="font-medium text-slate-900">{ROLE_LABELS[u.role] ?? u.role}</p>
-                          <p className="text-[11px] text-slate-500">{crewName}</p>
+                          <p className="text-xs text-slate-500">{crewName}</p>
                         </td>
                         <td className="py-2 px-2 text-center font-mono tabular-nums whitespace-nowrap">
                           {u.shiftStart}–{u.shiftEnd}
                         </td>
-                        <td className="py-2 px-2 text-center uppercase font-semibold text-[11px]">
+                        <td className="py-2 px-2 text-center uppercase font-semibold text-xs">
                           {u.status}
                         </td>
                         <td className="py-2 pl-2 text-right font-mono tabular-nums whitespace-nowrap">

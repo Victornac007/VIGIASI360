@@ -528,9 +528,9 @@ export const TechnicalClosureModal: React.FC<TechnicalClosureModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="technical-closure-title"
-      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
     >
-      <div className="bg-white w-full sm:max-w-4xl max-h-[94vh] rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden">
+      <div className="bg-white w-full sm:max-w-4xl max-h-[94vh] rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-[var(--shadow-modal)] flex flex-col overflow-hidden">
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-3 bg-slate-50/70">
           <div className="min-w-0">
@@ -661,7 +661,7 @@ export const TechnicalClosureModal: React.FC<TechnicalClosureModalProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-slate-900">1. Orden de Compra (OC)</span>
                   <span
-                    className={`text-[11px] font-semibold ${
+                    className={`text-xs font-semibold ${
                       pkg.hasOc ? 'text-emerald-700' : 'text-amber-700'
                     }`}
                   >
@@ -699,7 +699,7 @@ export const TechnicalClosureModal: React.FC<TechnicalClosureModalProps> = ({
                   )}
                 </div>
                 {pkg.ocFile && (
-                  <p className="text-[11px] text-slate-600 truncate font-mono" title={pkg.ocFile.fileName}>
+                  <p className="text-xs text-slate-600 truncate font-mono" title={pkg.ocFile.fileName}>
                     Adjunto: {pkg.ocFile.fileName}
                   </p>
                 )}
@@ -714,7 +714,7 @@ export const TechnicalClosureModal: React.FC<TechnicalClosureModalProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-slate-900">2. Cotización</span>
                   <span
-                    className={`text-[11px] font-semibold ${
+                    className={`text-xs font-semibold ${
                       pkg.hasQuote ? 'text-emerald-700' : 'text-amber-700'
                     }`}
                   >
@@ -763,7 +763,7 @@ export const TechnicalClosureModal: React.FC<TechnicalClosureModalProps> = ({
                   )}
                 </div>
                 {pkg.quoteFile && (
-                  <p className="text-[11px] text-slate-600 truncate font-mono" title={pkg.quoteFile.fileName}>
+                  <p className="text-xs text-slate-600 truncate font-mono" title={pkg.quoteFile.fileName}>
                     Adjunto: {pkg.quoteFile.fileName}
                   </p>
                 )}
@@ -778,7 +778,7 @@ export const TechnicalClosureModal: React.FC<TechnicalClosureModalProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-slate-900">3. Orden de Servicio</span>
                   <span
-                    className={`text-[11px] font-semibold ${
+                    className={`text-xs font-semibold ${
                       pkg.hasServiceOrder ? 'text-emerald-700' : 'text-amber-700'
                     }`}
                   >
@@ -999,16 +999,16 @@ export const TechnicalClosureModal: React.FC<TechnicalClosureModalProps> = ({
                       </p>
                       <p className="text-slate-600 truncate mt-0.5">{item.subject}</p>
                       {item.attachments.length > 0 && (
-                        <p className="text-[11px] text-slate-500 font-mono mt-0.5">
+                        <p className="text-xs text-slate-500 font-mono mt-0.5">
                           Adjuntos: {item.attachments.join(', ')}
                         </p>
                       )}
                     </div>
                     <div className="text-left sm:text-right shrink-0">
-                      <p className="font-mono text-[11px] text-slate-700 tabular-nums">
+                      <p className="font-mono text-xs text-slate-700 tabular-nums">
                         {item.sentAt.slice(0, 16).replace('T', ' ')}
                       </p>
-                      <p className="text-[11px] text-slate-500">
+                      <p className="text-xs text-slate-500">
                         {item.sentByName} · {item.deliveryMode === 'gmail_api' ? 'Gmail' : 'Demo'}
                       </p>
                     </div>
@@ -1059,7 +1059,7 @@ export const TechnicalClosureModal: React.FC<TechnicalClosureModalProps> = ({
           aria-labelledby="gmail-confirm-title"
           className="fixed inset-0 z-[60] bg-slate-950/70 flex items-center justify-center p-4"
         >
-          <div className="bg-white w-full max-w-lg rounded-2xl border border-slate-200 shadow-2xl overflow-hidden">
+          <div className="bg-white w-full max-w-lg rounded-2xl border border-slate-200 shadow-[var(--shadow-modal)] overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex items-center gap-2.5">
               <Mail className="w-5 h-5 text-slate-900 shrink-0" aria-hidden="true" />
               <h3 id="gmail-confirm-title" className="text-base font-bold text-slate-900">
@@ -1097,7 +1097,7 @@ export const TechnicalClosureModal: React.FC<TechnicalClosureModalProps> = ({
                   <dt className="font-semibold text-slate-500 mb-1">
                     Adjuntos ({plannedAttachmentNames.length})
                   </dt>
-                  <dd className="font-mono text-[11px] text-slate-800">
+                  <dd className="font-mono text-xs text-slate-800">
                     {plannedAttachmentNames.length > 0
                       ? plannedAttachmentNames.join(' · ')
                       : 'Sin adjuntos binarios'}

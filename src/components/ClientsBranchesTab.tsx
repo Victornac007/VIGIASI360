@@ -607,7 +607,7 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
                     <div className="min-w-0">
                       <h4 className="text-sm font-bold truncate">{client.name}</h4>
                       <p
-                        className={`text-[11px] font-mono mt-0.5 ${
+                        className={`text-xs font-mono mt-0.5 ${
                           isSelected ? 'text-slate-300' : 'text-slate-500'
                         }`}
                       >
@@ -643,7 +643,7 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
                     {client.primaryContactName}
                     {client.zonalManagerName ? ` · Zonal: ${client.zonalManagerName}` : ''}
                   </p>
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-1 border-t border-current/10">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1 border-t border-current/10">
                     <span>
                       {client.requiresAccessRoster
                         ? `Nómina ${client.accessLeadDays}d antes`
@@ -666,7 +666,7 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
                         setConsolidationMonth('todos');
                         setConsolidationSiteId('todas');
                       }}
-                      className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
+                      className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
                         isSelected
                           ? 'bg-white/15 hover:bg-white/25 text-white'
                           : 'bg-slate-100 hover:bg-slate-200 text-slate-800'
@@ -679,7 +679,7 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
                       <button
                         type="button"
                         onClick={() => onOpenClientPortal(client.id)}
-                        className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
+                        className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
                           isSelected
                             ? 'bg-white text-slate-900 hover:bg-slate-100'
                             : 'bg-blue-50 hover:bg-blue-100 text-blue-800'
@@ -704,7 +704,7 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
                         );
                       }}
                       title="Copiar enlace público de solo lectura"
-                      className={`min-h-[34px] px-2 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
+                      className={`min-h-[34px] px-2 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
                         isSelected
                           ? 'bg-white/10 hover:bg-white/20 text-white'
                           : 'border border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
@@ -825,7 +825,7 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
                         {site.contactEmail && (
                           <>
                             <span aria-hidden="true">·</span>
-                            <span className="font-mono text-[11px] text-slate-600">
+                            <span className="font-mono text-xs text-slate-600">
                               {site.contactEmail}
                             </span>
                           </>
@@ -879,7 +879,7 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="client-modal-title"
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={() => setClientModalOpen(false)}
         >
           <form
@@ -929,7 +929,7 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
                 />
                 <div className="text-xs">
                   <p className="font-semibold text-slate-900">Logo dinámico para informes</p>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-xs text-slate-500">
                     PNG, WebP o JPG. Se optimiza automáticamente (máx. 280px).
                   </p>
                 </div>
@@ -1118,7 +1118,7 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="site-modal-title"
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={() => setSiteModalOpen(false)}
         >
           <form
@@ -1347,7 +1347,7 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
             {/* Interactive filters (hidden on print) */}
             <div className="no-print bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 flex-1">
-                <label className="block space-y-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                <label className="block space-y-1 text-xs font-semibold uppercase tracking-wider text-slate-500">
                   <span>Sucursal / Local</span>
                   <select
                     value={consolidationSiteId}
@@ -1366,7 +1366,7 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
                   </select>
                 </label>
 
-                <label className="block space-y-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                <label className="block space-y-1 text-xs font-semibold uppercase tracking-wider text-slate-500">
                   <span>Mes / Periodo</span>
                   <select
                     value={consolidationMonth}
@@ -1401,7 +1401,7 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
             {/* Printable Header */}
             <div className="flex items-start justify-between border-b-2 border-slate-900 pb-3 gap-4">
               <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
                   {companyName}
                 </p>
                 <h2 className="text-lg font-bold text-slate-900">
@@ -1424,13 +1424,13 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
             {/* KPIs */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
               <div className="border border-slate-200 rounded-lg p-2.5">
-                <p className="text-[10px] uppercase text-slate-500 font-semibold">Sucursales</p>
+                <p className="text-xs uppercase text-slate-500 font-semibold">Sucursales</p>
                 <p className="text-base font-bold font-mono tabular-nums">
                   {activeConsolidation.kpis.totalSites}
                 </p>
               </div>
               <div className="border border-slate-200 rounded-lg p-2.5">
-                <p className="text-[10px] uppercase text-slate-500 font-semibold">
+                <p className="text-xs uppercase text-slate-500 font-semibold">
                   Cortinas atendidas
                 </p>
                 <p className="text-base font-bold font-mono tabular-nums">
@@ -1439,7 +1439,7 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
                 </p>
               </div>
               <div className="border border-slate-200 rounded-lg p-2.5">
-                <p className="text-[10px] uppercase text-slate-500 font-semibold">
+                <p className="text-xs uppercase text-slate-500 font-semibold">
                   Hallazgos pendientes
                 </p>
                 <p className="text-base font-bold font-mono tabular-nums text-amber-700">
@@ -1447,7 +1447,7 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
                 </p>
               </div>
               <div className="border border-slate-200 rounded-lg p-2.5">
-                <p className="text-[10px] uppercase text-slate-500 font-semibold">
+                <p className="text-xs uppercase text-slate-500 font-semibold">
                   OTs correctivas
                 </p>
                 <p className="text-base font-bold font-mono tabular-nums">
@@ -1467,7 +1467,7 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
                 </p>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-[11px]">
+                  <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-900 text-white">
                         <th className="py-1.5 px-2">QR</th>
@@ -1516,7 +1516,7 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
                 </p>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-[11px]">
+                  <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-800 text-white">
                         <th className="py-1.5 px-2">Sev.</th>
@@ -1565,7 +1565,7 @@ export const ClientsBranchesTab: React.FC<ClientsBranchesTabProps> = ({
                 </p>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-[11px]">
+                  <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-800 text-white">
                         <th className="py-1.5 px-2">Código</th>

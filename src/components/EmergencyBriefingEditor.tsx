@@ -254,7 +254,7 @@ export const EmergencyBriefingEditor: React.FC<EmergencyBriefingEditorProps> = (
           <span className="text-xs font-bold text-slate-800">
             1. Fotos y videos del trabajo a realizar ({mediaList.length}/{MAX_EMERGENCY_MEDIA_ITEMS})
           </span>
-          <span className="text-[11px] text-slate-600">
+          <span className="text-xs text-slate-600">
             Fotos JPG/PNG/WebP · Videos cortos MP4/WebM (máx. 700 KB)
           </span>
         </div>
@@ -339,13 +339,13 @@ export const EmergencyBriefingEditor: React.FC<EmergencyBriefingEditorProps> = (
                         ) : (
                           <Camera className="w-7 h-7 text-slate-300" aria-hidden="true" />
                         )}
-                        <span className="text-[11px] font-medium truncate max-w-full">
+                        <span className="text-xs font-medium truncate max-w-full">
                           {item.fileName}
                         </span>
                       </div>
                     )}
 
-                    <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-950/80 text-white inline-flex items-center gap-1">
+                    <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md text-xs font-bold bg-slate-950/80 text-white inline-flex items-center gap-1">
                       {item.kind === 'video' ? (
                         <>
                           <Film className="w-3 h-3 text-rose-300" aria-hidden="true" />
@@ -365,7 +365,7 @@ export const EmergencyBriefingEditor: React.FC<EmergencyBriefingEditorProps> = (
                         type="button"
                         onClick={() => void handleOpenPreview(item)}
                         aria-label={`Ver ${item.fileName}`}
-                        className="min-h-[30px] px-2 py-1 rounded-lg bg-slate-950/80 hover:bg-slate-900 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        className="min-h-[30px] px-2 py-1 rounded-lg bg-slate-950/80 hover:bg-slate-900 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                       >
                         <Play className="w-3 h-3" aria-hidden="true" />
                         Ver
@@ -382,7 +382,7 @@ export const EmergencyBriefingEditor: React.FC<EmergencyBriefingEditorProps> = (
                   </div>
 
                   <div className="p-2.5 space-y-1.5">
-                    <p className="text-[11px] font-mono text-slate-500 truncate">{item.fileName}</p>
+                    <p className="text-xs font-mono text-slate-500 truncate">{item.fileName}</p>
                     <input
                       type="text"
                       value={item.caption ?? ''}
@@ -409,7 +409,7 @@ export const EmergencyBriefingEditor: React.FC<EmergencyBriefingEditorProps> = (
             <MessageSquarePlus className="w-4 h-4 text-rose-600 shrink-0" aria-hidden="true" />
             2. Casilla de sugerencias del administrador (opcional)
           </label>
-          <span className="text-[11px] font-mono text-slate-500 tabular-nums">
+          <span className="text-xs font-mono text-slate-500 tabular-nums">
             {(value.adminSuggestions ?? '').length}/{MAX_EMERGENCY_SUGGESTIONS_LENGTH}
           </span>
         </div>
@@ -425,7 +425,7 @@ export const EmergencyBriefingEditor: React.FC<EmergencyBriefingEditorProps> = (
 
         {/* 1-click quick suggestions */}
         <div className="space-y-1">
-          <span className="block text-[11px] font-semibold text-slate-600">
+          <span className="block text-xs font-semibold text-slate-600">
             Agregar sugerencia rápida con un clic:
           </span>
           <div className="flex flex-wrap gap-1.5">

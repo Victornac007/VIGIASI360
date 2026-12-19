@@ -551,7 +551,7 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
                           ? `Asignado a ${crew?.name ?? 'Cuadrilla'} en ${tool.assignedSiteName ?? 'obra'} · Devolución prevista: ${tool.expectedReturnAt?.slice(0, 16).replace('T', ' ') ?? 'Hoy'}`
                           : `Ubicado en Taller Central · Estado físico: ${tool.lastCondition}`}
                       </p>
-                      <p className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
+                      <p className="text-xs font-mono text-slate-500 mt-0.5 tabular-nums">
                         Serie: {tool.serialNumber} · Valor reposición: {fmtMoney(tool.replacementValue)}
                       </p>
                     </div>
@@ -627,7 +627,7 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
                             </span>
                             {ev.notes && <p className="text-slate-500 mt-0.5">{ev.notes}</p>}
                           </div>
-                          <span className="font-mono text-[11px] text-slate-500 tabular-nums shrink-0">
+                          <span className="font-mono text-xs text-slate-500 tabular-nums shrink-0">
                             {ev.timestamp.slice(0, 16).replace('T', ' ')}
                           </span>
                         </div>
@@ -647,7 +647,7 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="tool-qr-modal-title"
-          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           <div className="bg-white w-full sm:max-w-lg max-h-[90vh] rounded-t-3xl sm:rounded-2xl border border-slate-200 flex flex-col overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
@@ -829,7 +829,7 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="add-tool-title"
-          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl border border-slate-200 overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
@@ -967,7 +967,7 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
         (() => {
           const modalNode = (
             <div
-              className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 print-modal-backdrop"
+              className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 print-modal-backdrop"
               role="dialog"
               aria-modal="true"
               aria-labelledby="tool-qr-print-title"
@@ -1024,17 +1024,17 @@ export const ToolsQrView: React.FC<ToolsQrViewProps> = ({
                       >
                         <QrCodeMatrix value={lbl.qrCode} size={84} className="shrink-0" />
                         <div className="min-w-0 space-y-1">
-                          <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide truncate">
+                          <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide truncate">
                             {lbl.companyName} · {lbl.category}
                           </p>
                           <p className="font-mono text-sm font-bold text-slate-900">{lbl.qrCode}</p>
                           <p className="text-xs font-semibold text-slate-900 line-clamp-2">
                             {lbl.toolName}
                           </p>
-                          <p className="text-[11px] font-mono text-slate-500 tabular-nums">
+                          <p className="text-xs font-mono text-slate-500 tabular-nums">
                             Serie {lbl.serialNumber} · Rep. {lbl.replacementValueFormatted}
                           </p>
-                          <p className="text-[11px] text-slate-600 truncate">{lbl.custodyLabel}</p>
+                          <p className="text-xs text-slate-600 truncate">{lbl.custodyLabel}</p>
                         </div>
                       </div>
                     ))}

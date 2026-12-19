@@ -583,7 +583,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
                   <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>{group.label}</span>
                   {group.alertTotal > 0 && (
-                    <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-600 text-white font-mono text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
+                    <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-600 text-white font-mono text-xs font-bold inline-flex items-center justify-center tabular-nums">
                       {group.alertTotal}
                     </span>
                   )}
@@ -616,7 +616,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
                 <span>{tab.label}</span>
                 {tab.count !== undefined && (
                   <span
-                    className={`font-mono tabular-nums text-[11px] ${
+                    className={`font-mono tabular-nums text-xs ${
                       active ? 'text-amber-300' : 'text-slate-500'
                     }`}
                   >
@@ -767,7 +767,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
               <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-blue-700">
                 {attendanceSummary.totalActiveCheckIns}
               </p>
-              <p className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
+              <p className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
                 {attendanceSummary.totalRecords} registros en rango
               </p>
             </div>
@@ -776,7 +776,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
               <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
                 {attendanceSummary.totalWorkedHours.toFixed(1)} h
               </p>
-              <p className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
+              <p className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
                 {attendanceSummary.byWorker.length} técnicos en periodo
               </p>
             </div>
@@ -789,7 +789,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
               >
                 {attendanceSummary.outOfRadiusCount}
               </p>
-              <p className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
+              <p className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
                 {attendanceSummary.inSiteCount} en sitio · {attendanceSummary.manualCount} manual
               </p>
             </div>
@@ -802,7 +802,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
               >
                 {attendanceSummary.lateArrivalsCount}
               </p>
-              <p className="text-[11px] text-slate-500 mt-0.5 truncate">{attendanceRangeLabel}</p>
+              <p className="text-xs text-slate-500 mt-0.5 truncate">{attendanceRangeLabel}</p>
             </div>
           </div>
 
@@ -877,7 +877,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
                   <div key={w.userId || w.userName} className="px-4 py-3 flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-slate-900 truncate">{w.userName}</p>
-                      <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+                      <p className="text-xs text-slate-500 font-mono tabular-nums">
                         {w.checkInsCount} fichajes · {w.inSiteCount} en sitio
                         {w.outOfRadiusCount > 0 ? ` · ${w.outOfRadiusCount} fuera radio` : ''}
                       </p>
@@ -933,7 +933,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
                 <label className="block min-w-0">
-                  <span className="block text-[11px] font-medium text-slate-500 mb-1">Desde</span>
+                  <span className="block text-xs font-medium text-slate-500 mb-1">Desde</span>
                   <input
                     type="date"
                     value={attendanceFromDate}
@@ -944,7 +944,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
                 </label>
 
                 <label className="block min-w-0">
-                  <span className="block text-[11px] font-medium text-slate-500 mb-1">Hasta</span>
+                  <span className="block text-xs font-medium text-slate-500 mb-1">Hasta</span>
                   <input
                     type="date"
                     value={attendanceToDate}
@@ -955,7 +955,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
                 </label>
 
                 <label className="block min-w-0">
-                  <span className="block text-[11px] font-medium text-slate-500 mb-1">Estado GPS</span>
+                  <span className="block text-xs font-medium text-slate-500 mb-1">Estado GPS</span>
                   <select
                     value={attendanceGeoFilter}
                     onChange={(e) =>
@@ -972,7 +972,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
                 </label>
 
                 <label className="block min-w-0 sm:col-span-2">
-                  <span className="block text-[11px] font-medium text-slate-500 mb-1">
+                  <span className="block text-xs font-medium text-slate-500 mb-1">
                     Buscar técnico, sucursal u observación
                   </span>
                   <div className="relative">
@@ -1334,7 +1334,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
               <label className="block min-w-0">
-                <span className="block text-[11px] font-medium text-slate-500 mb-1">Módulo</span>
+                <span className="block text-xs font-medium text-slate-500 mb-1">Módulo</span>
                 <select
                   aria-label="Filtrar auditoría por módulo"
                   value={auditFilter}
@@ -1356,7 +1356,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
               </label>
 
               <label className="block min-w-0">
-                <span className="block text-[11px] font-medium text-slate-500 mb-1">Desde</span>
+                <span className="block text-xs font-medium text-slate-500 mb-1">Desde</span>
                 <input
                   type="date"
                   value={auditFromDate}
@@ -1367,7 +1367,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
               </label>
 
               <label className="block min-w-0">
-                <span className="block text-[11px] font-medium text-slate-500 mb-1">Hasta</span>
+                <span className="block text-xs font-medium text-slate-500 mb-1">Hasta</span>
                 <input
                   type="date"
                   value={auditToDate}
@@ -1378,7 +1378,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
               </label>
 
               <label className="block min-w-0 sm:col-span-2">
-                <span className="block text-[11px] font-medium text-slate-500 mb-1">
+                <span className="block text-xs font-medium text-slate-500 mb-1">
                   Buscar evento, actor o folio
                 </span>
                 <div className="relative">
@@ -1472,7 +1472,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={editingCrewId ? 'Editar cuadrilla' : 'Crear cuadrilla'}
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           <form
             onSubmit={handleCrewSubmit}
@@ -1592,7 +1592,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
                       <span className="min-w-0">
                         <span className="block font-medium text-slate-900">{op.displayName}</span>
                         {otherCrew && (
-                          <span className="block text-[11px] text-amber-700">
+                          <span className="block text-xs text-amber-700">
                             Actualmente en {otherCrew}
                           </span>
                         )}
@@ -1670,7 +1670,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
                   </button>
                 </div>
               )}
-              {crewSpecError && <p className="text-[11px] text-red-700">{crewSpecError}</p>}
+              {crewSpecError && <p className="text-xs text-red-700">{crewSpecError}</p>}
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2">
@@ -1834,7 +1834,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
                               <p className="text-xs font-bold text-emerald-700">
                                 {cm.efficiencyPercent}% efectividad
                               </p>
-                              <p className="text-[11px] text-slate-500">
+                              <p className="text-xs text-slate-500">
                                 {cm.completedCount} / {cm.assignedCount} OTs
                               </p>
                             </div>
@@ -1888,7 +1888,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
                               <p className="text-xs font-bold text-slate-900">
                                 {cli.slaCompletionPercent}% SLA
                               </p>
-                              <p className="text-[11px] text-slate-500">
+                              <p className="text-xs text-slate-500">
                                 {cli.completedOrders} / {cli.totalOrders} OTs
                               </p>
                             </div>
@@ -1914,9 +1914,9 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
               ? 'Vista imprimible de asistencia GPS'
               : 'Vista imprimible de auditoría'
           }
-          className="print-modal-backdrop fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-6 overflow-y-auto"
+          className="print-modal-backdrop fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-2 sm:p-6 overflow-y-auto"
         >
-          <div className="print-modal-shell w-full max-w-5xl max-h-[92vh] bg-white rounded-2xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden">
+          <div className="print-modal-shell w-full max-w-5xl max-h-[92vh] bg-white rounded-2xl border border-slate-200 shadow-[var(--shadow-modal)] flex flex-col overflow-hidden">
             <div className="no-print px-4 sm:px-5 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <p className="text-xs font-bold text-slate-900 truncate">
@@ -1924,7 +1924,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
                     ? 'Vista previa PDF · Asistencia GPS y horas trabajadas'
                     : 'Vista previa PDF · Bitácora inmutable de auditoría'}
                 </p>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-xs text-slate-500">
                   Descarga directa en .pdf o impresión directa desde el navegador.
                 </p>
               </div>
@@ -1964,7 +1964,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
               <div className="print-paper bg-white border border-slate-200 rounded-xl p-5 sm:p-7 space-y-5 text-slate-900">
                 <header className="border-b-2 border-slate-900 pb-4 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
                   <div>
-                    <p className="text-[11px] font-mono uppercase tracking-wider text-slate-500">
+                    <p className="text-xs font-mono uppercase tracking-wider text-slate-500">
                       {companyName} · VigiaOps
                     </p>
                     <h2 className="text-lg font-bold text-slate-900 mt-0.5">
@@ -1986,25 +1986,25 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
                   <>
                     <div className="print-avoid-break grid grid-cols-2 sm:grid-cols-4 gap-3">
                       <div className="border border-slate-200 rounded-lg p-3">
-                        <p className="text-[11px] text-slate-500">Fichajes en rango</p>
+                        <p className="text-xs text-slate-500">Fichajes en rango</p>
                         <p className="text-lg font-bold font-mono tabular-nums">
                           {attendanceSummary.totalRecords}
                         </p>
                       </div>
                       <div className="border border-slate-200 rounded-lg p-3">
-                        <p className="text-[11px] text-slate-500">Horas totales</p>
+                        <p className="text-xs text-slate-500">Horas totales</p>
                         <p className="text-lg font-bold font-mono tabular-nums">
                           {attendanceSummary.totalWorkedHours.toFixed(2)} h
                         </p>
                       </div>
                       <div className="border border-slate-200 rounded-lg p-3">
-                        <p className="text-[11px] text-slate-500">Fuera de radio GPS</p>
+                        <p className="text-xs text-slate-500">Fuera de radio GPS</p>
                         <p className="text-lg font-bold font-mono tabular-nums">
                           {attendanceSummary.outOfRadiusCount}
                         </p>
                       </div>
                       <div className="border border-slate-200 rounded-lg p-3">
-                        <p className="text-[11px] text-slate-500">Retrasos (&gt;10 min)</p>
+                        <p className="text-xs text-slate-500">Retrasos (&gt;10 min)</p>
                         <p className="text-lg font-bold font-mono tabular-nums">
                           {attendanceSummary.lateArrivalsCount}
                         </p>

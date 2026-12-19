@@ -277,7 +277,7 @@ export const TemplatesConfigTab: React.FC<TemplatesConfigTabProps> = ({
                   }`}
                 >
                   <span>{SERVICE_TYPE_LABELS[st]}</span>
-                  <span className="font-mono tabular-nums text-[11px] text-slate-500">
+                  <span className="font-mono tabular-nums text-xs text-slate-500">
                     {tpl?.items.length ?? 0}
                   </span>
                 </button>
@@ -296,7 +296,7 @@ export const TemplatesConfigTab: React.FC<TemplatesConfigTabProps> = ({
                   <p className="text-xs font-bold text-slate-900">
                     Exigencia de evidencia fotográfica en terreno
                   </p>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-xs text-slate-500">
                     {activeTemplate.photoMode === 'foto_por_item'
                       ? 'Obliga al técnico a adjuntar foto en cada punto para armar el collage del informe.'
                       : 'Solicita secuencia fotográfica general de Antes, Durante y Después del trabajo.'}
@@ -381,12 +381,12 @@ export const TemplatesConfigTab: React.FC<TemplatesConfigTabProps> = ({
                     }`}
                   >
                     <div className="flex items-start gap-2.5 min-w-0">
-                      <span className="font-mono tabular-nums text-[11px] font-semibold text-slate-400 w-6 shrink-0 pt-0.5">
+                      <span className="font-mono tabular-nums text-xs font-semibold text-slate-400 w-6 shrink-0 pt-0.5">
                         {String(idx + 1).padStart(2, '0')}
                       </span>
                       <div className="min-w-0">
                         <p className="font-medium text-slate-900">{item.label}</p>
-                        <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500 mt-0.5">
+                        <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500 mt-0.5">
                           {item.isCore ? (
                             <span className="inline-flex items-center gap-1 font-medium text-slate-700">
                               <Lock className="w-3 h-3 text-slate-500" aria-hidden="true" />
@@ -410,7 +410,7 @@ export const TemplatesConfigTab: React.FC<TemplatesConfigTabProps> = ({
                         <button
                           type="button"
                           onClick={() => handleToggleItem(item.id)}
-                          className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-medium whitespace-nowrap cursor-pointer ${
+                          className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-xs font-medium whitespace-nowrap cursor-pointer ${
                             item.active
                               ? 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                               : 'bg-slate-900 border-slate-900 text-white'
@@ -645,7 +645,7 @@ export const TemplatesConfigTab: React.FC<TemplatesConfigTabProps> = ({
                 >
                   <div className="min-w-0">
                     <p className="font-semibold text-slate-900">{field.label}</p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
+                    <p className="text-xs text-slate-500 mt-0.5">
                       {field.type === 'text'
                         ? 'Texto'
                         : field.type === 'number'
@@ -717,7 +717,7 @@ export const TemplatesConfigTab: React.FC<TemplatesConfigTabProps> = ({
         <div className="space-y-3">
           {customCategories.length > 0 && (
             <div className="space-y-1.5">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-blue-800">
+              <p className="text-xs font-bold uppercase tracking-wider text-blue-800">
                 Añadidas por administración ({customCategories.length})
               </p>
               <div className="flex flex-wrap gap-2">
@@ -742,7 +742,7 @@ export const TemplatesConfigTab: React.FC<TemplatesConfigTabProps> = ({
           )}
 
           <div className="space-y-1.5">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
               Catálogo base de operaciones ({ASSET_CATEGORY_OPTIONS.length})
             </p>
             <div className="flex flex-wrap gap-1.5">

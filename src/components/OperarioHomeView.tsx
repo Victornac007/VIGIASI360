@@ -9,6 +9,7 @@ import {
   CloudOff,
   FileText,
   Info,
+  Loader2,
   MapPin,
   Navigation,
   Phone,
@@ -694,7 +695,11 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
                       onClick={() => handleTriggerCheckIn(nextActiveOrder)}
                       className="min-h-[48px] px-4 py-3 bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-2 cursor-pointer"
                     >
-                      <MapPin className="w-4 h-4" aria-hidden="true" />
+                      {locatingOrderId === nextActiveOrder.id ? (
+                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <MapPin className="w-4 h-4" aria-hidden="true" />
+                      )}
                       {locatingOrderId === nextActiveOrder.id
                         ? 'Validando GPS...'
                         : isOnline
@@ -815,20 +820,20 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
                       <p className="text-xs text-slate-600">{site?.name ?? 'Sede'}</p>
                       <div className="flex flex-wrap items-center gap-1.5 mt-1">
                         {formatWorkshopAndStoreTimes(order) && (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-blue-800 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-lg">
+                          <span className="inline-flex items-center gap-1 text-xs font-mono font-semibold text-blue-800 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-lg">
                             <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
                             {formatWorkshopAndStoreTimes(order)}
                           </span>
                         )}
                         {openLog && (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-lg">
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-lg">
                             <CheckCircle2 className="w-3 h-3 shrink-0" aria-hidden="true" />
                             En sitio desde {openLog.checkInTime}
                           </span>
                         )}
                       </div>
                       {site?.accessNotes && order.status !== 'Completada' && (
-                        <p className="text-[11px] text-slate-600 mt-1 line-clamp-2">
+                        <p className="text-xs text-slate-600 mt-1 line-clamp-2">
                           <strong className="text-slate-800">Acceso:</strong> {site.accessNotes}
                         </p>
                       )}
@@ -1011,9 +1016,12 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
                           type="button"
                           disabled={locatingOrderId === order.id}
                           onClick={() => handleTriggerCheckIn(order)}
-                          className="min-h-[44px] px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl whitespace-nowrap"
+                          className="min-h-[44px] px-3.5 py-2 bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs font-semibold rounded-xl whitespace-nowrap inline-flex items-center justify-center gap-1.5"
                         >
-                          Fichar llegada
+                          {locatingOrderId === order.id && (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                          )}
+                          {locatingOrderId === order.id ? 'Validando GPS...' : 'Fichar llegada'}
                         </button>
                       ))}
 
@@ -1137,7 +1145,7 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
                   <h4 className="text-sm font-bold text-slate-900 truncate">
                     Herramientas temporales en obra ({custodySummary.allPending.length})
                   </h4>
-                  <p className="text-[11px] text-slate-500 truncate">
+                  <p className="text-xs text-slate-500 truncate">
                     {crew ? `A cargo de ${crew.name}` : 'Asignadas por orden de trabajo'}
                   </p>
                 </div>
@@ -1169,7 +1177,7 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
                   <div key={item.tool.id} className="p-3.5 bg-white space-y-2.5">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500 font-mono">
+                        <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500 font-mono">
                           <span className="font-semibold text-slate-800">{item.tool.qrCode}</span>
                           {item.linkedOrderCode && (
                             <>
@@ -1182,11 +1190,11 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
                         </div>
                         <p className="text-xs font-bold text-slate-900">{item.tool.name}</p>
                         {item.tool.assignedSiteName && (
-                          <p className="text-[11px] text-slate-600">{item.tool.assignedSiteName}</p>
+                          <p className="text-xs text-slate-600">{item.tool.assignedSiteName}</p>
                         )}
                       </div>
                       <span
-                        className={`text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+                        className={`text-xs font-semibold whitespace-nowrap shrink-0 ${
                           item.linkedOrderCompleted
                             ? 'text-red-700'
                             : item.isOverdue
@@ -1254,7 +1262,7 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
                   <h4 className="text-sm font-bold text-slate-900 truncate">
                     Mi inventario fijo a cargo ({fixedKitSummary.distinctItems})
                   </h4>
-                  <p className="text-[11px] text-slate-500 truncate">
+                  <p className="text-xs text-slate-500 truncate">
                     Dotación permanente asignada por administración ({fixedKitSummary.totalUnits} und)
                   </p>
                 </div>
@@ -1278,7 +1286,7 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
                     className="p-3.5 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
                   >
                     <div className="min-w-0 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500">
+                      <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
                         {item.code && (
                           <span className="font-mono font-semibold text-slate-800">
                             {item.code}
@@ -1291,12 +1299,12 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
                         </span>
                       </div>
                       <p className="text-xs font-bold text-slate-900">{item.name}</p>
-                      {item.notes && <p className="text-[11px] text-slate-500">{item.notes}</p>}
+                      {item.notes && <p className="text-xs text-slate-500">{item.notes}</p>}
                     </div>
 
                     <div className="flex items-center justify-between sm:flex-col sm:items-end gap-1.5 shrink-0">
                       <span
-                        className={`text-[11px] font-semibold whitespace-nowrap ${
+                        className={`text-xs font-semibold whitespace-nowrap ${
                           item.condition === 'Reposición Requerida'
                             ? 'text-red-700'
                             : item.condition === 'Desgaste'
@@ -1313,7 +1321,7 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
                             setIssueItem(item);
                             setIssueNote('');
                           }}
-                          className="text-[11px] font-medium text-blue-700 hover:text-blue-800 cursor-pointer whitespace-nowrap"
+                          className="text-xs font-medium text-blue-700 hover:text-blue-800 cursor-pointer whitespace-nowrap"
                         >
                           Reportar novedad
                         </button>
@@ -1333,7 +1341,7 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Registrar foto de avance"
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           <form
             onSubmit={handlePhotoSubmit}
@@ -1411,7 +1419,7 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Reportar gasto de campo"
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           <form
             onSubmit={handleExpenseSubmit}
@@ -1558,7 +1566,7 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="operario-pending-tools-title"
-          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
           onClick={() => setPendingToolsAlert(null)}
         >
           <div
@@ -1598,13 +1606,13 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
                   <div key={item.tool.id} className="p-3.5 bg-white space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="text-[11px] font-mono text-slate-500">
+                        <p className="text-xs font-mono text-slate-500">
                           {item.tool.qrCode}
                           {item.isForTargetOrder ? ' · Asignada a esta obra' : ' · Custodia de cuadrilla'}
                         </p>
                         <p className="text-xs font-bold text-slate-900">{item.tool.name}</p>
                       </div>
-                      <span className="text-[11px] font-semibold text-amber-700 whitespace-nowrap">
+                      <span className="text-xs font-semibold text-amber-700 whitespace-nowrap">
                         {item.alertReason}
                       </span>
                     </div>
@@ -1687,7 +1695,7 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Reportar novedad de inventario fijo"
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={() => setIssueItem(null)}
         >
           <form

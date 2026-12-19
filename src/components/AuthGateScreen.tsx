@@ -89,7 +89,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
   // 1. Loading & Account / Company Suspension States
   if (mode === 'loading' || mode === 'suspended' || mode === 'company_suspended') {
     return (
-      <div className="min-h-screen bg-[#F6F7F9] flex flex-col items-center justify-center p-4 sm:p-6">
+      <div className="min-h-screen bg-canvas flex flex-col items-center justify-center p-4 sm:p-6">
         <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
@@ -178,7 +178,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
   // 2. Mandatory Welcome Login Filter (Unauthenticated)
   if (mode === 'login') {
     return (
-      <div className="min-h-screen bg-[#F6F7F9] text-slate-900 flex flex-col">
+      <div className="min-h-screen bg-canvas text-slate-900 flex flex-col">
         {/* Clean Minimal Top Bar */}
         <header className="w-full border-b border-slate-200 bg-white">
           <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
@@ -396,7 +396,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
   const hasPrivateAccess = accessibleCompanies.some((c) => !isPublicDemoCompany(c));
 
   return (
-    <div className="min-h-screen bg-[#F6F7F9] text-slate-900 flex flex-col">
+    <div className="min-h-screen bg-canvas text-slate-900 flex flex-col">
       {/* Top Bar with Authenticated User Identity & Sign Out */}
       <header className="w-full border-b border-slate-200 bg-white">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
@@ -415,7 +415,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                 <p className="text-xs font-semibold text-slate-900 truncate">
                   {userProfile.displayName}
                 </p>
-                <p className="text-[11px] text-slate-500 truncate">
+                <p className="text-xs text-slate-500 truncate">
                   {userProfile.email}
                   {userProfile.status === 'activo' ? ` · ${ROLE_LABELS[userProfile.role]}` : ' · Acceso DEMO'}
                 </p>
@@ -517,7 +517,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
 
                   <div className="pt-3 border-t border-slate-100 grid grid-cols-2 gap-3 text-xs">
                     <div>
-                      <span className="text-slate-400 block text-[11px]">Tipo de acceso</span>
+                      <span className="text-slate-400 block text-xs">Tipo de acceso</span>
                       <span className="font-medium text-slate-800">
                         {isDemo
                           ? 'Abierto a cuentas verificadas'
@@ -527,7 +527,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-400 block text-[11px]">Zona horaria</span>
+                      <span className="text-slate-400 block text-xs">Zona horaria</span>
                       <span className="font-mono text-slate-700">{company.timezone}</span>
                     </div>
                   </div>

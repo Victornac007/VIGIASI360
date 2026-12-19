@@ -231,7 +231,7 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
         role="dialog"
         aria-modal="true"
         aria-labelledby="quick-create-activity-title"
-        className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+        className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
       >
         <div className="bg-white w-full sm:max-w-2xl max-h-[92vh] rounded-t-3xl sm:rounded-2xl border border-slate-200 flex flex-col overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
@@ -296,7 +296,7 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
                   <span className="text-xs font-bold text-slate-700 flex items-center justify-between gap-1">
                     <span>3. N° Orden de Trabajo (OT)</span>
                     {isAutoSuggestedOt && otFolioInput.trim() && (
-                      <span className="text-[10px] font-semibold text-blue-700 inline-flex items-center gap-0.5">
+                      <span className="text-xs font-semibold text-blue-700 inline-flex items-center gap-0.5">
                         <Sparkles className="w-3 h-3" aria-hidden="true" />
                         Sugerida
                       </span>
@@ -319,11 +319,11 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
                   />
                 </label>
                 {isAutoSuggestedOt && otFolioInput.trim() ? (
-                  <p className="mt-1 text-[11px] text-blue-700 leading-tight">
+                  <p className="mt-1 text-xs text-blue-700 leading-tight">
                     Provisoria: se elimina sola al adjuntar el PDF de la OT.
                   </p>
                 ) : otAutoClearedNotice && otPdf && !otFolioInput.trim() ? (
-                  <p className="mt-1 text-[11px] font-medium text-emerald-700 leading-tight">
+                  <p className="mt-1 text-xs font-medium text-emerald-700 leading-tight">
                     OT sugerida eliminada automáticamente al adjuntar el PDF de la OT.
                   </p>
                 ) : !otFolioInput.trim() && !otPdf ? (
@@ -334,7 +334,7 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
                       setIsAutoSuggestedOt(true);
                       setOtAutoClearedNotice(false);
                     }}
-                    className="mt-1 text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer"
+                    className="mt-1 text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
                   >
                     Sugerir OT N° {suggestedOtFolio}
                   </button>
@@ -420,7 +420,7 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
                     aria-label="Hora de taller"
                     className="mt-1 w-full min-h-[42px] px-3 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-xl text-slate-900"
                   />
-                  <span className="mt-0.5 block text-[11px] text-slate-500">
+                  <span className="mt-0.5 block text-xs text-slate-500">
                     Hora en que los técnicos deben llegar al taller.
                   </span>
                 </label>
@@ -434,7 +434,7 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
                     aria-label="Hora en tienda"
                     className="mt-1 w-full min-h-[42px] px-3 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-xl text-slate-900"
                   />
-                  <span className="mt-0.5 block text-[11px] text-slate-500">
+                  <span className="mt-0.5 block text-xs text-slate-500">
                     Hora en que el equipo debe presentarse en la tienda.
                   </span>
                 </label>

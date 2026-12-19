@@ -38,11 +38,11 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={`Vista imprimible · ${title}`}
-      className="print-modal-backdrop fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-6 overflow-y-auto"
+      className="print-modal-backdrop fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-2 sm:p-6 overflow-y-auto"
       onClick={onClose}
     >
       <div
-        className={`print-modal-shell w-full ${maxWidthClass} max-h-[92vh] bg-white rounded-2xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden`}
+        className={`print-modal-shell w-full ${maxWidthClass} max-h-[92vh] bg-white rounded-2xl border border-slate-200 shadow-[var(--shadow-modal)] flex flex-col overflow-hidden`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Screen Toolbar (hidden when printing) */}

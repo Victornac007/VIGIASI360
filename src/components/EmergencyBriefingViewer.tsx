@@ -114,7 +114,7 @@ export const EmergencyBriefingViewer: React.FC<EmergencyBriefingViewerProps> = (
                     ) : (
                       <Camera className="w-6 h-6 text-sky-300" aria-hidden="true" />
                     )}
-                    <span className="text-[10px] truncate max-w-full">{item.fileName}</span>
+                    <span className="text-xs truncate max-w-full">{item.fileName}</span>
                   </div>
                 )}
 
@@ -126,7 +126,7 @@ export const EmergencyBriefingViewer: React.FC<EmergencyBriefingViewerProps> = (
                   </span>
                 )}
 
-                <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-slate-950/80 text-white text-[10px] font-bold inline-flex items-center gap-1">
+                <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-slate-950/80 text-white text-xs font-bold inline-flex items-center gap-1">
                   {item.kind === 'video' ? (
                     <>
                       <Film className="w-2.5 h-2.5 text-rose-300" aria-hidden="true" />
@@ -143,7 +143,7 @@ export const EmergencyBriefingViewer: React.FC<EmergencyBriefingViewerProps> = (
 
               <div className="px-2.5 py-2">
                 <p
-                  className={`text-[11px] font-semibold leading-snug line-clamp-2 ${
+                  className={`text-xs font-semibold leading-snug line-clamp-2 ${
                     darkSurface ? 'text-slate-100' : 'text-slate-800'
                   }`}
                 >
@@ -177,7 +177,7 @@ export const EmergencyBriefingViewer: React.FC<EmergencyBriefingViewerProps> = (
             </span>
           </div>
           <span
-            className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+            className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
               isDark
                 ? 'bg-rose-500/30 text-rose-100 border border-rose-400/40'
                 : 'bg-white text-rose-800 border border-rose-200'
@@ -237,7 +237,7 @@ export const EmergencyBriefingViewer: React.FC<EmergencyBriefingViewerProps> = (
                         <Film className="w-5 h-5 text-rose-300" aria-hidden="true" />
                       )}
                       {item.kind === 'video' && (
-                        <span className="absolute inset-0 bg-slate-950/40 flex items-center justify-center">
+                        <span className="absolute inset-0 bg-slate-950/55 flex items-center justify-center">
                           <Play className="w-4 h-4 text-white fill-current" aria-hidden="true" />
                         </span>
                       )}
@@ -273,7 +273,7 @@ export const EmergencyBriefingViewer: React.FC<EmergencyBriefingViewerProps> = (
           role="dialog"
           aria-modal="true"
           aria-label={`Evidencia de emergencia ${orderCode}`}
-          className="fixed inset-0 z-[65] bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-[65] bg-slate-950/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           <div className="bg-white w-full sm:max-w-2xl max-h-[90vh] rounded-t-3xl sm:rounded-2xl border border-slate-200 flex flex-col overflow-hidden text-slate-900">
             <div className="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-3 bg-rose-50/70">

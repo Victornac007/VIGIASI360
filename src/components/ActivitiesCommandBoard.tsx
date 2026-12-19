@@ -1,9 +1,11 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   CalendarPlus,
   ChevronDown,
   ChevronUp,
   ClipboardCheck,
+  Clock,
   Download,
   Eye,
   FileCheck2,
@@ -635,19 +637,20 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
           >
             {(
               [
-                { id: 'activas', label: `Activas (${stats.activasTotales})` },
-                { id: 'por_programar', label: `Por programar (${stats.porProgramar})` },
-                { id: 'programadas', label: `Programadas (${stats.programadasActivas})` },
-                { id: 'sin_oc', label: `Sin OC (${stats.sinOcActivas})` },
+                { id: 'activas', label: `Activas (${stats.activasTotales})`, warn: false },
+                { id: 'por_programar', label: `Por programar (${stats.porProgramar})`, warn: false },
+                { id: 'programadas', label: `Programadas (${stats.programadasActivas})`, warn: false },
+                { id: 'sin_oc', label: `Sin OC (${stats.sinOcActivas})`, warn: false },
                 ...(permitSummary.atRiskCount > 0
                   ? [
                       {
                         id: 'permisos_riesgo' as const,
-                        label: `⚠️ Permisos en riesgo (${permitSummary.atRiskCount})`,
+                        label: `Permisos en riesgo (${permitSummary.atRiskCount})`,
+                        warn: true,
                       },
                     ]
                   : []),
-                { id: 'completadas', label: `Completadas (${stats.completadas})` },
+                { id: 'completadas', label: `Completadas (${stats.completadas})`, warn: false },
               ] as const
             ).map((tab) => (
               <button
@@ -656,12 +659,15 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
                 role="tab"
                 aria-selected={filter === tab.id}
                 onClick={() => setFilter(tab.id)}
-                className={`min-h-[40px] px-3.5 py-1.5 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[40px] px-3.5 py-1.5 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer ${
                   filter === tab.id
                     ? 'bg-white text-slate-900 shadow-xs'
+                    : tab.warn
+                    ? 'text-amber-800 hover:text-amber-950'
                     : 'text-slate-700 hover:text-slate-900'
                 }`}
               >
+                {tab.warn && <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
                 {tab.label}
               </button>
             ))}
@@ -778,22 +784,25 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
                           if (wo.status === 'Completada') return null;
                           if (pe.status === 'vencido') {
                             return (
-                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-800">
-                                🚨 Vencido
+                              <span className="inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800">
+                                <ShieldAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                Vencido
                               </span>
                             );
                           }
                           if (pe.status === 'vence_hoy') {
                             return (
-                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-orange-100 text-orange-950">
-                                ⚠️ Vence Hoy
+                              <span className="inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-md bg-orange-100 text-orange-950">
+                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                Vence hoy
                               </span>
                             );
                           }
                           if (pe.status === 'por_vencer_urgente') {
                             return (
-                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">
-                                ⏳ Vence en {pe.daysRemaining}d
+                              <span className="inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-md bg-amber-100 text-amber-900">
+                                <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                Vence en {pe.daysRemaining}d
                               </span>
                             );
                           }
@@ -813,7 +822,7 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
                         {wo.title}
                       </p>
                       {hasEmergencyBriefing(wo) && (
-                        <p className="text-[11px] font-bold text-rose-700 truncate">
+                        <p className="text-xs font-bold text-rose-700 truncate">
                           {summarizeEmergencyBriefing(wo.emergencyBriefing).badgeText}
                         </p>
                       )}
@@ -868,7 +877,7 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
                           {wo.otFolio ? `OT N° ${wo.otFolio}` : wo.code}
                         </span>
                         {wo.otFolio && wo.isAutoSuggestedOtFolio && (
-                          <span className="ml-1.5 text-[10px] font-semibold text-blue-700">
+                          <span className="ml-1.5 text-xs font-semibold text-blue-700">
                             (sugerida)
                           </span>
                         )}
@@ -905,7 +914,7 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
                         </p>
                       )}
                       {formatWorkshopAndStoreTimes(wo) && (
-                        <p className="text-[11px] font-mono font-semibold text-blue-800 truncate">
+                        <p className="text-xs font-mono font-semibold text-blue-800 truncate">
                           {formatWorkshopAndStoreTimes(wo)}
                         </p>
                       )}
@@ -1071,11 +1080,11 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
                                 return (
                                   <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                                     <span
-                                      className={`text-[10px] px-2 py-0.5 rounded-full border ${pe.badgeClass}`}
+                                      className={`text-xs px-2 py-0.5 rounded-full border ${pe.badgeClass}`}
                                     >
                                       {pe.badgeLabel}
                                     </span>
-                                    <span className="text-[11px] text-slate-600 font-mono">
+                                    <span className="text-xs text-slate-600 font-mono">
                                       (Vence: {pe.validUntil})
                                     </span>
                                     {pe.requiresPriorityEscalation &&
@@ -1087,7 +1096,7 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
                                             e.stopPropagation();
                                             onUpdateWorkOrder({ ...wo, priority: 'Urgente' });
                                           }}
-                                          className="px-2 py-0.5 text-[10px] font-bold bg-rose-600 text-white rounded hover:bg-rose-700 cursor-pointer inline-flex items-center gap-1"
+                                          className="px-2 py-0.5 text-xs font-bold bg-rose-600 text-white rounded hover:bg-rose-700 cursor-pointer inline-flex items-center gap-1"
                                         >
                                           <Zap className="w-2.5 h-2.5" />
                                           Elevar a Urgente
@@ -1100,7 +1109,7 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
                                           e.stopPropagation();
                                           onOpenPermitsControl();
                                         }}
-                                        className="px-2 py-0.5 text-[10px] font-semibold bg-blue-50 text-blue-700 rounded hover:bg-blue-100 border border-blue-200 cursor-pointer"
+                                        className="px-2 py-0.5 text-xs font-semibold bg-blue-50 text-blue-700 rounded hover:bg-blue-100 border border-blue-200 cursor-pointer"
                                       >
                                         Gestionar / Prórroga
                                       </button>

@@ -552,7 +552,7 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
                   />
                 </div>
                 <p
-                  className={`text-[11px] mt-1 tabular-nums ${
+                  className={`text-xs mt-1 tabular-nums ${
                     active
                       ? 'text-slate-300'
                       : siteAssets.length === 0
@@ -648,7 +648,7 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
                 <div className="flex gap-4">
                   <div className="shrink-0 flex flex-col items-center gap-1.5">
                     <QrCodeMatrix value={asset.qrCode} size={74} />
-                    <span className="font-mono text-[10px] font-semibold text-slate-700">
+                    <span className="font-mono text-xs font-semibold text-slate-700">
                       {asset.qrCode}
                     </span>
                   </div>
@@ -674,12 +674,12 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
                       Ubicación en tienda: {asset.zoneInsideStore}
                     </p>
                     {asset.shutterSpecs && (
-                      <p className="text-[11px] font-medium text-blue-800 mt-1 font-mono">
+                      <p className="text-xs font-medium text-blue-800 mt-1 font-mono">
                         {formatCurtainSpecsSummary(asset.shutterSpecs)}
                       </p>
                     )}
 
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 mt-2 font-mono tabular-nums">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 mt-2 font-mono tabular-nums">
                       <span>Últ. rev: {asset.lastInspectionDate}</span>
                       <span aria-hidden="true">/</span>
                       <span>Próx. rev: {asset.nextInspectionDate}</span>
@@ -734,7 +734,7 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="asset-detail-title"
-          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           <div className="bg-white w-full sm:max-w-2xl max-h-[92vh] rounded-t-3xl sm:rounded-2xl border border-slate-200 flex flex-col overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-3">
@@ -945,13 +945,13 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
                   ) : selectedAssetObj.asset.shutterSpecs ? (
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
                       <div className="bg-white border border-slate-200 rounded-xl p-2.5">
-                        <span className="block text-[11px] text-slate-500">Modalidad</span>
+                        <span className="block text-xs text-slate-500">Modalidad</span>
                         <span className="font-semibold text-slate-900">
                           {selectedAssetObj.asset.shutterSpecs.operationMode}
                         </span>
                       </div>
                       <div className="bg-white border border-slate-200 rounded-xl p-2.5">
-                        <span className="block text-[11px] text-slate-500">Medidas (mm)</span>
+                        <span className="block text-xs text-slate-500">Medidas (mm)</span>
                         <span className="font-mono font-semibold text-slate-900 tabular-nums">
                           {selectedAssetObj.asset.shutterSpecs.widthMm &&
                           selectedAssetObj.asset.shutterSpecs.heightMm
@@ -960,7 +960,7 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
                         </span>
                       </div>
                       <div className="bg-white border border-slate-200 rounded-xl p-2.5">
-                        <span className="block text-[11px] text-slate-500">Motor / Capacidad</span>
+                        <span className="block text-xs text-slate-500">Motor / Capacidad</span>
                         <span className="font-semibold text-slate-900">
                           {selectedAssetObj.asset.shutterSpecs.motorType || '—'}
                           {selectedAssetObj.asset.shutterSpecs.motorCapacityKg
@@ -969,7 +969,7 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
                         </span>
                       </div>
                       <div className="bg-white border border-slate-200 rounded-xl p-2.5">
-                        <span className="block text-[11px] text-slate-500">Eje / Resortes</span>
+                        <span className="block text-xs text-slate-500">Eje / Resortes</span>
                         <span className="font-semibold text-slate-900">
                           {selectedAssetObj.asset.shutterSpecs.axleType || '—'}
                           {selectedAssetObj.asset.shutterSpecs.springCount
@@ -978,13 +978,13 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
                         </span>
                       </div>
                       <div className="bg-white border border-slate-200 rounded-xl p-2.5">
-                        <span className="block text-[11px] text-slate-500">Perfil guías</span>
+                        <span className="block text-xs text-slate-500">Perfil guías</span>
                         <span className="font-semibold text-slate-900">
                           {selectedAssetObj.asset.shutterSpecs.guideProfile || '—'}
                         </span>
                       </div>
                       <div className="bg-white border border-slate-200 rounded-xl p-2.5">
-                        <span className="block text-[11px] text-slate-500">Tipo de lámina</span>
+                        <span className="block text-xs text-slate-500">Tipo de lámina</span>
                         <span className="font-semibold text-slate-900">
                           {selectedAssetObj.asset.shutterSpecs.slatType || '—'}
                         </span>
@@ -1129,7 +1129,7 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="add-asset-title"
-          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           <div className="bg-white w-full sm:max-w-lg max-h-[90vh] rounded-t-3xl sm:rounded-2xl border border-slate-200 flex flex-col overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">

@@ -231,7 +231,7 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="qr-camera-scanner-title"
@@ -285,7 +285,7 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
                   <div className="w-44 h-44 rounded-2xl border-2 border-emerald-400/90 shadow-[0_0_0_9999px_rgba(15,23,42,0.45)]" />
                 </div>
                 <div className="absolute bottom-3 inset-x-3 flex items-center justify-between gap-2">
-                  <span className="px-2.5 py-1 rounded-lg bg-slate-900/80 text-white text-[11px] font-medium">
+                  <span className="px-2.5 py-1 rounded-lg bg-slate-900/80 text-white text-xs font-medium">
                     Apunta a la etiqueta QR de la cortina
                   </span>
                   <button
@@ -389,7 +389,7 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
           {/* Quick-select codes */}
           {quickOptions.length > 0 && (
             <div className="space-y-1.5 pt-1 border-t border-slate-100">
-              <p className="text-[11px] font-medium text-slate-500">
+              <p className="text-xs font-medium text-slate-500">
                 Etiquetas registradas (selección rápida):
               </p>
               <div className="flex flex-wrap gap-1.5">
@@ -398,7 +398,7 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
                     key={opt.code}
                     type="button"
                     onClick={() => handleResolvedCode(opt.code)}
-                    className="min-h-[34px] px-2.5 py-1 bg-slate-100 hover:bg-blue-50 hover:text-blue-800 border border-transparent hover:border-blue-200 text-slate-700 font-mono text-[11px] rounded-lg transition-colors cursor-pointer text-left"
+                    className="min-h-[34px] px-2.5 py-1 bg-slate-100 hover:bg-blue-50 hover:text-blue-800 border border-transparent hover:border-blue-200 text-slate-700 font-mono text-xs rounded-lg transition-colors cursor-pointer text-left"
                     title={opt.sublabel ? `${opt.label} · ${opt.sublabel}` : opt.label}
                   >
                     <span className="font-bold">{opt.code}</span>

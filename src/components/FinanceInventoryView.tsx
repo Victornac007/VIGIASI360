@@ -695,7 +695,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                     <Package className="w-4 h-4 shrink-0" aria-hidden="true" />
                     <span>Inventario y Compras</span>
                     {summary.lowStockCount > 0 && (
-                      <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-red-600 text-white font-mono text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
+                      <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-red-600 text-white font-mono text-xs font-bold inline-flex items-center justify-center tabular-nums">
                         {summary.lowStockCount}
                       </span>
                     )}
@@ -1031,7 +1031,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                 <p className="text-base sm:text-lg font-bold text-slate-900 font-mono tabular-nums mt-0.5">
                   {fmtMoney(profitability.summary.totalRevenueNet)}
                 </p>
-                <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
                   {profitability.summary.billedOrdersCount} facturadas ({fmtMoney(profitability.summary.billedRevenueNet)})
                 </p>
               </div>
@@ -1040,7 +1040,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                 <p className="text-base sm:text-lg font-bold text-slate-900 font-mono tabular-nums mt-0.5">
                   {fmtMoney(profitability.summary.totalLaborCost + profitability.summary.totalPartsCost)}
                 </p>
-                <p className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
+                <p className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
                   MO {fmtMoney(profitability.summary.totalLaborCost)} · Rep.{' '}
                   {fmtMoney(profitability.summary.totalPartsCost)}
                 </p>
@@ -1050,7 +1050,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                 <p className="text-base sm:text-lg font-bold text-amber-700 font-mono tabular-nums mt-0.5">
                   {fmtMoney(profitability.summary.totalDirectExpenses)}
                 </p>
-                <p className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
+                <p className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
                   {profitability.summary.unassignedExpenses > 0
                     ? `Sin OT asignada: ${fmtMoney(profitability.summary.unassignedExpenses)}`
                     : '100% imputados a OT'}
@@ -1065,7 +1065,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                 >
                   {fmtMoney(profitability.summary.totalMargin)}
                 </p>
-                <p className="text-[11px] text-slate-600 mt-0.5 font-mono tabular-nums">
+                <p className="text-xs text-slate-600 mt-0.5 font-mono tabular-nums">
                   {profitability.summary.avgMarginPercent}% margen promedio ·{' '}
                   {profitability.summary.lowMarginCount} en alerta
                 </p>
@@ -1166,7 +1166,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
 
                       <div className="flex flex-wrap sm:flex-nowrap items-center justify-between lg:justify-end gap-4 shrink-0">
                         <div className="text-left lg:text-right">
-                          <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+                          <p className="text-xs text-slate-500 font-mono tabular-nums">
                             Neto: {fmtMoney(row.revenueNet)}
                           </p>
                           <p
@@ -1181,7 +1181,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                             {fmtMoney(row.grossMargin)} ({row.marginPercent}%)
                           </p>
                           <p
-                            className={`text-[11px] font-semibold inline-flex items-center gap-1 ${
+                            className={`text-xs font-semibold inline-flex items-center gap-1 ${
                               isNegative
                                 ? 'text-red-700'
                                 : isLowMargin
@@ -1286,7 +1286,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
 
                   <div className="flex flex-wrap sm:flex-nowrap items-center justify-between lg:justify-end gap-4 shrink-0">
                     <div className="text-left lg:text-right">
-                      <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+                      <p className="text-xs text-slate-500 font-mono tabular-nums">
                         Neto {fmtMoney(totals.subtotal)} + IVA ({Math.round(inv.taxRate * 100)}%){' '}
                         {fmtMoney(totals.tax)}
                       </p>
@@ -1423,7 +1423,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                       {fmtMoney(part.quantity * part.unitCost)}
                     </p>
                     {part.lastConsumption && (
-                      <p className="text-[11px] text-blue-800 mt-0.5 font-mono tabular-nums">
+                      <p className="text-xs text-blue-800 mt-0.5 font-mono tabular-nums">
                         Último consumo en obra: OT N° {part.lastConsumption.otFolio} (-
                         {part.lastConsumption.quantity} {part.unit}) · {part.lastConsumption.date} ·{' '}
                         {part.lastConsumption.technician}
@@ -1449,7 +1449,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                       >
                         {part.quantity}
                       </p>
-                      <p className="text-[11px] text-slate-500">{part.unit}</p>
+                      <p className="text-xs text-slate-500">{part.unit}</p>
                     </div>
                     <button
                       type="button"
@@ -1646,25 +1646,25 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
 
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="border border-slate-200 rounded-xl p-3 bg-slate-50/70">
-                <p className="text-[11px] font-medium text-slate-500">Movimientos</p>
+                <p className="text-xs font-medium text-slate-500">Movimientos</p>
                 <p className="text-lg font-bold text-slate-900 font-mono tabular-nums mt-0.5">
                   {filteredKardexMovements.length}
                 </p>
               </div>
               <div className="border border-slate-200 rounded-xl p-3 bg-slate-50/70">
-                <p className="text-[11px] font-medium text-slate-500">Entradas (+)</p>
+                <p className="text-xs font-medium text-slate-500">Entradas (+)</p>
                 <p className="text-lg font-bold text-emerald-700 font-mono tabular-nums mt-0.5">
                   +{kardexTotals.entries} und
                 </p>
               </div>
               <div className="border border-slate-200 rounded-xl p-3 bg-slate-50/70">
-                <p className="text-[11px] font-medium text-slate-500">Salidas (-)</p>
+                <p className="text-xs font-medium text-slate-500">Salidas (-)</p>
                 <p className="text-lg font-bold text-red-700 font-mono tabular-nums mt-0.5">
                   -{kardexTotals.exits} und
                 </p>
               </div>
               <div className="border border-slate-200 rounded-xl p-3 bg-slate-50/70">
-                <p className="text-[11px] font-medium text-slate-500">Volumen valorizado</p>
+                <p className="text-xs font-medium text-slate-500">Volumen valorizado</p>
                 <p className="text-lg font-bold text-slate-900 font-mono tabular-nums mt-0.5">
                   {fmtMoney(kardexTotals.totalValue)}
                 </p>
@@ -1680,7 +1680,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                 <div className="hidden md:block overflow-x-auto border border-slate-200 rounded-xl">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
-                      <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                      <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold uppercase tracking-wider text-slate-500">
                         <th className="py-2.5 pl-4 pr-2">Fecha</th>
                         <th className="py-2.5 px-2">Tipo</th>
                         <th className="py-2.5 px-2">SKU / Repuesto</th>
@@ -1702,7 +1702,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                           </td>
                           <td className="py-2.5 px-2">
                             <p className="font-mono font-semibold text-slate-900">{m.sku}</p>
-                            <p className="text-[11px] text-slate-600">{m.partName}</p>
+                            <p className="text-xs text-slate-600">{m.partName}</p>
                           </td>
                           <td
                             className={`py-2.5 px-2 text-right font-mono font-bold tabular-nums whitespace-nowrap ${
@@ -1722,7 +1722,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                           </td>
                           <td className="py-2.5 pl-2 pr-4">
                             <p className="font-medium text-slate-900">{m.technicianName}</p>
-                            {m.notes && <p className="text-[11px] text-slate-500">{m.notes}</p>}
+                            {m.notes && <p className="text-xs text-slate-500">{m.notes}</p>}
                           </td>
                         </tr>
                       ))}
@@ -1752,7 +1752,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                         {m.otFolio ? `OT N° ${m.otFolio}` : m.purchaseOrderNumber || m.workOrderCode || 'Bodega'} ·{' '}
                         {m.technicianName}
                       </p>
-                      {m.notes && <p className="text-[11px] text-slate-500">{m.notes}</p>}
+                      {m.notes && <p className="text-xs text-slate-500">{m.notes}</p>}
                     </div>
                   ))}
                 </div>
@@ -1768,7 +1768,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="new-inv-title"
-          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl border border-slate-200 overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
@@ -1866,7 +1866,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="new-exp-title"
-          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl border border-slate-200 overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
@@ -2001,7 +2001,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="new-part-title"
-          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl border border-slate-200 overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
@@ -2118,25 +2118,25 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
         >
           <div className="print-avoid-break grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="border border-slate-200 rounded-lg p-3">
-              <p className="text-[11px] text-slate-500">Ingreso neto cartera</p>
+              <p className="text-xs text-slate-500">Ingreso neto cartera</p>
               <p className="text-base font-bold font-mono tabular-nums">
                 {fmtMoney(profitability.summary.totalRevenueNet)}
               </p>
             </div>
             <div className="border border-slate-200 rounded-lg p-3">
-              <p className="text-[11px] text-slate-500">Mano de obra + Repuestos</p>
+              <p className="text-xs text-slate-500">Mano de obra + Repuestos</p>
               <p className="text-base font-bold font-mono tabular-nums">
                 {fmtMoney(profitability.summary.totalLaborCost + profitability.summary.totalPartsCost)}
               </p>
             </div>
             <div className="border border-slate-200 rounded-lg p-3">
-              <p className="text-[11px] text-slate-500">Gastos aprobados</p>
+              <p className="text-xs text-slate-500">Gastos aprobados</p>
               <p className="text-base font-bold font-mono tabular-nums">
                 {fmtMoney(profitability.summary.totalDirectExpenses)}
               </p>
             </div>
             <div className="border border-slate-200 rounded-lg p-3">
-              <p className="text-[11px] text-slate-500">Margen operativo</p>
+              <p className="text-xs text-slate-500">Margen operativo</p>
               <p className="text-base font-bold font-mono tabular-nums">
                 {fmtMoney(profitability.summary.totalMargin)} ({profitability.summary.avgMarginPercent}%)
               </p>
@@ -2146,7 +2146,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="border-b-2 border-slate-800 text-[11px] uppercase tracking-wider text-slate-600">
+                <tr className="border-b-2 border-slate-800 text-xs uppercase tracking-wider text-slate-600">
                   <th className="py-2 pr-2">OT / Folio</th>
                   <th className="py-2 px-2">Cliente y Sucursal</th>
                   <th className="py-2 px-2">Facturación</th>
@@ -2174,9 +2174,9 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                       </td>
                       <td className="py-2 px-2 font-sans">
                         <p className="font-medium text-slate-900">{row.clientName}</p>
-                        <p className="text-[11px] text-slate-500">{row.siteName}</p>
+                        <p className="text-xs text-slate-500">{row.siteName}</p>
                       </td>
-                      <td className="py-2 px-2 font-sans text-[11px]">
+                      <td className="py-2 px-2 font-sans text-xs">
                         {row.invoiceNumber ? `${row.invoiceNumber} (${row.invoiceStatus})` : row.status}
                       </td>
                       <td className="py-2 px-2 text-right">{fmtMoney(row.revenueNet)}</td>
@@ -2228,7 +2228,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
-                      <tr className="border-b-2 border-slate-800 text-[11px] uppercase tracking-wider text-slate-600">
+                      <tr className="border-b-2 border-slate-800 text-xs uppercase tracking-wider text-slate-600">
                         <th className="py-2 pr-2">N°</th>
                         <th className="py-2 px-2">Descripción del ítem</th>
                         <th className="py-2 px-2 text-right">Cant.</th>
@@ -2311,7 +2311,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
-                      <tr className="border-b-2 border-slate-800 text-[11px] uppercase tracking-wider text-slate-600">
+                      <tr className="border-b-2 border-slate-800 text-xs uppercase tracking-wider text-slate-600">
                         <th className="py-2 pr-2">SKU</th>
                         <th className="py-2 px-2">Repuesto / Insumo</th>
                         <th className="py-2 px-2 text-right">Cant.</th>
@@ -2344,7 +2344,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                   </div>
                 </div>
 
-                <div className="print-avoid-break grid grid-cols-2 gap-8 pt-8 text-center text-[11px] text-slate-600">
+                <div className="print-avoid-break grid grid-cols-2 gap-8 pt-8 text-center text-xs text-slate-600">
                   <div className="border-t border-slate-400 pt-1.5">
                     Autorización Compras / Administración
                   </div>
@@ -2368,23 +2368,23 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
         >
           <div className="print-avoid-break grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="border border-slate-200 rounded-lg p-3">
-              <p className="text-[11px] text-slate-500">Movimientos</p>
+              <p className="text-xs text-slate-500">Movimientos</p>
               <p className="text-base font-bold font-mono tabular-nums">{filteredKardexMovements.length}</p>
             </div>
             <div className="border border-slate-200 rounded-lg p-3">
-              <p className="text-[11px] text-slate-500">Entradas (+)</p>
+              <p className="text-xs text-slate-500">Entradas (+)</p>
               <p className="text-base font-bold font-mono tabular-nums text-emerald-700">
                 +{kardexTotals.entries} und
               </p>
             </div>
             <div className="border border-slate-200 rounded-lg p-3">
-              <p className="text-[11px] text-slate-500">Salidas (-)</p>
+              <p className="text-xs text-slate-500">Salidas (-)</p>
               <p className="text-base font-bold font-mono tabular-nums text-red-700">
                 -{kardexTotals.exits} und
               </p>
             </div>
             <div className="border border-slate-200 rounded-lg p-3">
-              <p className="text-[11px] text-slate-500">Volumen valorizado</p>
+              <p className="text-xs text-slate-500">Volumen valorizado</p>
               <p className="text-base font-bold font-mono tabular-nums">
                 {fmtMoney(kardexTotals.totalValue)}
               </p>
@@ -2394,7 +2394,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="border-b-2 border-slate-800 text-[11px] uppercase tracking-wider text-slate-600">
+                <tr className="border-b-2 border-slate-800 text-xs uppercase tracking-wider text-slate-600">
                   <th className="py-2 pr-2">Fecha</th>
                   <th className="py-2 px-2">Tipo</th>
                   <th className="py-2 px-2">SKU</th>

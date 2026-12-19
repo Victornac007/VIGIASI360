@@ -116,7 +116,7 @@ export const ActivityPdfAttachmentsInput: React.FC<ActivityPdfAttachmentsInputPr
               <p className="text-xs font-semibold text-slate-900 truncate" title={opts.attachment.fileName}>
                 {opts.attachment.fileName}
               </p>
-              <p className="text-[11px] font-mono tabular-nums text-emerald-800">
+              <p className="text-xs font-mono tabular-nums text-emerald-800">
                 PDF adjunto · {formatPdfFileSize(opts.attachment.sizeBytes)}
               </p>
             </div>
@@ -174,7 +174,7 @@ export const ActivityPdfAttachmentsInput: React.FC<ActivityPdfAttachmentsInputPr
         <span className="text-xs font-bold text-slate-700">
           Documentos PDF de respaldo (opcionales al crear)
         </span>
-        <span className="text-[11px] font-mono tabular-nums text-slate-500">
+        <span className="text-xs font-mono tabular-nums text-slate-500">
           Formato PDF · máx. 650 KB por archivo
         </span>
       </div>

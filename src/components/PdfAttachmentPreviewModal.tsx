@@ -53,7 +53,7 @@ export const PdfAttachmentPreviewModal: React.FC<PdfAttachmentPreviewModalProps>
       role="dialog"
       aria-modal="true"
       aria-labelledby="pdf-preview-modal-title"
-      className="fixed inset-0 z-[70] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-5"
+      className="fixed inset-0 z-[70] bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-2 sm:p-5"
     >
       <div className="bg-white w-full max-w-4xl h-[88vh] rounded-2xl border border-slate-200 flex flex-col overflow-hidden">
         <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">

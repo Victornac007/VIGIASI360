@@ -56,7 +56,7 @@ export const OperationCategorySelect: React.FC<OperationCategorySelectProps> = (
               setAdding(true);
               setError(null);
             }}
-            className="text-[11px] font-bold text-blue-700 hover:text-blue-900 inline-flex items-center gap-0.5 cursor-pointer"
+            className="text-xs font-bold text-blue-700 hover:text-blue-900 inline-flex items-center gap-0.5 cursor-pointer"
           >
             <Plus className="w-3 h-3" aria-hidden="true" />
             Añadir otra
@@ -79,7 +79,7 @@ export const OperationCategorySelect: React.FC<OperationCategorySelectProps> = (
       {adding && onAddCustomCategory && (
         <div className="p-2.5 bg-blue-50/70 border border-blue-200 rounded-xl space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-bold text-blue-950">
+            <span className="text-xs font-bold text-blue-950">
               Nueva operación / especialidad (disponible para toda la empresa)
             </span>
             <button
@@ -118,7 +118,7 @@ export const OperationCategorySelect: React.FC<OperationCategorySelectProps> = (
               Añadir
             </button>
           </div>
-          {error && <p className="text-[11px] font-medium text-red-700">{error}</p>}
+          {error && <p className="text-xs font-medium text-red-700">{error}</p>}
         </div>
       )}
     </div>

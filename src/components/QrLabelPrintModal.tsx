@@ -70,7 +70,7 @@ export const QrLabelPrintModal: React.FC<QrLabelPrintModalProps> = ({
 
   const modalContent = (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 print-modal-backdrop"
+      className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 print-modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-labelledby="qr-label-print-title"

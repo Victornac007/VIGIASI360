@@ -11,6 +11,7 @@ import {
   Download,
   Eye,
   FileText,
+  Loader2,
   Mail,
   MapPin,
   Phone,
@@ -277,7 +278,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#F6F7F9] text-slate-900">
+    <div className="min-h-screen bg-canvas text-slate-900">
       {/* Top Portal Header */}
       <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -351,7 +352,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
             <button
               type="button"
               onClick={handleDownloadConsolidadoPdf}
-              className="min-h-[40px] px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[40px] px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
               Consolidado .PDF
@@ -379,7 +380,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
               <div>
                 <label
                   htmlFor="portal-site-filter"
-                  className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1"
+                  className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1"
                 >
                   Sucursal / Local
                 </label>
@@ -402,7 +403,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
               <div>
                 <label
                   htmlFor="portal-month-filter"
-                  className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1"
+                  className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1"
                 >
                   Periodo mensual
                 </label>
@@ -480,7 +481,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
             }`}
           >
             <div className="flex items-center justify-between text-slate-500">
-              <span className="text-[11px] font-semibold uppercase tracking-wider">Sucursales</span>
+              <span className="text-xs font-semibold uppercase tracking-wider">Sucursales</span>
               <Building2 className="w-4 h-4" aria-hidden="true" />
             </div>
             <p className="text-2xl font-bold text-slate-900 mt-2 font-mono tabular-nums">
@@ -502,7 +503,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
             }`}
           >
             <div className="flex items-center justify-between text-slate-500">
-              <span className="text-[11px] font-semibold uppercase tracking-wider">
+              <span className="text-xs font-semibold uppercase tracking-wider">
                 Equipos / Activos
               </span>
               <ShieldCheck className="w-4 h-4" aria-hidden="true" />
@@ -531,7 +532,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
             }`}
           >
             <div className="flex items-center justify-between text-slate-500">
-              <span className="text-[11px] font-semibold uppercase tracking-wider">
+              <span className="text-xs font-semibold uppercase tracking-wider">
                 Informes Visados
               </span>
               <FileText className="w-4 h-4" aria-hidden="true" />
@@ -555,7 +556,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
             }`}
           >
             <div className="flex items-center justify-between text-slate-500">
-              <span className="text-[11px] font-semibold uppercase tracking-wider">
+              <span className="text-xs font-semibold uppercase tracking-wider">
                 Hallazgos Pendientes
               </span>
               <AlertTriangle className="w-4 h-4" aria-hidden="true" />
@@ -750,7 +751,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
                       <p className="text-xs text-slate-600 line-clamp-2">
                         {row.report.generalObservations || row.order.title}
                       </p>
-                      <p className="text-[11px] text-slate-500 tabular-nums">
+                      <p className="text-xs text-slate-500 tabular-nums">
                         {row.report.sheets.length}{' '}
                         {row.report.sheets.length === 1 ? 'equipo revisado' : 'equipos revisados'}
                         {' · '}
@@ -781,7 +782,11 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
                         onClick={() => void handleDownloadReportPdf(row, 'informe')}
                         className="min-h-[40px] px-3 py-2 border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
                       >
-                        <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                        {downloadingInfo ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                        )}
                         {downloadingInfo ? 'Generando...' : 'Informe + Collage .PDF'}
                       </button>
                       <button
@@ -790,7 +795,11 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
                         onClick={() => void handleDownloadReportPdf(row, 'completo')}
                         className="min-h-[40px] px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
                       >
-                        <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                        {downloadingFull ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                        )}
                         {downloadingFull ? 'Generando...' : 'Descargar Dossier .PDF'}
                       </button>
                     </div>
@@ -826,7 +835,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
                   role="tab"
                   aria-selected={assetStatusFilter === st}
                   onClick={() => setAssetStatusFilter(st)}
-                  className={`min-h-[34px] px-3 py-1 text-[11px] font-semibold rounded-lg whitespace-nowrap cursor-pointer transition-colors ${
+                  className={`min-h-[34px] px-3 py-1 text-xs font-semibold rounded-lg whitespace-nowrap cursor-pointer transition-colors ${
                     assetStatusFilter === st
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -847,7 +856,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
               <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
                       <th className="py-2.5 px-4">Código QR</th>
                       <th className="py-2.5 px-4">Sucursal</th>
                       <th className="py-2.5 px-4">Equipo / Activo</th>
@@ -912,7 +921,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
                     </div>
                     <p className="text-sm font-bold text-slate-900">{a.assetName}</p>
                     <p className="text-xs text-slate-600">{a.siteName}</p>
-                    <p className="text-[11px] font-mono text-slate-500 tabular-nums">
+                    <p className="text-xs font-mono text-slate-500 tabular-nums">
                       Última: {a.lastInspectionDate} · Próxima: {a.nextInspectionDate}
                     </p>
                   </div>
@@ -952,7 +961,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
                     key={opt.id}
                     type="button"
                     onClick={() => setFindingSeverityFilter(opt.id)}
-                    className={`min-h-[30px] px-2.5 py-1 text-[11px] font-semibold rounded-md whitespace-nowrap cursor-pointer transition-colors ${
+                    className={`min-h-[30px] px-2.5 py-1 text-xs font-semibold rounded-md whitespace-nowrap cursor-pointer transition-colors ${
                       findingSeverityFilter === opt.id
                         ? 'bg-white text-slate-900 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
@@ -985,7 +994,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
                       >
                         {f.status === 'X' ? 'CRÍTICO (✕)' : 'REPARAR (R)'} · {f.siteName}
                       </span>
-                      <span className="font-mono text-[11px] text-slate-500">
+                      <span className="font-mono text-xs text-slate-500">
                         OT N° {f.otFolio}
                       </span>
                     </div>
@@ -993,7 +1002,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
                       {f.curtainLabel} — {f.itemLabel}
                     </p>
                     <p className="text-xs text-slate-600">{f.note}</p>
-                    <p className="text-[11px] text-slate-500">
+                    <p className="text-xs text-slate-500">
                       Seguimiento:{' '}
                       <span className="font-mono font-semibold text-slate-800">
                         {f.linkedCorrectiveOrderCode
@@ -1018,7 +1027,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
                   Próximas Visitas Programadas ({filteredUpcoming.length})
                 </h2>
               </div>
-              <span className="text-[11px] text-slate-500">Agenda activa</span>
+              <span className="text-xs text-slate-500">Agenda activa</span>
             </div>
 
             {filteredUpcoming.length === 0 ? (
@@ -1035,11 +1044,11 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
                       <span className="font-mono font-bold text-slate-900">
                         {u.scheduledDate} · {u.scheduledTime}
                       </span>
-                      <span className="text-[11px] font-semibold text-blue-700">{u.status}</span>
+                      <span className="text-xs font-semibold text-blue-700">{u.status}</span>
                     </div>
                     <p className="text-xs font-semibold text-slate-900">{u.siteName}</p>
                     <p className="text-xs text-slate-600">{u.title}</p>
-                    <p className="text-[11px] font-mono text-slate-500">
+                    <p className="text-xs font-mono text-slate-500">
                       {u.code} ·{' '}
                       {u.serviceType
                         ? (SERVICE_TYPE_LABELS[u.serviceType] ?? 'Mantención')
@@ -1061,7 +1070,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
           className="no-print scroll-mt-24 bg-white border border-slate-200 rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
         >
           <div className="space-y-1 min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-700">
+            <p className="text-xs font-semibold uppercase tracking-wider text-blue-700">
               Contacto y soporte técnico
             </p>
             <h2 className="text-sm sm:text-base font-bold text-slate-900">
@@ -1113,7 +1122,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
           </div>
         </section>
 
-        <footer className="no-print text-center text-[11px] text-slate-500 pt-1 pb-6">
+        <footer className="no-print text-center text-xs text-slate-500 pt-1 pb-6">
           Portal de consulta solo lectura · Servicio técnico ejecutado por {company.name} · Contacto
           mandante: {client.primaryContactName || 'Coordinación operacional'}
         </footer>
@@ -1131,7 +1140,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
           <div className="space-y-5 text-slate-900">
             <div className="flex items-start justify-between border-b-2 border-slate-900 pb-3 gap-4">
               <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
                   {company.name}
                 </p>
                 <h2 className="text-lg font-bold text-slate-900">
@@ -1152,13 +1161,13 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
 
             <div className="grid grid-cols-4 gap-2 text-xs">
               <div className="border border-slate-200 rounded-lg p-2.5">
-                <p className="text-[10px] uppercase text-slate-500 font-semibold">Sucursales</p>
+                <p className="text-xs uppercase text-slate-500 font-semibold">Sucursales</p>
                 <p className="text-base font-bold font-mono tabular-nums">
                   {consolidation.kpis.totalSites}
                 </p>
               </div>
               <div className="border border-slate-200 rounded-lg p-2.5">
-                <p className="text-[10px] uppercase text-slate-500 font-semibold">
+                <p className="text-xs uppercase text-slate-500 font-semibold">
                   Equipos Atendidos
                 </p>
                 <p className="text-base font-bold font-mono tabular-nums">
@@ -1166,7 +1175,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
                 </p>
               </div>
               <div className="border border-slate-200 rounded-lg p-2.5">
-                <p className="text-[10px] uppercase text-slate-500 font-semibold">
+                <p className="text-xs uppercase text-slate-500 font-semibold">
                   Hallazgos Pend.
                 </p>
                 <p className="text-base font-bold font-mono tabular-nums">
@@ -1174,7 +1183,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
                 </p>
               </div>
               <div className="border border-slate-200 rounded-lg p-2.5">
-                <p className="text-[10px] uppercase text-slate-500 font-semibold">
+                <p className="text-xs uppercase text-slate-500 font-semibold">
                   OTs Correctivas
                 </p>
                 <p className="text-base font-bold font-mono tabular-nums">
@@ -1187,7 +1196,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">
                 1. Equipos y Activos Monitoreados
               </h3>
-              <table className="w-full text-left border-collapse text-[11px]">
+              <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-900 text-white">
                     <th className="py-1.5 px-2">QR</th>
@@ -1222,7 +1231,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
                   Sin hallazgos críticos ni reparaciones pendientes en el periodo.
                 </p>
               ) : (
-                <table className="w-full text-left border-collapse text-[11px]">
+                <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="bg-slate-800 text-white">
                       <th className="py-1.5 px-2">Sev.</th>
@@ -1313,13 +1322,13 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
               <div className="p-5 overflow-y-auto space-y-5 flex-1">
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
                   <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
-                    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                       Fecha ejecución
                     </p>
                     <p className="font-mono font-bold text-slate-900 mt-0.5">{rep.executionDate}</p>
                   </div>
                   <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
-                    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                       Horario en sitio
                     </p>
                     <p className="font-mono font-bold text-slate-900 mt-0.5 inline-flex items-center gap-1">
@@ -1328,7 +1337,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
                     </p>
                   </div>
                   <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 col-span-2 sm:col-span-1">
-                    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                       Solicitó
                     </p>
                     <p className="font-semibold text-slate-900 mt-0.5 truncate">
@@ -1376,7 +1385,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <p className="text-sm font-bold text-slate-900">{sheet.curtainLabel}</p>
-                            <span className="text-[11px] font-mono tabular-nums text-slate-600">
+                            <span className="text-xs font-mono tabular-nums text-slate-600">
                               <strong className="text-emerald-700">{okCount} OK</strong>
                               {repairItems.length > 0 && (
                                 <>
@@ -1432,7 +1441,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
                             alt={ph.caption || ph.stage}
                             className="w-full h-24 object-cover"
                           />
-                          <figcaption className="px-2 py-1 text-[10px] text-slate-600 truncate">
+                          <figcaption className="px-2 py-1 text-xs text-slate-600 truncate">
                             <strong>{ph.stage}</strong>
                             {ph.caption ? ` · ${ph.caption}` : ''}
                           </figcaption>
@@ -1444,7 +1453,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-100 text-xs">
                   <div className="bg-slate-50 rounded-xl p-3 border border-slate-200">
-                    <p className="text-[10px] font-semibold uppercase text-slate-500">
+                    <p className="text-xs font-semibold uppercase text-slate-500">
                       Conformidad técnica
                     </p>
                     <p className="font-semibold text-slate-900 mt-0.5">
@@ -1452,7 +1461,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
                     </p>
                   </div>
                   <div className="bg-slate-50 rounded-xl p-3 border border-slate-200">
-                    <p className="text-[10px] font-semibold uppercase text-slate-500">
+                    <p className="text-xs font-semibold uppercase text-slate-500">
                       Recepción sucursal
                     </p>
                     <p className="font-semibold text-slate-900 mt-0.5">
@@ -1473,7 +1482,11 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
                   onClick={() => void handleDownloadReportPdf(previewReportRow, 'informe')}
                   className="min-h-[40px] px-3.5 py-2 border border-slate-300 bg-white hover:bg-slate-100 text-slate-900 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                 >
-                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  {downloadingInfo ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
                   {downloadingInfo ? 'Generando...' : 'Informe + Collage .PDF'}
                 </button>
                 <button
@@ -1482,7 +1495,11 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
                   onClick={() => void handleDownloadReportPdf(previewReportRow, 'completo')}
                   className="min-h-[40px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                 >
-                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  {downloadingFull ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
                   {downloadingFull ? 'Generando...' : 'Descargar Dossier .PDF'}
                 </button>
               </div>

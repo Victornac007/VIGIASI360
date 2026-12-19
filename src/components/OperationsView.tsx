@@ -842,13 +842,13 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                 onClick={() => onOpenManagementSection?.('asistencia')}
                 className="min-h-[60px] px-3.5 py-2.5 rounded-xl bg-white hover:bg-blue-50/60 border border-slate-200 hover:border-blue-300 text-left transition-colors cursor-pointer"
               >
-                <span className="block text-[11px] font-semibold text-slate-600">
+                <span className="block text-xs font-semibold text-slate-600">
                   En turno ahora
                 </span>
                 <span className="block text-xl font-bold text-slate-900 tabular-nums mt-0.5">
                   {supervisorShiftMetrics.activeCheckIns}
                 </span>
-                <span className="block text-[11px] text-blue-700 font-medium">
+                <span className="block text-xs text-blue-700 font-medium">
                   Ver asistencia →
                 </span>
               </button>
@@ -862,7 +862,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                     : 'bg-white hover:bg-slate-100 border-slate-200'
                 }`}
               >
-                <span className="block text-[11px] font-semibold text-slate-700">
+                <span className="block text-xs font-semibold text-slate-700">
                   Atrasos (&gt;10 min)
                 </span>
                 <span
@@ -872,7 +872,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                 >
                   {supervisorShiftMetrics.lateArrivals}
                 </span>
-                <span className="block text-[11px] text-slate-600 font-medium">
+                <span className="block text-xs text-slate-600 font-medium">
                   {supervisorShiftMetrics.lateArrivals > 0 ? 'Revisar atrasos →' : 'Sin atrasos hoy'}
                 </span>
               </button>
@@ -886,7 +886,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                     : 'bg-white hover:bg-slate-100 border-slate-200'
                 }`}
               >
-                <span className="block text-[11px] font-semibold text-slate-700">
+                <span className="block text-xs font-semibold text-slate-700">
                   Aprobaciones pendientes
                 </span>
                 <span
@@ -898,7 +898,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                 >
                   {supervisorShiftMetrics.pendingApprovals}
                 </span>
-                <span className="block text-[11px] text-slate-600 font-medium">
+                <span className="block text-xs text-slate-600 font-medium">
                   {supervisorShiftMetrics.pendingApprovals > 0
                     ? 'Ir a bandeja →'
                     : 'Todo al día'}
@@ -910,13 +910,13 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                 onClick={() => onNavigateTab?.('mapa')}
                 className="min-h-[60px] px-3.5 py-2.5 rounded-xl bg-white hover:bg-blue-50/60 border border-slate-200 hover:border-blue-300 text-left transition-colors cursor-pointer"
               >
-                <span className="block text-[11px] font-semibold text-slate-600">
+                <span className="block text-xs font-semibold text-slate-600">
                   Cuadrillas activas
                 </span>
                 <span className="block text-xl font-bold text-slate-900 tabular-nums mt-0.5">
                   {supervisorShiftMetrics.activeCrews}
                 </span>
-                <span className="block text-[11px] text-blue-700 font-medium">
+                <span className="block text-xs text-blue-700 font-medium">
                   Ubicar en mapa →
                 </span>
               </button>
@@ -1062,7 +1062,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                 jumpToOrdersWithFilter('Permisos');
               }
             }}
-            className={`sm:col-span-2 lg:col-span-3 min-h-[70px] p-4 rounded-xl border text-left flex items-center gap-3.5 transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2 ${
+            className={`sm:col-span-2 lg:col-span-3 min-h-[70px] p-4 rounded-xl border text-left flex items-center gap-3.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 ${
               permitsSummary.atRiskCount > 0
                 ? 'bg-rose-50 hover:bg-rose-100 border-rose-300 text-rose-950 shadow-xs'
                 : 'bg-white hover:bg-slate-50 border-slate-200 hover:border-slate-300 text-slate-900'
@@ -1083,7 +1083,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
               </span>
               <span className="block text-xs sm:text-sm mt-0.5 leading-snug truncate">
                 {permitsSummary.atRiskCount > 0
-                  ? `🚨 ${permitsSummary.atRiskCount} en riesgo (${permitsSummary.expiredCount} vencidos · ${permitsSummary.expiringSoonCount + permitsSummary.expiringTodayCount} por vencer)`
+                  ? `${permitsSummary.atRiskCount} en riesgo (${permitsSummary.expiredCount} vencidos · ${permitsSummary.expiringSoonCount + permitsSummary.expiringTodayCount} por vencer)`
                   : `${permitsSummary.validCount} vigentes · Alertas preventivas`}
               </span>
             </span>
@@ -1105,7 +1105,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
         <button
           type="button"
           onClick={() => jumpToOrdersWithFilter('Todas')}
-          className={`bg-white rounded-2xl p-5 text-left transition-colors cursor-pointer border focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+          className={`bg-white rounded-2xl p-5 text-left transition-colors cursor-pointer border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
             statusFilter === 'Todas'
               ? 'border-blue-600 ring-1 ring-blue-600'
               : 'border-slate-200 hover:border-slate-300'
@@ -1124,7 +1124,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
         <button
           type="button"
           onClick={() => jumpToOrdersWithFilter('Sin asignar')}
-          className={`bg-white rounded-2xl p-5 text-left transition-colors cursor-pointer border focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+          className={`bg-white rounded-2xl p-5 text-left transition-colors cursor-pointer border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
             statusFilter === 'Sin asignar'
               ? 'border-blue-600 ring-1 ring-blue-600'
               : 'border-slate-200 hover:border-slate-300'
@@ -1152,7 +1152,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
               jumpToOrdersWithFilter('Permisos');
             }
           }}
-          className={`bg-white rounded-2xl p-5 text-left transition-colors cursor-pointer border focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+          className={`bg-white rounded-2xl p-5 text-left transition-colors cursor-pointer border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
             permitsSummary.atRiskCount > 0
               ? 'border-rose-300 ring-1 ring-rose-300 hover:border-rose-400'
               : statusFilter === 'Permisos'
@@ -1163,7 +1163,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
           <div className="flex items-center justify-between gap-2">
             <span className="block text-sm font-semibold text-slate-700">Permisos y Vigencias</span>
             {permitsSummary.atRiskCount > 0 && (
-              <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-800">
+              <span className="font-mono text-xs font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800">
                 Riesgo
               </span>
             )}
@@ -1181,14 +1181,24 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
           >
             {permitsSummary.atRiskCount > 0 ? permitsSummary.atRiskCount : pendingPermitsCount}
           </span>
-          <span className="block text-xs sm:text-sm text-slate-600 mt-1.5">
-            {permitsSummary.expiredCount > 0
-              ? `🚨 ${permitsSummary.expiredCount} vencido${permitsSummary.expiredCount === 1 ? '' : 's'} · Clic para gestionar`
-              : permitsSummary.atRiskCount > 0
-              ? `⚠️ ${permitsSummary.atRiskCount} por vencer · Clic para prorrogar`
-              : pendingPermitsCount > 0
-              ? 'Clic para aprobar accesos'
-              : 'Todos los permisos al día'}
+          <span className="flex items-center gap-1.5 text-xs sm:text-sm text-slate-600 mt-1.5">
+            {permitsSummary.expiredCount > 0 ? (
+              <>
+                <ShieldAlert className="w-3.5 h-3.5 text-rose-700 shrink-0" aria-hidden="true" />
+                <span>
+                  {permitsSummary.expiredCount} vencido{permitsSummary.expiredCount === 1 ? '' : 's'} · Gestionar
+                </span>
+              </>
+            ) : permitsSummary.atRiskCount > 0 ? (
+              <>
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" aria-hidden="true" />
+                <span>{permitsSummary.atRiskCount} por vencer · Prorrogar</span>
+              </>
+            ) : pendingPermitsCount > 0 ? (
+              <span>Clic para aprobar accesos</span>
+            ) : (
+              <span>Todos los permisos al día</span>
+            )}
           </span>
         </button>
 
@@ -2035,7 +2045,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                               </div>
 
                               {assignedTechs.length > 0 && !isExpanded && (
-                                <p className="text-[11px] text-slate-600 truncate px-1">
+                                <p className="text-xs text-slate-600 truncate px-1">
                                   Personal:{' '}
                                   <strong className="text-slate-800">
                                     {assignedTechs.map((t) => t.displayName).join(', ')}
@@ -2247,7 +2257,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="wo-modal-title"
-          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           <div className="bg-white w-full sm:max-w-2xl max-h-[92vh] rounded-t-3xl sm:rounded-2xl border border-slate-200 flex flex-col overflow-hidden">
             {/* Drag handle on mobile */}
@@ -2576,7 +2586,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                               <span className="font-mono tabular-nums">{photo.timestamp}</span>
                             </div>
                             <p className="text-xs text-slate-700 leading-snug">{photo.caption}</p>
-                            <p className="text-[11px] text-slate-500">Por: {photo.author}</p>
+                            <p className="text-xs text-slate-500">Por: {photo.author}</p>
                           </figcaption>
                         </figure>
                       ))}
@@ -2760,7 +2770,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
 
                       <div className="text-xs space-y-1 pt-1 border-t border-slate-200/60">
                         <p className="font-medium">{permitEval.recommendation}</p>
-                        <p className="text-[11px] text-slate-600">
+                        <p className="text-xs text-slate-600">
                           Vigencia autorizada:{' '}
                           <strong className="font-mono text-slate-900">
                             {permitEval.validFrom}
@@ -2776,8 +2786,9 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                       {/* Urgency escalation button inside banner */}
                       {permitEval.requiresPriorityEscalation && selectedOrder.priority !== 'Urgente' && (
                         <div className="pt-1.5 flex items-center justify-between gap-2 flex-wrap">
-                          <span className="text-xs text-rose-900 font-semibold">
-                            ⚠️ Prioridad actual "{selectedOrder.priority}" insuficiente para la proximidad de vencimiento.
+                          <span className="inline-flex items-center gap-1.5 text-xs text-rose-900 font-semibold">
+                            <AlertTriangle className="w-3.5 h-3.5 text-rose-700 shrink-0" aria-hidden="true" />
+                            Prioridad actual "{selectedOrder.priority}" insuficiente para la proximidad de vencimiento.
                           </span>
                           <button
                             type="button"
@@ -2967,7 +2978,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="create-wo-title"
-          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           <div className="bg-white w-full sm:max-w-lg max-h-[90vh] rounded-t-3xl sm:rounded-2xl border border-slate-200 flex flex-col overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
@@ -3066,7 +3077,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                     <span className="text-xs font-semibold text-slate-700 flex items-center justify-between gap-1">
                       <span>N° Orden de Trabajo (OT)</span>
                       {newIsAutoSuggestedOt && newOtFolio.trim() && (
-                        <span className="text-[10px] font-semibold text-blue-700 inline-flex items-center gap-0.5">
+                        <span className="text-xs font-semibold text-blue-700 inline-flex items-center gap-0.5">
                           <Sparkles className="w-3 h-3" aria-hidden="true" />
                           Sugerida
                         </span>
@@ -3089,11 +3100,11 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                     />
                   </label>
                   {newIsAutoSuggestedOt && newOtFolio.trim() ? (
-                    <p className="mt-1 text-[11px] text-blue-700 leading-tight">
+                    <p className="mt-1 text-xs text-blue-700 leading-tight">
                       Provisoria: se borra al adjuntar el PDF de la OT.
                     </p>
                   ) : newOtAutoClearedNotice && newOtPdf && !newOtFolio.trim() ? (
-                    <p className="mt-1 text-[11px] font-medium text-emerald-700 leading-tight">
+                    <p className="mt-1 text-xs font-medium text-emerald-700 leading-tight">
                       OT sugerida eliminada al adjuntar el PDF de la OT.
                     </p>
                   ) : !newOtFolio.trim() && !newOtPdf ? (
@@ -3104,7 +3115,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                         setNewIsAutoSuggestedOt(true);
                         setNewOtAutoClearedNotice(false);
                       }}
-                      className="mt-1 text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer"
+                      className="mt-1 text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
                     >
                       Sugerir OT N° {suggestedCreateOtFolio}
                     </button>
@@ -3135,7 +3146,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                       onChange={(e) => setNewWorkshopTime(e.target.value)}
                       className="mt-1 w-full min-h-[42px] px-3 py-1.5 text-sm font-mono bg-white border border-slate-200 rounded-xl"
                     />
-                    <span className="mt-0.5 block text-[11px] text-slate-500">
+                    <span className="mt-0.5 block text-xs text-slate-500">
                       Llegada requerida al taller.
                     </span>
                   </label>
@@ -3147,7 +3158,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                       onChange={(e) => setNewStoreTime(e.target.value)}
                       className="mt-1 w-full min-h-[42px] px-3 py-1.5 text-sm font-mono bg-white border border-slate-200 rounded-xl"
                     />
-                    <span className="mt-0.5 block text-[11px] text-slate-500">
+                    <span className="mt-0.5 block text-xs text-slate-500">
                       Llegada requerida en la tienda.
                     </span>
                   </label>
@@ -3324,7 +3335,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
-                      <tr className="border-b-2 border-slate-800 text-[11px] uppercase tracking-wider text-slate-600">
+                      <tr className="border-b-2 border-slate-800 text-xs uppercase tracking-wider text-slate-600">
                         <th className="py-2 pr-2 w-10">N°</th>
                         <th className="py-2 px-2">Requisito de Seguridad Obligatorio</th>
                         <th className="py-2 pl-2 text-center w-32">Cumplimiento</th>
@@ -3349,14 +3360,14 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                   <p className="text-slate-700">
                     {printPermitOrder.permit.notes || 'Sin observaciones adicionales.'}
                   </p>
-                  <p className="font-mono text-[11px] text-slate-600 pt-1">
+                  <p className="font-mono text-xs text-slate-600 pt-1">
                     {printPermitOrder.permit.approvedAt
                       ? `Aprobado el: ${printPermitOrder.permit.approvedAt}`
                       : 'Pendiente de aprobación formal en sitio'}
                   </p>
                 </div>
 
-                <div className="print-avoid-break grid grid-cols-2 gap-8 pt-8 text-center text-[11px] text-slate-600">
+                <div className="print-avoid-break grid grid-cols-2 gap-8 pt-8 text-center text-xs text-slate-600">
                   <div className="border-t border-slate-400 pt-1.5">
                     Supervisor del Local: {printPermitOrder.permit.siteSupervisor || '__________________'}
                   </div>

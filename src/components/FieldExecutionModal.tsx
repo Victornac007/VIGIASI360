@@ -705,7 +705,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="field-exec-title"
-      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
     >
       <div className="w-full sm:max-w-5xl max-h-[95vh] bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 flex flex-col overflow-hidden">
         {/* Sticky Header */}
@@ -719,7 +719,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
               size="md"
             />
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] sm:text-xs text-slate-500">
+              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500">
                 <span className="font-mono font-bold text-slate-900">
                   OT N° {record.otFolio}
                 </span>
@@ -846,7 +846,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
               </div>
             )}
             {!recoveredDraftAt && lastAutoSavedAt && (
-              <p className="text-[11px] font-mono text-slate-500">
+              <p className="text-xs font-mono text-slate-500">
                 Respaldo local guardado automáticamente ({lastAutoSavedAt.slice(11, 16)} hrs)
               </p>
             )}
@@ -986,7 +986,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
                             #{idx + 1} {sheet.curtainLabel}
                           </span>
                           <span
-                            className={`font-mono text-[11px] tabular-nums ${
+                            className={`font-mono text-xs tabular-nums ${
                               summary.isComplete
                                 ? isSelected
                                   ? 'text-emerald-300'
@@ -1104,7 +1104,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
                   <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                       <label className="block space-y-1 lg:col-span-2">
-                        <span className="text-[11px] font-medium text-slate-600">
+                        <span className="text-xs font-medium text-slate-600">
                           Cortina N° / Identificación
                         </span>
                         <input
@@ -1117,7 +1117,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
                         />
                       </label>
                       <label className="block space-y-1">
-                        <span className="text-[11px] font-medium text-slate-600">
+                        <span className="text-xs font-medium text-slate-600">
                           Modelo (Cortina / Motor)
                         </span>
                         <select
@@ -1135,7 +1135,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
                         </select>
                       </label>
                       <label className="block space-y-1">
-                        <span className="text-[11px] font-medium text-slate-600">
+                        <span className="text-xs font-medium text-slate-600">
                           Motor / Capacidad
                         </span>
                         <input
@@ -1149,7 +1149,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
                         />
                       </label>
                       <label className="block space-y-1">
-                        <span className="text-[11px] font-medium text-slate-600">Ancho (mm)</span>
+                        <span className="text-xs font-medium text-slate-600">Ancho (mm)</span>
                         <input
                           type="number"
                           value={activeSheet.widthMm ?? ''}
@@ -1164,7 +1164,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
                         />
                       </label>
                       <label className="block space-y-1">
-                        <span className="text-[11px] font-medium text-slate-600">Alto (mm)</span>
+                        <span className="text-xs font-medium text-slate-600">Alto (mm)</span>
                         <input
                           type="number"
                           value={activeSheet.heightMm ?? ''}
@@ -1179,7 +1179,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
                         />
                       </label>
                       <label className="block space-y-1 sm:col-span-2">
-                        <span className="text-[11px] font-medium text-slate-600">
+                        <span className="text-xs font-medium text-slate-600">
                           Ubicación exacta dentro del local
                         </span>
                         <input
@@ -1282,7 +1282,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
                                   <p className="text-sm font-semibold text-slate-900 leading-snug">
                                     {item.label}
                                   </p>
-                                  <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500 mt-0.5">
+                                  <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500 mt-0.5">
                                     {item.isCore ? (
                                       <span className="inline-flex items-center gap-1">
                                         <Lock className="w-3 h-3" aria-hidden="true" />
@@ -1356,7 +1356,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
                                 {item.photoDataUrl ? (
                                   <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl p-1 pr-2">
                                     {failedPhotoIds[item.itemId] ? (
-                                      <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-200/80 text-[11px] font-medium text-slate-700">
+                                      <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-200/80 text-xs font-medium text-slate-700">
                                         <Camera className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
                                         Foto en nube
                                       </span>
@@ -1472,7 +1472,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
                                 alt={ph.caption}
                                 className="w-full h-24 object-cover"
                               />
-                              <p className="p-2 text-[11px] font-medium text-slate-700 truncate">
+                              <p className="p-2 text-xs font-medium text-slate-700 truncate">
                                 {ph.stage} · {ph.timestamp}
                               </p>
                             </div>
@@ -1704,7 +1704,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
                           <p className="text-xs font-semibold text-slate-900 truncate">
                             {tech.displayName}
                           </p>
-                          <p className="text-[11px] text-slate-500 font-mono">
+                          <p className="text-xs text-slate-500 font-mono">
                             RUT: {tech.rut || 'Sin RUT'} · <span className="font-sans">{tech.jobTitle}</span>
                           </p>
                         </div>
@@ -1771,7 +1771,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
                         <Package className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
                         Descontar repuesto desde Inventario / Bodega
                       </span>
-                      <span className="text-[11px] text-slate-500">
+                      <span className="text-xs text-slate-500">
                         Actualiza stock y costo de repuestos al guardar
                       </span>
                     </div>
@@ -1821,7 +1821,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
                     >
                       <div className="min-w-0">
                         <p className="font-semibold text-slate-900">{li.description}</p>
-                        <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+                        <p className="text-xs text-slate-500 font-mono tabular-nums">
                           {li.kind}
                           {li.sku ? ` · SKU ${li.sku}` : ''}
                           {' · '}Cantidad: <strong className="text-slate-800">{li.quantity}</strong> {li.unit}
@@ -1992,7 +1992,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
                       <p className="text-xs font-bold text-slate-900">
                         Cierre sin firma del cliente (horario nocturno o encargado ausente)
                       </p>
-                      <p className="text-[11px] text-slate-500">
+                      <p className="text-xs text-slate-500">
                         Deja constancia en la planilla e informe PDF cuando el local opera fuera de horario administrativo.
                       </p>
                     </div>
@@ -2116,7 +2116,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Herramientas pendientes al cerrar obra"
-          className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-[60] bg-slate-950/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           <div className="w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-start justify-between gap-3">
@@ -2154,7 +2154,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
                     className="p-3.5 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
                   >
                     <div className="min-w-0">
-                      <p className="text-[11px] font-mono text-slate-500">
+                      <p className="text-xs font-mono text-slate-500">
                         {item.tool.qrCode} · {item.alertReason}
                       </p>
                       <p className="text-xs font-bold text-slate-900">{item.tool.name}</p>

@@ -141,7 +141,7 @@ export const SignaturePadCanvas: React.FC<SignaturePadCanvasProps> = ({
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
         <label className="block space-y-1">
-          <span className="text-[11px] font-medium text-slate-600">Nombre completo *</span>
+          <span className="text-xs font-medium text-slate-600">Nombre completo *</span>
           <input
             type="text"
             value={signerName}
@@ -155,7 +155,7 @@ export const SignaturePadCanvas: React.FC<SignaturePadCanvasProps> = ({
         </label>
 
         <label className="block space-y-1">
-          <span className="text-[11px] font-medium text-slate-600">RUT / Carnet</span>
+          <span className="text-xs font-medium text-slate-600">RUT / Carnet</span>
           <input
             type="text"
             value={signerRut}
@@ -174,7 +174,7 @@ export const SignaturePadCanvas: React.FC<SignaturePadCanvasProps> = ({
         </label>
 
         <label className="block space-y-1">
-          <span className="text-[11px] font-medium text-slate-600">Cargo / Rol</span>
+          <span className="text-xs font-medium text-slate-600">Cargo / Rol</span>
           <input
             type="text"
             value={signerRole}
@@ -218,12 +218,12 @@ export const SignaturePadCanvas: React.FC<SignaturePadCanvasProps> = ({
               className="w-full h-[140px] block touch-none cursor-crosshair bg-white"
             />
             <div className="pointer-events-none absolute inset-x-6 bottom-5 border-b border-dotted border-slate-300" />
-            <span className="pointer-events-none absolute right-3 bottom-1.5 text-[10px] text-slate-400 inline-flex items-center gap-1">
+            <span className="pointer-events-none absolute right-3 bottom-1.5 text-xs text-slate-400 inline-flex items-center gap-1">
               <PenTool className="w-3 h-3" aria-hidden="true" />
               Firma táctil o con mouse
             </span>
           </div>
-          <div className="flex items-center justify-between text-[11px] text-slate-500">
+          <div className="flex items-center justify-between text-xs text-slate-500">
             <span>Traza la firma dentro del recuadro blanco.</span>
             <button
               type="button"

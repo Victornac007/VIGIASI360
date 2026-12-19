@@ -742,7 +742,7 @@ export const MapLogisticsView: React.FC<MapLogisticsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setRouteDate(REFERENCE_DATE_ISO)}
-                    className="text-[11px] font-semibold text-blue-700 hover:text-blue-800 cursor-pointer"
+                    className="text-xs font-semibold text-blue-700 hover:text-blue-800 cursor-pointer"
                   >
                     Ir a hoy
                   </button>
@@ -1079,7 +1079,7 @@ export const MapLogisticsView: React.FC<MapLogisticsViewProps> = ({
                                       ? Math.max(1, Math.round(apiLeg.durationMillis / 60_000))
                                       : stop.legDriveMin;
                                     return (
-                                      <div key={stop.workOrder.id} className="text-[11px]">
+                                      <div key={stop.workOrder.id} className="text-xs">
                                         <p className="font-semibold text-blue-800">
                                           Parada {stop.stopNumber} · {stop.workOrder.scheduledTime} –{' '}
                                           {stop.scheduledEndTime}
@@ -1144,7 +1144,7 @@ export const MapLogisticsView: React.FC<MapLogisticsViewProps> = ({
                     : 'Resumen de trayecto puntual'}
                 </h3>
                 {routeSummary && (
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-xs text-slate-500">
                     {routeSummary.source === 'routes-api'
                       ? 'Calculado con Google Routes API'
                       : 'Estimación por distancia entre puntos'}
@@ -1159,13 +1159,13 @@ export const MapLogisticsView: React.FC<MapLogisticsViewProps> = ({
             ) : (
               <div className="grid grid-cols-3 gap-2 pt-1">
                 <div className="bg-slate-50 border border-slate-100 rounded-xl p-3">
-                  <p className="text-[11px] font-medium text-slate-500">Distancia</p>
+                  <p className="text-xs font-medium text-slate-500">Distancia</p>
                   <p className="text-base sm:text-lg font-bold text-slate-900 mt-0.5 tabular-nums font-mono">
                     {displayedDistanceKm} km
                   </p>
                 </div>
                 <div className="bg-slate-50 border border-slate-100 rounded-xl p-3">
-                  <p className="text-[11px] font-medium text-slate-500">Traslado</p>
+                  <p className="text-xs font-medium text-slate-500">Traslado</p>
                   <p className="text-base sm:text-lg font-bold text-blue-700 mt-0.5 tabular-nums font-mono">
                     {displayedDurationMin != null
                       ? formatMinutesAsHoursMinutes(displayedDurationMin)
@@ -1173,7 +1173,7 @@ export const MapLogisticsView: React.FC<MapLogisticsViewProps> = ({
                   </p>
                 </div>
                 <div className="bg-slate-50 border border-slate-100 rounded-xl p-3">
-                  <p className="text-[11px] font-medium text-slate-500">
+                  <p className="text-xs font-medium text-slate-500">
                     {routeMode === 'crew-day' ? 'En obra' : 'Llegada est.'}
                   </p>
                   <p className="text-base sm:text-lg font-bold text-slate-900 mt-0.5 tabular-nums font-mono">
@@ -1228,7 +1228,7 @@ export const MapLogisticsView: React.FC<MapLogisticsViewProps> = ({
                   <h3 className="text-sm font-bold text-slate-900">
                     Itinerario de paradas ({dailyPlan.stops.length})
                   </h3>
-                  <p className="text-[11px] text-slate-500 tabular-nums">
+                  <p className="text-xs text-slate-500 tabular-nums">
                     {routeDate} · Orden {orderStrategy === 'horario' ? 'cronológico' : 'por cercanía'}
                   </p>
                 </div>
@@ -1254,7 +1254,7 @@ export const MapLogisticsView: React.FC<MapLogisticsViewProps> = ({
 
                   {crewDateOptions.length > 0 && (
                     <div className="pt-2 border-t border-slate-100 space-y-2 text-left">
-                      <p className="text-[11px] font-semibold text-slate-500">
+                      <p className="text-xs font-semibold text-slate-500">
                         Jornadas con despachos de esta cuadrilla
                       </p>
                       <div className="flex flex-wrap gap-1.5">
@@ -1319,14 +1319,14 @@ export const MapLogisticsView: React.FC<MapLogisticsViewProps> = ({
                             <span className="font-mono font-semibold text-slate-700">
                               {stop.workOrder.scheduledTime} – {stop.scheduledEndTime}
                             </span>
-                            <span className="text-[11px] font-medium text-slate-500 tabular-nums shrink-0">
+                            <span className="text-xs font-medium text-slate-500 tabular-nums shrink-0">
                               +{legKm} km · {legMin} min
                             </span>
                           </div>
                           <p className="text-xs font-semibold text-slate-900 truncate">
                             {stop.site.name}
                           </p>
-                          <p className="text-[11px] text-slate-500 truncate">
+                          <p className="text-xs text-slate-500 truncate">
                             {folioOrCode} · {stop.workOrder.status} · {stop.workOrder.category}
                           </p>
                         </div>
@@ -1373,7 +1373,7 @@ export const MapLogisticsView: React.FC<MapLogisticsViewProps> = ({
                         <p className="text-xs font-semibold text-slate-900 mt-0.5 truncate">
                           {site?.name}
                         </p>
-                        <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                        <p className="text-xs text-slate-500 mt-0.5 truncate">
                           {crew ? crew.name : 'Sin cuadrilla'} · {wo.category}
                         </p>
                       </button>

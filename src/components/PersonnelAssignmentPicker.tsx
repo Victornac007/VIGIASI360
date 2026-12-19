@@ -113,7 +113,7 @@ export const PersonnelAssignmentPicker: React.FC<PersonnelAssignmentPickerProps>
           <span>{label}</span>
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-[11px] font-mono tabular-nums font-semibold text-slate-600">
+          <span className="text-xs font-mono tabular-nums font-semibold text-slate-600">
             {selectedMemberUids.length}{' '}
             {selectedMemberUids.length === 1 ? 'técnico' : 'técnicos'}
           </span>
@@ -121,7 +121,7 @@ export const PersonnelAssignmentPicker: React.FC<PersonnelAssignmentPickerProps>
             <button
               type="button"
               onClick={handleClearAll}
-              className="text-[11px] font-semibold text-slate-500 hover:text-red-700 inline-flex items-center gap-0.5 cursor-pointer"
+              className="text-xs font-semibold text-slate-500 hover:text-red-700 inline-flex items-center gap-0.5 cursor-pointer"
             >
               <X className="w-3 h-3" aria-hidden="true" />
               Limpiar
@@ -132,7 +132,7 @@ export const PersonnelAssignmentPicker: React.FC<PersonnelAssignmentPickerProps>
 
       {/* Base crew selector */}
       <label className="block space-y-1 text-xs font-medium text-slate-700">
-        <span className="text-[11px] font-semibold text-slate-600">
+        <span className="text-xs font-semibold text-slate-600">
           Cuadrilla base (opcional — precarga sus técnicos)
         </span>
         <select
@@ -158,7 +158,7 @@ export const PersonnelAssignmentPicker: React.FC<PersonnelAssignmentPickerProps>
 
       {/* Individual technician toggles */}
       <div className="space-y-1.5">
-        <p className="text-[11px] font-semibold text-slate-600">
+        <p className="text-xs font-semibold text-slate-600">
           Añadir o quitar técnicos de manera individual:
         </p>
 
@@ -189,7 +189,7 @@ export const PersonnelAssignmentPicker: React.FC<PersonnelAssignmentPickerProps>
                 >
                   <div className="min-w-0">
                     <p className="text-xs font-semibold truncate">{tech.displayName}</p>
-                    <p className="text-[10px] text-slate-500 truncate">
+                    <p className="text-xs text-slate-500 truncate">
                       {tech.crewName}
                     </p>
                   </div>
@@ -214,7 +214,7 @@ export const PersonnelAssignmentPicker: React.FC<PersonnelAssignmentPickerProps>
       </div>
 
       {selectedTechNames.length > 0 && (
-        <p className="text-[11px] text-blue-900 bg-blue-50/70 border border-blue-200/80 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
+        <p className="text-xs text-blue-900 bg-blue-50/70 border border-blue-200/80 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
           <UserCheck className="w-3.5 h-3.5 text-blue-700 shrink-0" aria-hidden="true" />
           <span className="truncate">
             <strong>Asignados:</strong> {selectedTechNames.join(', ')}

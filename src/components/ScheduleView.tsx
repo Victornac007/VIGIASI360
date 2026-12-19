@@ -994,7 +994,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowNewModal(true)}
-                className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               >
                 <Plus className="w-4 h-4" aria-hidden="true" />
                 Nueva actividad en fecha
@@ -1059,20 +1059,20 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       {/* VIEW 1: MONTHLY OCCUPANCY CALENDAR + DAILY TECHNICIAN AVAILABILITY      */}
       {/* ═══════════════════════════════════════════════════════════════════════ */}
       {viewMode === 'mes' && (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-          {/* LEFT: Monthly Occupancy Calendar Grid (7 cols) */}
+        <div className="flex flex-col xl:grid xl:grid-cols-12 xl:grid-rows-[auto_1fr] gap-5 items-start">
+          {/* LEFT TOP: Monthly Occupancy Calendar Grid (7 cols) */}
           <section
             aria-label="Calendario mensual de ocupación"
-            className="xl:col-span-7 bg-white border border-slate-200 rounded-2xl overflow-hidden"
+            className="order-1 xl:order-none xl:col-span-7 xl:col-start-1 xl:row-start-1 w-full bg-white border border-slate-200 rounded-2xl overflow-hidden"
           >
             {/* Month Header */}
-            <div className="px-4 sm:px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="px-4 sm:px-5 py-3 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <div>
-                <h2 className="text-lg font-bold text-slate-900">
+                <h2 className="text-base sm:text-lg font-bold text-slate-900">
                   {formatMonthYearLabelEs(calendarMonth.year, calendarMonth.monthIndex)}
                 </h2>
-                <p className="text-xs sm:text-sm text-slate-600">
-                  Toca cualquier día para ver quién está libre y quién está ocupado.
+                <p className="text-xs text-slate-600">
+                  Toca cualquier día para ver sus actividades y disponibilidad de técnicos.
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -1109,32 +1109,32 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             </div>
 
             {/* Clear Color + Text Legend */}
-            <div className="px-4 sm:px-5 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-700">
-              <span className="font-semibold text-slate-500">Ocupación diaria:</span>
+            <div className="px-4 sm:px-5 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-700">
+              <span className="font-semibold text-slate-600">Ocupación diaria:</span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-xs bg-white border border-slate-300" aria-hidden="true" />
+                <span className="w-3.5 h-3.5 rounded-xs bg-white border border-slate-400" aria-hidden="true" />
                 Libre (0 act.)
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-xs bg-emerald-100 border border-emerald-400" aria-hidden="true" />
+                <span className="w-3.5 h-3.5 rounded-xs bg-emerald-200 border border-emerald-600" aria-hidden="true" />
                 Disponible
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-xs bg-amber-100 border border-amber-400" aria-hidden="true" />
+                <span className="w-3.5 h-3.5 rounded-xs bg-amber-200 border border-amber-600" aria-hidden="true" />
                 Alta carga
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-xs bg-red-100 border border-red-400" aria-hidden="true" />
+                <span className="w-3.5 h-3.5 rounded-xs bg-red-200 border border-red-600" aria-hidden="true" />
                 Completo / Conflicto
               </span>
             </div>
 
             {/* Weekday Header Row */}
-            <div className="grid grid-cols-7 border-b border-slate-200 bg-slate-50/70">
+            <div className="grid grid-cols-7 border-b border-slate-300 bg-slate-100/80">
               {WEEKDAY_HEADERS_MON_FIRST.map((wd) => (
                 <div
                   key={wd}
-                  className="py-2 text-center text-xs font-bold text-slate-600"
+                  className="py-2 text-center text-xs font-bold text-slate-700"
                 >
                   {wd}
                 </div>
@@ -1142,20 +1142,20 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             </div>
 
             {/* Calendar Day Cells */}
-            <div className="grid grid-cols-7 divide-x divide-y divide-slate-200">
+            <div className="grid grid-cols-7 divide-x divide-y divide-slate-300/80">
               {monthlyCells.map((cell) => {
                 const isSelected = cell.dateIso === selectedDate;
                 const isToday = cell.dateIso === REFERENCE_DATE_ISO;
 
                 const cellTone = !cell.inCurrentMonth
-                  ? 'bg-slate-50/60 text-slate-400'
+                  ? 'bg-slate-100/70 text-slate-400'
                   : cell.occupancyLevel === 'completo'
-                  ? 'bg-red-50/70 hover:bg-red-50'
+                  ? 'bg-red-200 hover:bg-red-300/90'
                   : cell.occupancyLevel === 'alta'
-                  ? 'bg-amber-50/70 hover:bg-amber-50'
+                  ? 'bg-amber-200 hover:bg-amber-300/90'
                   : cell.occupancyLevel === 'disponible'
-                  ? 'bg-emerald-50/60 hover:bg-emerald-50'
-                  : 'bg-white hover:bg-slate-50';
+                  ? 'bg-emerald-200 hover:bg-emerald-300/90'
+                  : 'bg-white hover:bg-slate-100';
 
                 return (
                   <button
@@ -1164,17 +1164,17 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                     onClick={() => handleSelectDate(cell.dateIso)}
                     aria-pressed={isSelected}
                     aria-label={`${cell.dateIso}, ${cell.ordersCount} actividades, ${cell.freeTechniciansCount} técnicos libres`}
-                    className={`min-h-[76px] sm:min-h-[92px] p-1.5 sm:p-2 text-left flex flex-col justify-between transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-700 ${cellTone} ${
-                      isSelected ? 'ring-2 ring-inset ring-blue-700 bg-blue-50/80' : ''
+                    className={`min-h-[68px] sm:min-h-[78px] p-1.5 sm:p-2 text-left flex flex-col justify-between transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-700 ${cellTone} ${
+                      isSelected ? 'relative z-10 ring-[3px] ring-inset ring-blue-700' : ''
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
                       <span
                         className={`text-xs sm:text-sm font-mono tabular-nums font-bold ${
                           isSelected
-                            ? 'text-blue-800'
+                            ? 'bg-blue-700 text-white px-1.5 py-0.5 rounded-md leading-none'
                             : isToday
-                            ? 'text-blue-700 underline underline-offset-2'
+                            ? 'text-blue-800 underline decoration-2 underline-offset-2'
                             : cell.inCurrentMonth
                             ? 'text-slate-900'
                             : 'text-slate-400'
@@ -1185,11 +1185,15 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                       {cell.ordersCount > 0 && (
                         <span
                           className={`text-[10px] sm:text-xs font-mono tabular-nums font-bold ${
-                            cell.conflictCount > 0
-                              ? 'text-red-700'
+                            !cell.inCurrentMonth
+                              ? 'text-slate-500'
+                              : cell.conflictCount > 0 || cell.occupancyLevel === 'completo'
+                              ? 'text-red-950'
                               : cell.occupancyLevel === 'alta'
-                              ? 'text-amber-800'
-                              : 'text-slate-800'
+                              ? 'text-amber-950'
+                              : cell.occupancyLevel === 'disponible'
+                              ? 'text-emerald-950'
+                              : 'text-slate-900'
                           }`}
                         >
                           {cell.ordersCount} {cell.ordersCount === 1 ? 'act.' : 'acts.'}
@@ -1200,28 +1204,28 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                     {cell.inCurrentMonth && (
                       <div className="space-y-0.5 mt-1">
                         {cell.conflictCount > 0 ? (
-                          <p className="text-[10px] sm:text-[11px] font-bold text-red-700 truncate">
+                          <p className="text-[10px] sm:text-[11px] font-bold text-red-950 truncate">
                             Conflicto ({cell.conflictCount})
                           </p>
                         ) : cell.ordersCount === 0 ? (
-                          <p className="text-[10px] sm:text-[11px] font-medium text-emerald-700 truncate">
+                          <p className="text-[10px] sm:text-[11px] font-medium text-slate-500 truncate">
                             Libre
                           </p>
                         ) : (
                           <p
-                            className={`text-[10px] sm:text-[11px] font-mono tabular-nums font-semibold truncate ${
-                              cell.freeTechniciansCount === 0
-                                ? 'text-red-700'
+                            className={`text-[10px] sm:text-[11px] font-mono tabular-nums font-bold truncate ${
+                              cell.freeTechniciansCount === 0 || cell.occupancyLevel === 'completo'
+                                ? 'text-red-950'
                                 : cell.occupancyLevel === 'alta'
-                                ? 'text-amber-800'
-                                : 'text-emerald-800'
+                                ? 'text-amber-950'
+                                : 'text-emerald-950'
                             }`}
                           >
                             {cell.freeTechniciansCount}/{cell.totalTechniciansCount} lib.
                           </p>
                         )}
                         {cell.unassignedCount > 0 && (
-                          <p className="hidden sm:block text-[10px] font-semibold text-amber-800 truncate">
+                          <p className="hidden sm:block text-[10px] font-bold text-amber-950 truncate">
                             {cell.unassignedCount} sin téc.
                           </p>
                         )}
@@ -1235,7 +1239,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                           return (
                             <p
                               title={`Técnicos asignados: ${dayTechNames.join(', ')}`}
-                              className="hidden sm:block text-[10px] font-semibold text-blue-900 bg-blue-100/70 rounded px-1 py-0.5 truncate"
+                              className="hidden sm:block text-[10px] font-semibold text-slate-900 bg-white/85 border border-slate-900/10 rounded px-1 py-0.5 truncate"
                             >
                               {preview}
                             </p>
@@ -1249,10 +1253,12 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             </div>
           </section>
 
-          {/* RIGHT: Daily Technician Availability & Assignment Panel (5 cols) */}
+          {/* RIGHT: Daily Technician Availability & Assignment Panel (5 cols, spans rows 1-2 on xl) */}
           <aside
             aria-label="Disponibilidad diaria de técnicos y programación"
-            className="xl:col-span-5 space-y-4"
+            className={`w-full xl:col-span-5 xl:col-start-8 xl:row-start-1 xl:row-span-2 space-y-4 ${
+              schedulingOrder ? 'order-2 xl:order-none' : 'order-3 xl:order-none'
+            }`}
           >
             <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
               <div className="p-4 sm:p-5 border-b border-slate-200 space-y-3">
@@ -1585,110 +1591,169 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 </div>
               )}
             </section>
+          </aside>
 
-            {/* Activities already scheduled on Selected Date */}
-            <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-              <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
-                <h4 className="text-sm font-bold text-slate-900">
-                  Actividades del {selectedDate} ({dayOrders.length})
-                </h4>
+          {/* LEFT BOTTOM: Activities Scheduled on Selected Date (fills empty space below calendar!) */}
+          <section
+            aria-label="Actividades del día seleccionado"
+            className={`w-full xl:col-span-7 xl:col-start-1 xl:row-start-2 bg-white border border-slate-200 rounded-2xl overflow-hidden ${
+              schedulingOrder ? 'order-3 xl:order-none' : 'order-2 xl:order-none'
+            }`}
+          >
+            <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 bg-slate-50/80 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-bold text-slate-900">
+                  Actividades del {formatReadableDateEs(selectedDate)} ({dayOrders.length})
+                </h3>
+                <p className="text-xs text-slate-600 tabular-nums">
+                  {dayOrders.length === 0
+                    ? 'Día completamente despejado'
+                    : `${
+                        dayOrders.filter(
+                          (o) =>
+                            resolveOrderAssignedTechnicians(o, technicianDirectory, crews)
+                              .length > 0
+                        ).length
+                      } con equipo asignado · ${
+                        dayOrders.filter(
+                          (o) =>
+                            resolveOrderAssignedTechnicians(o, technicianDirectory, crews)
+                              .length === 0
+                        ).length
+                      } sin técnicos`}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {canManageSchedule && (
+                  <button
+                    type="button"
+                    onClick={() => setShowNewModal(true)}
+                    className="min-h-[36px] px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                    Agregar en esta fecha
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setViewMode('dia')}
-                  className="text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
+                  className="min-h-[36px] px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 text-xs font-semibold rounded-xl whitespace-nowrap cursor-pointer transition-colors"
                 >
-                  Ver cronograma horario
+                  Cronograma horario
                 </button>
               </div>
+            </div>
 
-              {dayOrders.length === 0 ? (
-                <p className="p-4 sm:p-5 text-xs sm:text-sm text-slate-600">
-                  No hay otras actividades programadas en esta fecha. Día completamente despejado.
+            {dayOrders.length === 0 ? (
+              <div className="p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <p className="text-xs sm:text-sm text-slate-600">
+                  No hay actividades programadas en esta fecha. Selecciona otro día del calendario o crea una nueva actividad aquí.
                 </p>
-              ) : (
-                <div className="divide-y divide-slate-100">
-                  {dayOrders.map((order) => {
-                    const win = getOrderTimeWindow(order);
-                    const site = siteMap.get(order.siteId);
-                    const assignedTechs = resolveOrderAssignedTechnicians(
-                      order,
-                      technicianDirectory,
-                      crews
-                    );
-                    const isCurrentlyBeingScheduled = schedulingOrder?.id === order.id;
+                {canManageSchedule && (
+                  <button
+                    type="button"
+                    onClick={() => setShowNewModal(true)}
+                    className="min-h-[40px] px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-900 text-xs font-semibold rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Programar actividad
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div
+                className={`p-3.5 sm:p-4 grid gap-3 ${
+                  dayOrders.length > 1 ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'
+                }`}
+              >
+                {dayOrders.map((order) => {
+                  const win = getOrderTimeWindow(order);
+                  const site = siteMap.get(order.siteId);
+                  const assignedTechs = resolveOrderAssignedTechnicians(
+                    order,
+                    technicianDirectory,
+                    crews
+                  );
+                  const isCurrentlyBeingScheduled = schedulingOrder?.id === order.id;
 
-                    return (
-                      <div
-                        key={order.id}
-                        className={`p-4 space-y-1.5 ${
-                          isCurrentlyBeingScheduled ? 'bg-blue-50/70' : ''
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <div className="flex flex-wrap items-center gap-x-1.5 font-mono tabular-nums text-slate-700">
-                            <span className="font-bold text-slate-900">
-                              {win.startLabel}–{win.endLabel}
-                            </span>
-                            <span aria-hidden="true">·</span>
-                            <span>{order.otFolio ? `OT ${order.otFolio}` : order.code}</span>
-                            {order.purchaseOrderNumber && (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span>{order.purchaseOrderNumber}</span>
-                              </>
-                            )}
-                          </div>
-                          {canManageSchedule && order.status !== 'Completada' && (
-                            <button
-                              type="button"
-                              onClick={() => setActiveSchedulingId(order.id)}
-                              className="text-xs font-bold text-blue-700 hover:underline whitespace-nowrap cursor-pointer"
-                            >
-                              {isCurrentlyBeingScheduled ? 'Editando arriba' : 'Reprogramar'}
-                            </button>
+                  return (
+                    <article
+                      key={order.id}
+                      className={`p-3.5 rounded-xl border space-y-2 transition-colors ${
+                        isCurrentlyBeingScheduled
+                          ? 'bg-blue-50/70 border-blue-400 ring-1 ring-blue-300'
+                          : assignedTechs.length === 0 && order.status !== 'Completada'
+                          ? 'bg-amber-50/40 border-amber-300'
+                          : 'bg-white border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2 text-xs">
+                        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono tabular-nums text-slate-700 min-w-0">
+                          <span className="font-bold text-slate-900">
+                            {win.startLabel}–{win.endLabel}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>{order.otFolio ? `OT ${order.otFolio}` : order.code}</span>
+                          {order.purchaseOrderNumber && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="truncate">{order.purchaseOrderNumber}</span>
+                            </>
                           )}
                         </div>
-                        <p className="text-sm font-semibold text-slate-900">
-                          {site?.name ?? 'Local'}
-                          {site?.storeCode ? ` (${site.storeCode})` : ''} · {order.title}
-                        </p>
-                        {formatWorkshopAndStoreTimes(order) && (
-                          <p className="inline-flex items-center gap-1.5 text-[11px] font-mono font-semibold text-blue-900 bg-blue-50 border border-blue-200 rounded-lg px-2 py-0.5 tabular-nums">
-                            <Clock className="w-3 h-3 text-blue-700 shrink-0" aria-hidden="true" />
-                            <span>{formatWorkshopAndStoreTimes(order)}</span>
-                          </p>
+                        {canManageSchedule && order.status !== 'Completada' && (
+                          <button
+                            type="button"
+                            onClick={() => setActiveSchedulingId(order.id)}
+                            className="text-xs font-bold text-blue-700 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            {isCurrentlyBeingScheduled ? 'Editando' : 'Reprogramar'}
+                          </button>
                         )}
-                        <div className="pt-0.5 space-y-1">
-                          <p className="text-[11px] font-semibold text-slate-600 flex items-center gap-1">
-                            <Users className="w-3.5 h-3.5 text-blue-700 shrink-0" aria-hidden="true" />
-                            <span>
-                              Técnicos asignados ({assignedTechs.length}):
-                            </span>
-                          </p>
-                          {assignedTechs.length > 0 ? (
-                            <div className="flex flex-wrap gap-1.5">
-                              {assignedTechs.map((tech) => (
-                                <span
-                                  key={tech.id}
-                                  className="inline-flex items-center px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900"
-                                >
-                                  {tech.displayName}
-                                </span>
-                              ))}
-                            </div>
-                          ) : (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-800">
-                              Sin técnicos asignados
-                            </span>
-                          )}
-                        </div>
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-          </aside>
+
+                      <div className="space-y-0.5">
+                        <p className="text-sm font-bold text-slate-900 leading-snug">
+                          {site?.name ?? 'Local'}
+                          {site?.storeCode ? ` (${site.storeCode})` : ''}
+                        </p>
+                        <p className="text-xs text-slate-700 line-clamp-2">{order.title}</p>
+                      </div>
+
+                      {formatWorkshopAndStoreTimes(order) && (
+                        <p className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-blue-900 bg-blue-50 border border-blue-200 rounded-lg px-2 py-0.5 tabular-nums">
+                          <Clock className="w-3 h-3 text-blue-700 shrink-0" aria-hidden="true" />
+                          <span>{formatWorkshopAndStoreTimes(order)}</span>
+                        </p>
+                      )}
+
+                      <div className="pt-0.5 space-y-1">
+                        <p className="text-xs font-semibold text-slate-600 flex items-center gap-1">
+                          <Users className="w-3.5 h-3.5 text-blue-700 shrink-0" aria-hidden="true" />
+                          <span>Técnicos asignados ({assignedTechs.length}):</span>
+                        </p>
+                        {assignedTechs.length > 0 ? (
+                          <div className="flex flex-wrap gap-1.5">
+                            {assignedTechs.map((tech) => (
+                              <span
+                                key={tech.id}
+                                className="inline-flex items-center px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900"
+                              >
+                                {tech.displayName}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-amber-100 border border-amber-300 text-xs font-semibold text-amber-900">
+                            Sin técnicos asignados
+                          </span>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
         </div>
       )}
 
@@ -1845,13 +1910,13 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                                 {site?.name ?? 'Sucursal'} · {order.category} · {order.status}
                               </p>
                               {workshopStoreLabel && (
-                                <p className="inline-flex items-center gap-1.5 text-[11px] font-mono font-semibold text-blue-900 bg-blue-50 border border-blue-200 rounded-lg px-2 py-0.5 tabular-nums">
+                                <p className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-blue-900 bg-blue-50 border border-blue-200 rounded-lg px-2 py-0.5 tabular-nums">
                                   <Clock className="w-3 h-3 text-blue-700 shrink-0" aria-hidden="true" />
                                   <span>{workshopStoreLabel}</span>
                                 </p>
                               )}
                               <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600">
+                                <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600">
                                   <Users className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
                                   Técnicos ({assignedTechs.length}):
                                 </span>
@@ -2122,7 +2187,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                         </div>
                         <p className="text-sm font-semibold text-slate-900">{order.title}</p>
                         {workshopStoreLabel && (
-                          <p className="inline-flex items-center gap-1.5 text-[11px] font-mono font-semibold text-blue-900 bg-blue-50 border border-blue-200 rounded-lg px-2 py-0.5 tabular-nums">
+                          <p className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-blue-900 bg-blue-50 border border-blue-200 rounded-lg px-2 py-0.5 tabular-nums">
                             <Clock className="w-3 h-3 text-blue-700 shrink-0" aria-hidden="true" />
                             <span>{workshopStoreLabel}</span>
                           </p>
@@ -2292,7 +2357,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                                     )}
                                   </div>
                                   {formatWorkshopAndStoreTimes(order) && (
-                                    <p className="inline-flex items-center gap-1.5 text-[11px] font-mono font-semibold text-blue-900 bg-blue-50 border border-blue-200 rounded-lg px-2 py-0.5 tabular-nums">
+                                    <p className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-blue-900 bg-blue-50 border border-blue-200 rounded-lg px-2 py-0.5 tabular-nums">
                                       <Clock className="w-3 h-3 text-blue-700 shrink-0" aria-hidden="true" />
                                       <span>{formatWorkshopAndStoreTimes(order)}</span>
                                     </p>
@@ -2375,7 +2440,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={`Reprogramar ${editingOrder.code}`}
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           <div className="w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
@@ -2500,7 +2565,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Programar nueva actividad"
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           <form
             onSubmit={handleCreateSubmit}
