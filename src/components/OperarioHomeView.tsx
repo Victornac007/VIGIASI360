@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useToast } from './ToastStack';
 import {
   AlertTriangle,
   Briefcase,
@@ -152,7 +153,7 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
   onResolveEmergencyMediaDataUrl,
 }) => {
   const [locatingOrderId, setLocatingOrderId] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const pushToast = useToast();
   const [photoOrderId, setPhotoOrderId] = useState<string | null>(null);
   const [photoStage, setPhotoStage] = useState<PhotoEvidence['stage']>('Durante');
   const [photoCaption, setPhotoCaption] = useState('');
@@ -283,7 +284,7 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
         delayMinutes: delay,
       });
       setLocatingOrderId(null);
-      setFeedback(
+      pushToast(
         geo.geoStatus === 'en_sitio'
           ? `Llegada fichada en ${site.name} (${geo.distanceMeters} m · En sitio).`
           : geo.geoStatus === 'fuera_de_radio'
@@ -317,7 +318,7 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
     }
     const nowHHMM = getCurrentHHMM();
     onCheckOutWorkOrder(log.id, order.id, nowHHMM, 0);
-    setFeedback(`Obra ${order.code} finalizada y fichaje de salida cerrado (${nowHHMM}).`);
+    pushToast(`Obra ${order.code} finalizada y fichaje de salida cerrado (${nowHHMM}).`);
   };
 
   const handleConfirmPendingDeparture = () => {
@@ -330,7 +331,7 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
       nowHHMM,
       remainingCount
     );
-    setFeedback(
+    pushToast(
       remainingCount > 0
         ? `Obra ${pendingToolsAlert.order.code} cerrada (${nowHHMM}) con aviso de ${remainingCount} ${
             remainingCount === 1 ? 'herramienta pendiente' : 'herramientas pendientes'
@@ -344,7 +345,7 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
     if (!onReturnToolToWorkshop) return;
     const condition = toolConditionById[tool.id] ?? 'Óptimo';
     const res = onReturnToolToWorkshop(tool, condition, notes);
-    setFeedback(res.message);
+    pushToast(res.message);
   };
 
   const handleQrToolReturnDetected = (raw: string) => {
@@ -375,7 +376,7 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
       issueItem,
       issueNote.trim() || 'Solicitud de revisión o reposición desde vista de campo.'
     );
-    setFeedback(
+    pushToast(
       `Observación registrada sobre "${issueItem.name}". Tu administrador verá el aviso en auditoría y aprobaciones.`
     );
     setIssueItem(null);
@@ -389,7 +390,7 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
       const compressed = await compressFieldPhotoFile(file);
       setPhotoPreviewUrl(compressed);
     } catch {
-      setFeedback('No se pudo procesar la foto seleccionada.');
+      pushToast('No se pudo procesar la foto seleccionada.');
     }
   };
 
@@ -407,7 +408,7 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
     setPhotoCaption('');
     setPhotoPreviewUrl('');
     setPhotoOrderId(null);
-    setFeedback('Reporte fotográfico cargado en la orden de trabajo.');
+    pushToast('Reporte fotográfico cargado en la orden de trabajo.');
   };
 
   const handleExpenseSubmit = (e: React.FormEvent) => {
@@ -428,7 +429,7 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
     setExpRef('');
     setExpWorkOrderId('');
     setShowExpenseModal(false);
-    setFeedback(
+    pushToast(
       `Gasto de ${formatCompanyCurrency(numeric, currency)} enviado a la bandeja de aprobación de tu supervisor.`
     );
   };
@@ -506,20 +507,6 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
           </div>
         )}
       </section>
-
-      {feedback && (
-        <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-xs text-emerald-900">
-          <span>{feedback}</span>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            aria-label="Cerrar aviso"
-            className="p-1 text-emerald-700"
-          >
-            <X className="w-4 h-4" aria-hidden="true" />
-          </button>
-        </div>
-      )}
 
       {/* Focused Next Job Highlight */}
       {nextActiveOrder && (
@@ -1543,7 +1530,7 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
               const specs = matched.shutterSpecs
                 ? ` · ${formatCurtainSpecsSummary(matched.shutterSpecs)}`
                 : '';
-              setFeedback(
+              pushToast(
                 `QR ${matched.qrCode}: ${matched.name} (${site?.name ?? 'Sucursal'}${specs}). Sin OT asignada hoy en este local.`
               );
             }

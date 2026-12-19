@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useToast } from './ToastStack';
 import {
   AlertTriangle,
   Check,
@@ -283,7 +284,7 @@ export const FieldReportPrintModal: React.FC<FieldReportPrintModalProps> = ({
   const [selectedSheetFilter, setSelectedSheetFilter] = useState<'all' | string>('all');
   const [showCollageCurator, setShowCollageCurator] = useState(false);
   const [showOfficeReview, setShowOfficeReview] = useState(false);
-  const [curationNotice, setCurationNotice] = useState<string | null>(null);
+  const pushToast = useToast();
   const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   // Office supervisor review & signature form state
@@ -371,9 +372,9 @@ export const FieldReportPrintModal: React.FC<FieldReportPrintModalProps> = ({
           : 'orden-trabajo';
       const safeFolio = (report.otFolio || order.code).replace(/[^a-zA-Z0-9_-]/g, '-');
       downloadPdfDocument(`${prefix}-ot-${safeFolio}.pdf`, pdfDoc);
-      setCurationNotice(`Documento .PDF descargado (${prefix}-ot-${safeFolio}.pdf).`);
+      pushToast(`Documento .PDF descargado (${prefix}-ot-${safeFolio}.pdf).`);
     } catch {
-      setCurationNotice('No se pudo generar el archivo PDF. Intenta nuevamente.');
+      pushToast('No se pudo generar el archivo PDF. Intenta nuevamente.');
     } finally {
       setDownloadingPdf(false);
     }
@@ -388,7 +389,7 @@ export const FieldReportPrintModal: React.FC<FieldReportPrintModalProps> = ({
       updatedAt: new Date().toISOString(),
     };
     onUpdateReport(updated);
-    setCurationNotice(
+    pushToast(
       msg ?? `Collage oficial guardado con ${idsToSave.length} fotografía(s) seleccionadas.`
     );
   };
@@ -436,7 +437,7 @@ export const FieldReportPrintModal: React.FC<FieldReportPrintModalProps> = ({
     );
     onUpdateReport(updated);
     setShowOfficeReview(false);
-    setCurationNotice(
+    pushToast(
       status === 'Aprobado Oficina'
         ? 'Informe revisado, visado y firmado desde oficina. Listo para PDF o despacho por Gmail.'
         : 'Observaciones de oficina registradas en el informe técnico.'
@@ -564,26 +565,6 @@ export const FieldReportPrintModal: React.FC<FieldReportPrintModalProps> = ({
               </button>
             </div>
           </div>
-
-          {curationNotice && (
-            <div
-              role="status"
-              className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center justify-between gap-2"
-            >
-              <span className="inline-flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
-                {curationNotice}
-              </span>
-              <button
-                type="button"
-                onClick={() => setCurationNotice(null)}
-                aria-label="Cerrar aviso"
-                className="p-0.5 text-emerald-700 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
 
           {/* Document Switcher Row */}
           <div
@@ -992,7 +973,7 @@ export const FieldReportPrintModal: React.FC<FieldReportPrintModalProps> = ({
                             onClick={() => {
                               const created = onGenerateCorrectiveOrder(report, order);
                               if (created) {
-                                setCurationNotice(
+                                pushToast(
                                   `Orden correctiva ${created.code} (Prioridad ${created.priority}) creada con ${findings.criticalFindings.length} hallazgos.`
                                 );
                               }

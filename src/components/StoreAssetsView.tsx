@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import { useToast } from './ToastStack';
+import { ShowMoreButton } from './ShowMoreButton';
 import {
   AlertCircle,
   Building2,
@@ -95,7 +97,9 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
   const [scanError, setScanError] = useState<string | null>(null);
   const [printLabelIds, setPrintLabelIds] = useState<string[] | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
-  const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+  const [assetsVisibleCount, setAssetsVisibleCount] = useState(30);
+  const [historyVisibleCount, setHistoryVisibleCount] = useState(20);
+  const pushToast = useToast();
 
   // Inspection form
   const [inspTech, setInspTech] = useState('Alejandro Lozano');
@@ -237,7 +241,7 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
     };
     onUpdateAsset({ ...selectedAssetObj.asset, shutterSpecs: specs });
     setEditingSpecs(false);
-    setFeedbackMsg(`Ficha técnica de ${selectedAssetObj.asset.name} actualizada correctamente.`);
+    pushToast(`Ficha técnica de ${selectedAssetObj.asset.name} actualizada correctamente.`);
   };
 
   const handleScanLookup = (codeRaw: string) => {
@@ -257,7 +261,7 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
     setShowScannerModal(false);
     setScanError(null);
     setSelectedAssetId(found.id);
-    setFeedbackMsg(`Etiqueta ${found.qrCode} reconocida: ${found.name}.`);
+    pushToast(`Etiqueta ${found.qrCode} reconocida: ${found.name}.`);
   };
 
   const handleInspectionSubmit = (e: React.FormEvent) => {
@@ -275,7 +279,7 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
     );
     setInspSummary('');
     setInspError(null);
-    setFeedbackMsg(
+    pushToast(
       `Revisión registrada para ${selectedAssetObj.asset.qrCode}. Próxima revisión recalculada automáticamente.`
     );
   };
@@ -344,28 +348,11 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
     setNewGuideProfile('');
     setNewSlatType('');
     setAddError(null);
-    setFeedbackMsg(`Equipo ${created.qrCode} registrado en ${siteMap[newSiteId]?.name}.`);
+    pushToast(`Equipo ${created.qrCode} registrado en ${siteMap[newSiteId]?.name}.`);
   };
 
   return (
     <div className="space-y-6">
-      {feedbackMsg && (
-        <div
-          role="status"
-          className="flex items-center justify-between gap-4 bg-slate-900 text-white px-4 py-3 rounded-xl text-sm"
-        >
-          <span>{feedbackMsg}</span>
-          <button
-            type="button"
-            onClick={() => setFeedbackMsg(null)}
-            aria-label="Cerrar notificación"
-            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg hover:bg-slate-800 shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
-
       {/* Automatic Maintenance Alert Strip */}
       <section aria-label="Resumen de alertas de mantenimiento preventivo" className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
         <div className="bg-white border border-red-200 rounded-2xl p-4">
@@ -419,9 +406,9 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
                 type="button"
                 onClick={() => {
                   const res = onBatchSchedulePreventives(false);
-                  setFeedbackMsg(res.message);
+                  pushToast(res.message);
                 }}
-                className="min-h-[44px] px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                className="min-h-[44px] px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
                 <CalendarClock className="w-4 h-4" aria-hidden="true" />
                 Programar preventivos ({unscheduledDueCount})
@@ -623,8 +610,9 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
           </p>
         </div>
       ) : (
+        <div className="space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {filteredAssets.map(({ asset, alert }) => {
+          {filteredAssets.slice(0, assetsVisibleCount).map(({ asset, alert }) => {
             const site = siteMap[asset.siteId];
             const statusTextClass =
               alert.status === 'Vencido'
@@ -699,7 +687,7 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
                       type="button"
                       onClick={() => {
                         onCreateOrderFromAsset(asset);
-                        setFeedbackMsg(
+                        pushToast(
                           `Orden preventiva creada para ${asset.name} (${site?.name}). Disponible en Operaciones.`
                         );
                       }}
@@ -716,7 +704,7 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
                         setInspSummary('');
                         setInspError(null);
                       }}
-                      className="min-h-[40px] px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-xl whitespace-nowrap"
+                      className="min-h-[40px] px-3.5 py-1.5 bg-blue-700 hover:bg-blue-800 text-white text-xs font-medium rounded-xl whitespace-nowrap"
                     >
                       Ficha y revisión
                     </button>
@@ -725,6 +713,12 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
               </article>
             );
           })}
+        </div>
+        <ShowMoreButton
+          remaining={filteredAssets.length - assetsVisibleCount}
+          label="Mostrar más equipos"
+          onClick={() => setAssetsVisibleCount((prev) => prev + 30)}
+        />
         </div>
       )}
 
@@ -1063,7 +1057,7 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
                   Historial de mantenimientos ({selectedAssetObj.asset.history.length})
                 </h3>
                 <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl">
-                  {selectedAssetObj.asset.history.map((entry) => (
+                  {selectedAssetObj.asset.history.slice(0, historyVisibleCount).map((entry) => (
                     <div key={entry.id} className="p-3 text-xs space-y-1">
                       <div className="flex items-center justify-between text-slate-500">
                         <span className="font-mono font-semibold text-slate-800">{entry.date}</span>
@@ -1084,6 +1078,11 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
                     </div>
                   ))}
                 </div>
+                <ShowMoreButton
+                  remaining={selectedAssetObj.asset.history.length - historyVisibleCount}
+                  label="Mostrar más registros"
+                  onClick={() => setHistoryVisibleCount((prev) => prev + 20)}
+                />
               </div>
             </div>
           </div>
@@ -1351,7 +1350,7 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="min-h-[44px] px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-xl"
+                  className="min-h-[44px] px-5 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium rounded-xl"
                 >
                   Generar QR y guardar
                 </button>

@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
   Building2,
-  CheckCircle2,
   Edit3,
   Globe,
   Lock,
@@ -25,6 +24,8 @@ import {
   DEMO_COMPANY_ID,
   isPublicDemoCompany,
 } from '../utils/governanceEngine';
+import { COMPANY_ACCENT_STYLES } from '../lib/companyAccents';
+import { useToast } from './ToastStack';
 
 export interface CreateCompanyInput {
   name: string;
@@ -78,60 +79,6 @@ const ACCENT_OPTIONS: Array<{ value: CompanyAccent; label: string; swatchClass: 
   { value: 'amber', label: 'Ámbar', swatchClass: 'bg-amber-600' },
 ];
 
-export const COMPANY_ACCENT_STYLES: Record<
-  CompanyAccent,
-  { badgeBg: string; iconBg: string; border: string; navActiveBg: string; mobileActiveText: string; dotBg: string }
-> = {
-  crimson: {
-    badgeBg: 'bg-red-50 text-red-800',
-    iconBg: 'bg-red-700',
-    border: 'border-red-300',
-    navActiveBg: 'bg-red-700',
-    mobileActiveText: 'text-red-700',
-    dotBg: 'bg-red-600',
-  },
-  slate: {
-    badgeBg: 'bg-slate-100 text-slate-800',
-    iconBg: 'bg-slate-900',
-    border: 'border-slate-300',
-    navActiveBg: 'bg-slate-900',
-    mobileActiveText: 'text-blue-700',
-    dotBg: 'bg-slate-700',
-  },
-  blue: {
-    badgeBg: 'bg-blue-50 text-blue-800',
-    iconBg: 'bg-blue-700',
-    border: 'border-blue-300',
-    navActiveBg: 'bg-blue-700',
-    mobileActiveText: 'text-blue-700',
-    dotBg: 'bg-blue-600',
-  },
-  emerald: {
-    badgeBg: 'bg-emerald-50 text-emerald-800',
-    iconBg: 'bg-emerald-700',
-    border: 'border-emerald-300',
-    navActiveBg: 'bg-emerald-700',
-    mobileActiveText: 'text-emerald-700',
-    dotBg: 'bg-emerald-600',
-  },
-  indigo: {
-    badgeBg: 'bg-indigo-50 text-indigo-800',
-    iconBg: 'bg-indigo-700',
-    border: 'border-indigo-300',
-    navActiveBg: 'bg-indigo-700',
-    mobileActiveText: 'text-indigo-700',
-    dotBg: 'bg-indigo-600',
-  },
-  amber: {
-    badgeBg: 'bg-amber-50 text-amber-800',
-    iconBg: 'bg-amber-600',
-    border: 'border-amber-300',
-    navActiveBg: 'bg-amber-700',
-    mobileActiveText: 'text-amber-700',
-    dotBg: 'bg-amber-500',
-  },
-};
-
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const CompaniesAdminView: React.FC<CompaniesAdminViewProps> = ({
@@ -144,7 +91,7 @@ export const CompaniesAdminView: React.FC<CompaniesAdminViewProps> = ({
 }) => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'todas' | CompanyStatus>('todas');
-  const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const pushToast = useToast();
 
   // Create modal state
   const [createOpen, setCreateOpen] = useState(false);
@@ -256,7 +203,7 @@ export const CompaniesAdminView: React.FC<CompaniesAdminViewProps> = ({
     }
 
     setCreateOpen(false);
-    setFeedback({ kind: 'ok', text: res.message });
+    pushToast(res.message, 'success');
   };
 
   const openEditModal = (company: CompanyProfile) => {
@@ -312,7 +259,7 @@ export const CompaniesAdminView: React.FC<CompaniesAdminViewProps> = ({
     }
 
     setEditingCompany(null);
-    setFeedback({ kind: 'ok', text: res.message });
+    pushToast(res.message, 'success');
   };
 
   const handleToggleStatus = (company: CompanyProfile) => {
@@ -322,7 +269,7 @@ export const CompaniesAdminView: React.FC<CompaniesAdminViewProps> = ({
   const handleConfirmToggleStatus = () => {
     if (!confirmStatusCompany) return;
     const res = onToggleCompanyStatus(confirmStatusCompany.id);
-    setFeedback({ kind: res.ok ? 'ok' : 'error', text: res.message });
+    pushToast(res.message, res.ok ? 'success' : 'error');
     setConfirmStatusCompany(null);
   };
 
@@ -417,30 +364,6 @@ export const CompaniesAdminView: React.FC<CompaniesAdminViewProps> = ({
           </p>
         </div>
       </div>
-
-      {feedback && (
-        <div
-          role="status"
-          className={`rounded-xl px-4 py-3 text-sm flex items-center justify-between gap-3 border ${
-            feedback.kind === 'ok'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-              : 'bg-red-50 border-red-200 text-red-900'
-          }`}
-        >
-          <span className="inline-flex items-center gap-2 font-medium">
-            <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-            {feedback.text}
-          </span>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            aria-label="Cerrar notificación"
-            className="p-1 rounded-lg hover:bg-black/5"
-          >
-            <X className="w-4 h-4" aria-hidden="true" />
-          </button>
-        </div>
-      )}
 
       {/* Search and Status Filter */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

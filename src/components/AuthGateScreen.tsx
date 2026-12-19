@@ -20,7 +20,7 @@ import {
   isPublicDemoCompany,
   ROLE_LABELS,
 } from '../utils/governanceEngine';
-import { COMPANY_ACCENT_STYLES } from './CompaniesAdminView';
+import { COMPANY_ACCENT_STYLES } from '../lib/companyAccents';
 
 interface AuthGateScreenProps {
   mode: 'login' | 'loading' | 'select_company' | 'suspended' | 'company_suspended';

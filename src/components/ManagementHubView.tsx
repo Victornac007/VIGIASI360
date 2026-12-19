@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useToast } from './ToastStack';
+import { ShowMoreButton } from './ShowMoreButton';
 import {
   CalendarClock,
   Check,
@@ -174,7 +176,9 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
   const perms = useMemo(() => getRolePermissions(effectiveRole), [effectiveRole]);
   const realPerms = useMemo(() => getRolePermissions(currentUser.role), [currentUser.role]);
   const [subTab, setSubTab] = useState<HubTab>(initialSubTab ?? 'clientes');
-  const [notice, setNotice] = useState<string | null>(null);
+  const pushToast = useToast();
+  const [auditVisibleCount, setAuditVisibleCount] = useState(30);
+  const [attendanceVisibleCount, setAttendanceVisibleCount] = useState(30);
 
   useEffect(() => {
     if (initialSubTab) {
@@ -294,7 +298,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
     );
     const stamp = attendanceToDate || attendanceFromDate || REFERENCE_DATE_ISO;
     downloadCsvFile(`asistencia-gps-${buildFileSlug(companyName)}-${stamp}.csv`, csv);
-    setNotice(
+    pushToast(
       `Asistencia GPS exportada en CSV (${filteredAttendance.length} registros · ${attendanceSummary.totalWorkedHours.toFixed(1)} h).`
     );
   };
@@ -309,7 +313,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
     });
     const stamp = attendanceToDate || attendanceFromDate || REFERENCE_DATE_ISO;
     downloadPdfDocument(`asistencia-gps-${buildFileSlug(companyName)}-${stamp}.pdf`, doc);
-    setNotice(
+    pushToast(
       `Reporte PDF de asistencia generado (${filteredAttendance.length} fichajes · ${attendanceSummary.totalWorkedHours.toFixed(1)} h).`
     );
   };
@@ -318,7 +322,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
     const csv = buildAuditCsv(companyName, filteredAudit, auditRangeLabel);
     const stamp = auditToDate || auditFromDate || REFERENCE_DATE_ISO;
     downloadCsvFile(`auditoria-${buildFileSlug(companyName)}-${stamp}.csv`, csv);
-    setNotice(`Bitácora de auditoría exportada en CSV (${filteredAudit.length} eventos).`);
+    pushToast(`Bitácora de auditoría exportada en CSV (${filteredAudit.length} eventos).`);
   };
 
   const handleExportAuditPdf = () => {
@@ -331,7 +335,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
     });
     const stamp = auditToDate || auditFromDate || REFERENCE_DATE_ISO;
     downloadPdfDocument(`auditoria-${buildFileSlug(companyName)}-${stamp}.pdf`, doc);
-    setNotice(`Bitácora de auditoría exportada en PDF (${filteredAudit.length} eventos).`);
+    pushToast(`Bitácora de auditoría exportada en PDF (${filteredAudit.length} eventos).`);
   };
 
   const openNewCrewBuilder = () => {
@@ -404,7 +408,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
 
     onSaveCrew(crewPayload, !existing);
     setShowCrewForm(false);
-    setNotice(
+    pushToast(
       existing
         ? `Cuadrilla ${crewPayload.name} actualizada con ${crewPayload.members.length} integrantes.`
         : `Nueva cuadrilla ${crewPayload.name} creada y lista para programar.`
@@ -629,20 +633,6 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
         </div>
       </div>
 
-      {notice && (
-        <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-xs text-blue-900">
-          <span>{notice}</span>
-          <button
-            type="button"
-            onClick={() => setNotice(null)}
-            aria-label="Cerrar notificación"
-            className="p-1 text-blue-700 hover:text-blue-900"
-          >
-            <X className="w-4 h-4" aria-hidden="true" />
-          </button>
-        </div>
-      )}
-
       {/* ─── SUB-TAB 0: CLIENTES MANDANTES Y SUCURSALES ──────────────────── */}
       {activeTab === 'clientes' && perms.canManageCrews && (
         <ClientsBranchesTab
@@ -656,7 +646,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
           onSaveClient={onSaveClient}
           onSaveSite={onSaveSite}
           onOpenClientPortal={onOpenClientPortal}
-          onNotice={setNotice}
+          onNotice={pushToast}
         />
       )}
 
@@ -667,7 +657,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
           templateConfig={templateConfig}
           sites={sites}
           onUpdateTemplateConfig={onUpdateTemplateConfig}
-          onNotice={setNotice}
+          onNotice={pushToast}
         />
       )}
 
@@ -686,7 +676,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
             <button
               type="button"
               onClick={openNewCrewBuilder}
-              className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+              className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
             >
               <Plus className="w-4 h-4" aria-hidden="true" />
               Nueva cuadrilla
@@ -915,7 +905,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
                   <button
                     type="button"
                     onClick={handleExportAttendancePdf}
-                    className="min-h-[38px] px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    className="min-h-[38px] px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
                     <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
                     Exportar PDF
@@ -1046,7 +1036,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
               </div>
             ) : (
               <div className="divide-y divide-slate-100">
-                {filteredAttendance.map((log) => (
+                {filteredAttendance.slice(0, attendanceVisibleCount).map((log) => (
                   <div
                     key={log.id}
                     className="px-4 sm:px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
@@ -1116,9 +1106,9 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
                             now.getMinutes()
                           ).padStart(2, '0')}`;
                           onCloseAttendanceLog(log.id, hhmm);
-                          setNotice(`Salida registrada manualmente para ${log.userName} a las ${hhmm}.`);
+                          pushToast(`Salida registrada manualmente para ${log.userName} a las ${hhmm}.`);
                         }}
-                        className="min-h-[40px] px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                        className="min-h-[40px] px-3.5 py-1.5 bg-blue-700 hover:bg-blue-800 text-white text-xs font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                       >
                         <Clock className="w-3.5 h-3.5" aria-hidden="true" />
                         Cerrar fichaje
@@ -1126,6 +1116,12 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
                     )}
                   </div>
                 ))}
+                <ShowMoreButton
+                  remaining={filteredAttendance.length - attendanceVisibleCount}
+                  label="Mostrar más fichajes"
+                  onClick={() => setAttendanceVisibleCount((prev) => prev + 30)}
+                  className="px-4 py-3"
+                />
               </div>
             )}
           </div>
@@ -1238,7 +1234,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
                           type="button"
                           onClick={() => {
                             onResolveApproval(req.id, 'rechazado', approvalNotes[req.id] ?? '');
-                            setNotice(`Solicitud "${req.title}" marcada como rechazada.`);
+                            pushToast(`Solicitud "${req.title}" marcada como rechazada.`, 'warning');
                           }}
                           className="min-h-[42px] px-3.5 py-2 bg-white border border-red-200 hover:bg-red-50 text-red-700 text-xs font-medium rounded-xl whitespace-nowrap"
                         >
@@ -1248,7 +1244,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
                           type="button"
                           onClick={() => {
                             onResolveApproval(req.id, 'aprobado', approvalNotes[req.id] ?? '');
-                            setNotice(`Solicitud "${req.title}" aprobada y registrada en auditoría.`);
+                            pushToast(`Solicitud "${req.title}" aprobada y registrada en auditoría.`, 'success');
                           }}
                           className="min-h-[42px] px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap"
                         >
@@ -1285,7 +1281,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
           onResetStaffPassword={onResetStaffPassword}
           onSendPasswordResetEmail={onSendPasswordResetEmail}
           onInviteUser={onInviteUser}
-          onNotice={setNotice}
+          onNotice={pushToast}
         />
       )}
 
@@ -1316,7 +1312,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
                 <button
                   type="button"
                   onClick={handleExportAuditPdf}
-                  className="min-h-[38px] px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  className="min-h-[38px] px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
                   <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
                   Exportar PDF
@@ -1439,7 +1435,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
-              {filteredAudit.map((entry) => (
+              {filteredAudit.slice(0, auditVisibleCount).map((entry) => (
                 <div
                   key={entry.id}
                   className="px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
@@ -1461,6 +1457,17 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
                   </span>
                 </div>
               ))}
+              {filteredAudit.length > auditVisibleCount && (
+                <div className="p-4 flex items-center justify-center bg-slate-50/60">
+                  <button
+                    type="button"
+                    onClick={() => setAuditVisibleCount((prev) => prev + 30)}
+                    className="min-h-[40px] px-4 py-2 bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 text-xs font-semibold rounded-xl cursor-pointer transition-colors"
+                  >
+                    Mostrar más ({filteredAudit.length - auditVisibleCount} restantes)
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1683,7 +1690,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
               </button>
               <button
                 type="submit"
-                className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5"
+                className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5"
               >
                 <Shield className="w-3.5 h-3.5" aria-hidden="true" />
                 Guardar cuadrilla
@@ -1720,7 +1727,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
               a.click();
               document.body.removeChild(a);
               URL.revokeObjectURL(url);
-              setNotice('Reporte SLA de operaciones exportado en CSV.');
+              pushToast('Reporte SLA de operaciones exportado en CSV.');
             };
 
             return (
@@ -1740,7 +1747,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
                         type="button"
                         onClick={() => {
                           const res = onBatchSchedulePreventives(false);
-                          setNotice(res.message);
+                          pushToast(res.message);
                         }}
                         className="min-h-[42px] px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                       >
@@ -1751,7 +1758,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
                     <button
                       type="button"
                       onClick={handleExportAnalyticsCsv}
-                      className="min-h-[42px] px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                      className="min-h-[42px] px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                     >
                       <Download className="w-4 h-4" aria-hidden="true" />
                       Exportar reporte SLA
@@ -1936,7 +1943,7 @@ export const ManagementHubView: React.FC<ManagementHubViewProps> = ({
                       ? handleExportAttendancePdf
                       : handleExportAuditPdf
                   }
-                  className="min-h-[36px] px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[36px] px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
                   Descargar .PDF

@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useToast } from './ToastStack';
+import { ShowMoreButton } from './ShowMoreButton';
 import {
   AlertTriangle,
   CalendarDays,
@@ -252,7 +254,8 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   const [detailTab, setDetailTab] = useState<'resumen' | 'emergencia' | 'fotos' | 'permiso'>('resumen');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [createAsUrgent, setCreateAsUrgent] = useState(false);
-  const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
+  const pushToast = useToast();
+  const [ordersVisibleCount, setOrdersVisibleCount] = useState(30);
   const [attentionTab, setAttentionTab] = useState<AttentionTab>('urgentes');
   const [attentionExpanded, setAttentionExpanded] = useState<boolean>(
     () => workOrders.some((wo) => wo.priority === 'Urgente' && wo.status !== 'Completada')
@@ -545,11 +548,11 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   const handleAutoAssignClick = () => {
     const count = onAutoAssign();
     if (count > 0) {
-      setFeedbackBanner(
+      pushToast(
         `Asignación automática completada: ${count} ${count === 1 ? 'orden asignada' : 'órdenes asignadas'} por especialidad, cercanía y carga operativa.`
       );
     } else {
-      setFeedbackBanner('Todas las órdenes activas ya cuentan con una cuadrilla asignada.');
+      pushToast('Todas las órdenes activas ya cuentan con una cuadrilla asignada.');
     }
   };
 
@@ -705,7 +708,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
 
     onCreateWorkOrder(order);
     setShowCreateModal(false);
-    setFeedbackBanner(
+    pushToast(
       newLeaveUnscheduled
         ? `Actividad ${order.code}${finalOtFolio ? ` (OT N° ${finalOtFolio})` : ''} creada como "Por programar" en el Cuadro de Mando para ${site?.name ?? 'el local seleccionado'}.`
         : `Orden ${order.code}${finalOtFolio ? ` (Folio OT N° ${finalOtFolio})` : ''} creada para ${site?.name ?? 'el local seleccionado'}.`
@@ -762,29 +765,11 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     });
     const safePermit = order.permit.permitNumber.replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase();
     downloadPdfDocument(`permiso-${safePermit}-${order.code.toLowerCase()}.pdf`, doc);
-    setFeedbackBanner(`Permiso de trabajo ${order.permit.permitNumber} descargado en formato PDF.`);
+    pushToast(`Permiso de trabajo ${order.permit.permitNumber} descargado en formato PDF.`);
   };
 
   return (
     <div className="space-y-6">
-      {/* Feedback notification */}
-      {feedbackBanner && (
-        <div
-          role="status"
-          className="flex items-center justify-between gap-4 bg-slate-900 text-white px-5 py-3.5 rounded-2xl text-sm font-medium"
-        >
-          <span className="leading-snug">{feedbackBanner}</span>
-          <button
-            type="button"
-            onClick={() => setFeedbackBanner(null)}
-            aria-label="Cerrar aviso"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl hover:bg-slate-800 shrink-0 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
-
       {/* ZONE 1: Executive Welcome Header + 1-Click Quick Actions */}
       <section
         aria-label="Bienvenida y acciones rápidas"
@@ -1457,7 +1442,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => openOrderDetail(wo, 'resumen')}
-                                className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                                className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
                               >
                                 Ver detalle
                                 <ChevronRight className="w-4 h-4" aria-hidden="true" />
@@ -1799,7 +1784,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
             </div>
           ) : (
             <div className="divide-y divide-slate-200">
-              {filteredOrders.map((wo) => {
+              {filteredOrders.slice(0, ordersVisibleCount).map((wo) => {
                 const site = siteMap[wo.siteId];
                 const client = site?.clientId ? clientMap[site.clientId] : undefined;
                 const fieldReport = reportByOrderId.get(wo.id);
@@ -2099,7 +2084,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                             type="button"
                             onClick={() => openOrderDetail(wo, 'resumen')}
                             aria-label={`Abrir detalle de ${wo.code}`}
-                            className="min-h-[44px] px-3 py-2 text-sm font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                            className="min-h-[44px] px-3 py-2 text-sm font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
                           >
                             Ver detalle
                           </button>
@@ -2156,7 +2141,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                                 onClick={() => {
                                   const created = onGenerateCorrectiveOrder(wo, fieldReport);
                                   if (created) {
-                                    setFeedbackBanner(
+                                    pushToast(
                                       `Orden correctiva ${created.code} generada con ${reportFindingsCount} hallazgos desde OT N° ${fieldReport.otFolio}.`
                                     );
                                   }
@@ -2174,6 +2159,12 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                   </article>
                 );
               })}
+              <ShowMoreButton
+                remaining={filteredOrders.length - ordersVisibleCount}
+                label="Mostrar más actividades"
+                onClick={() => setOrdersVisibleCount((prev) => prev + 30)}
+                className="px-4 py-3"
+              />
             </div>
           )}
         </section>
@@ -2495,7 +2486,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                         setSelectedOrderId(null);
                         onOpenFieldExecution(target);
                       }}
-                      className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-xl inline-flex items-center gap-2 whitespace-nowrap"
+                      className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium rounded-xl inline-flex items-center gap-2 whitespace-nowrap"
                     >
                       <ClipboardCheck className="w-4 h-4" aria-hidden="true" />
                       Abrir Planilla 22 pts y OT Digital
@@ -2549,7 +2540,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                               ...selectedOrder,
                               emergencyBriefing: sanitized,
                             });
-                            setFeedbackBanner(
+                            pushToast(
                               `Evidencia de emergencia y sugerencias actualizadas para ${selectedOrder.code}. Los técnicos asignados ya pueden verlas.`
                             );
                           }
@@ -2650,7 +2641,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
 
                     <button
                       type="submit"
-                      className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-xl inline-flex items-center gap-2"
+                      className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium rounded-xl inline-flex items-center gap-2"
                     >
                       <Upload className="w-4 h-4" aria-hidden="true" />
                       Guardar en reporte fotográfico
@@ -2683,7 +2674,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                   if (onUpdateWorkOrder) {
                     onUpdateWorkOrder(updated);
                   }
-                  setFeedbackBanner(`Permiso ${selectedOrder.permit.permitNumber} actualizado con éxito.`);
+                  pushToast(`Permiso ${selectedOrder.permit.permitNumber} actualizado con éxito.`);
                 };
 
                 const handleQuickExtend = (days: number = 3) => {
@@ -2703,7 +2694,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                   if (onUpdateWorkOrder) {
                     onUpdateWorkOrder(updated);
                   }
-                  setFeedbackBanner(`Permiso extendido por +${days} días hasta el ${renewed.validUntil}.`);
+                  pushToast(`Permiso extendido por +${days} días hasta el ${renewed.validUntil}.`);
                 };
 
                 const handleEscalateToUrgent = () => {
@@ -2716,7 +2707,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                   if (onUpdateWorkOrder) {
                     onUpdateWorkOrder(escalated);
                   }
-                  setFeedbackBanner(
+                  pushToast(
                     `Prioridad de orden ${selectedOrder.code} elevada a "Urgente" por riesgo de permiso.`
                   );
                 };
@@ -2958,7 +2949,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                       <button
                         type="button"
                         onClick={() => handleDownloadPermitPdf(selectedOrder)}
-                        className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-xl inline-flex items-center gap-2 cursor-pointer"
+                        className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium rounded-xl inline-flex items-center gap-2 cursor-pointer"
                       >
                         <Download className="w-4 h-4" aria-hidden="true" />
                         Descargar .PDF
@@ -3259,7 +3250,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                   className={`min-h-[44px] px-5 py-2 text-sm font-medium text-white rounded-xl ${
                     newPriority === 'Urgente'
                       ? 'bg-red-600 hover:bg-red-700'
-                      : 'bg-slate-900 hover:bg-slate-800'
+                      : 'bg-blue-700 hover:bg-blue-800'
                   }`}
                 >
                   Guardar actividad

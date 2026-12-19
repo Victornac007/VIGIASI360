@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useToast } from './ToastStack';
 import {
   AlertTriangle,
   Camera,
@@ -142,7 +143,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
   const [showSecondClientSig, setShowSecondClientSig] = useState(
     Boolean(existingReport?.clientSignatureSecondary?.signatureDataUrl)
   );
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const pushToast = useToast();
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [uploadingItemId, setUploadingItemId] = useState<string | null>(null);
   const [recoveredDraftAt, setRecoveredDraftAt] = useState<string | null>(null);
@@ -214,7 +215,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
     setActiveSheetId(baseRecord.sheets[0]?.id ?? '');
     setRecoveredDraftAt(null);
     setLastAutoSavedAt(null);
-    setFeedback('Se restauró la última versión guardada.');
+    pushToast('Se restauró la última versión guardada.');
   };
 
   // Quick 1st-visit curtain registration state
@@ -363,7 +364,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
         physicalFolioPhotoUrl: compressed,
         updatedAt: new Date().toISOString(),
       }));
-      setFeedback('Fotografía del folio físico en transición adjuntada.');
+      pushToast('Fotografía del folio físico en transición adjuntada.');
     } catch {
       setErrorBanner('No se pudo cargar la foto del folio físico.');
     }
@@ -403,7 +404,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
     if (existingSheet) {
       setActiveSheetId(existingSheet.id);
       setActiveTab('planilla');
-      setFeedback(`Planilla activa cambiada a "${existingSheet.curtainLabel}".`);
+      pushToast(`Planilla activa cambiada a "${existingSheet.curtainLabel}".`);
       return;
     }
     const asset = siteAssets.find((a) => a.id === assetId) ?? assets.find((a) => a.id === assetId);
@@ -419,7 +420,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
     }));
     setActiveSheetId(nextSheet.id);
     setActiveTab('planilla');
-    setFeedback(`Planilla cargada con ficha técnica de "${nextSheet.curtainLabel}".`);
+    pushToast(`Planilla cargada con ficha técnica de "${nextSheet.curtainLabel}".`);
   };
 
   useEffect(() => {
@@ -429,7 +430,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
     if (existingSheet) {
       setActiveSheetId(existingSheet.id);
       setActiveTab('planilla');
-      setFeedback(`Cortina identificada por QR: "${existingSheet.curtainLabel}".`);
+      pushToast(`Cortina identificada por QR: "${existingSheet.curtainLabel}".`);
       return;
     }
     const matchedAsset = assets.find((a) => a.id === initialFocusAssetId);
@@ -446,7 +447,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
     }));
     setActiveSheetId(nextSheet.id);
     setActiveTab('planilla');
-    setFeedback(`Planilla creada desde QR con datos técnicos de "${nextSheet.curtainLabel}".`);
+    pushToast(`Planilla creada desde QR con datos técnicos de "${nextSheet.curtainLabel}".`);
   }, [initialFocusAssetId, assets, record.sheets, template]);
 
   const handleQrCurtainDetected = (rawCode: string) => {
@@ -510,7 +511,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
     setNewCurtainWidth('');
     setNewCurtainHeight('');
     setErrorBanner(null);
-    setFeedback(
+    pushToast(
       `Cortina "${createdAsset.name}" registrada en el catálogo QR de la sucursal y abierta para inspección.`
     );
   };
@@ -623,7 +624,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
     setSelectedPartId('');
     setSelectedPartQty('1');
     setErrorBanner(null);
-    setFeedback(
+    pushToast(
       qty > remaining
         ? `Repuesto ${part.sku} agregado (+${qty} ${part.unit}). Atención: bodega solo registra ${remaining} disponibles.`
         : `Repuesto ${part.sku} · ${part.name} (+${qty} ${part.unit}) agregado. El stock se descontará al guardar o cerrar.`
@@ -644,7 +645,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
       onLocalDraftChanged?.(order.id, false);
     });
     setErrorBanner(null);
-    setFeedback(
+    pushToast(
       isOnline
         ? `Avance guardado para Folio OT N° ${savedReport.otFolio}.`
         : `Avance guardado en el teléfono (sin señal) para Folio OT N° ${savedReport.otFolio}. Se subirá automáticamente al recuperar conexión.`
@@ -817,8 +818,8 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
           })}
         </div>
 
-        {/* Offline / Draft Recovery / Feedback Banners */}
-        {(!isOnline || recoveredDraftAt || lastAutoSavedAt || feedback || errorBanner) && (
+        {/* Offline / Draft Recovery / Error Banners */}
+        {(!isOnline || recoveredDraftAt || lastAutoSavedAt || errorBanner) && (
           <div className="px-4 sm:px-6 py-2.5 space-y-2 bg-white border-b border-slate-200/80">
             {!isOnline && (
               <div
@@ -864,25 +865,6 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
                   onClick={() => setErrorBanner(null)}
                   aria-label="Cerrar alerta"
                   className="p-1 text-red-700"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
-            {feedback && (
-              <div
-                role="status"
-                className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-2 text-xs text-emerald-900"
-              >
-                <span className="inline-flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-700" aria-hidden="true" />
-                  {feedback}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setFeedback(null)}
-                  aria-label="Cerrar confirmación"
-                  className="p-1 text-emerald-700"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -2164,7 +2146,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
                         type="button"
                         onClick={() => {
                           const res = onReturnToolToWorkshop(item.tool, 'Óptimo');
-                          setFeedback(res.message);
+                          pushToast(res.message);
                         }}
                         className="min-h-[38px] px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                       >

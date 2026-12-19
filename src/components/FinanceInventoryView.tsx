@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import { useToast } from './ToastStack';
+import { ShowMoreButton } from './ShowMoreButton';
 import {
   AlertTriangle,
   BarChart3,
@@ -149,6 +151,10 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
   const [kardexTypeFilter, setKardexTypeFilter] = useState<'todos' | SparePartMovementType>('todos');
   const [kardexPartFilter, setKardexPartFilter] = useState<string>('todos');
   const [kardexSearch, setKardexSearch] = useState('');
+  const [kardexVisibleCount, setKardexVisibleCount] = useState(30);
+  const [invoicesVisibleCount, setInvoicesVisibleCount] = useState(30);
+  const [expensesVisibleCount, setExpensesVisibleCount] = useState(30);
+  const [purchaseOrdersVisibleCount, setPurchaseOrdersVisibleCount] = useState(30);
   const [closureFilter, setClosureFilter] = useState<ClosureFilter>('todas');
   const [profitabilityFilter, setProfitabilityFilter] = useState<
     'todas' | 'facturadas' | 'alerta_margen'
@@ -156,7 +162,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
   const [showInvoiceModal, setShowInvoiceModal] = useState(false);
   const [showExpenseModal, setShowExpenseModal] = useState(false);
   const [showPartModal, setShowPartModal] = useState(false);
-  const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+  const pushToast = useToast();
   const [printDocument, setPrintDocument] = useState<
     | { kind: 'profitability' }
     | { kind: 'invoice'; invoice: InvoiceRecord }
@@ -390,7 +396,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
 
     onCreateInvoice(record);
     setShowInvoiceModal(false);
-    setFeedbackMsg(`Factura ${record.number} emitida para ${record.clientName}.`);
+    pushToast(`Factura ${record.number} emitida para ${record.clientName}.`);
   };
 
   const handleExportProfitabilityCsv = () => {
@@ -403,7 +409,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
     a.download = `rentabilidad-ot-${prefix}-${REFERENCE_DATE_ISO}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    setFeedbackMsg(
+    pushToast(
       `CSV contable exportado (${filteredProfitabilityRows.length} ${filteredProfitabilityRows.length === 1 ? 'OT' : 'OTs'}).`
     );
   };
@@ -425,7 +431,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
     });
     const prefix = (company?.codePrefix ?? 'VIGIA').toLowerCase();
     downloadPdfDocument(`rentabilidad-ot-${prefix}-${REFERENCE_DATE_ISO}.pdf`, doc);
-    setFeedbackMsg(
+    pushToast(
       `PDF de rentabilidad descargado (${filteredProfitabilityRows.length} ${filteredProfitabilityRows.length === 1 ? 'OT' : 'OTs'}).`
     );
   };
@@ -438,7 +444,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
     });
     const safeNum = invoice.number.replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase();
     downloadPdfDocument(`factura-${safeNum}.pdf`, doc);
-    setFeedbackMsg(`PDF de factura ${invoice.number} descargado.`);
+    pushToast(`PDF de factura ${invoice.number} descargado.`);
   };
 
   const handleDownloadPurchaseOrderPdf = (po: PurchaseOrderRecord) => {
@@ -449,7 +455,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
     });
     const safeNum = po.poNumber.replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase();
     downloadPdfDocument(`orden-compra-${safeNum}.pdf`, doc);
-    setFeedbackMsg(`PDF de orden de compra ${po.poNumber} descargado.`);
+    pushToast(`PDF de orden de compra ${po.poNumber} descargado.`);
   };
 
   const handleExportKardexCsv = () => {
@@ -459,7 +465,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
     });
     const prefix = (company?.codePrefix ?? 'VIGIA').toLowerCase();
     downloadCsvFile(`kardex-repuestos-${prefix}-${REFERENCE_DATE_ISO}.csv`, csv);
-    setFeedbackMsg(
+    pushToast(
       `Kardex CSV exportado (${filteredKardexMovements.length} movimientos).`
     );
   };
@@ -473,7 +479,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
     });
     const prefix = (company?.codePrefix ?? 'VIGIA').toLowerCase();
     downloadPdfDocument(`kardex-repuestos-${prefix}-${REFERENCE_DATE_ISO}.pdf`, doc);
-    setFeedbackMsg(
+    pushToast(
       `Kardex PDF descargado (${filteredKardexMovements.length} movimientos).`
     );
   };
@@ -504,7 +510,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
     setExpReceipt('');
     setExpWorkOrderId('');
     setExpErr(null);
-    setFeedbackMsg(
+    pushToast(
       `Gasto de ${fmtMoney(created.amount)} registrado en ${created.category}${linkedWo ? ` (${linkedWo.code})` : ''}.`
     );
   };
@@ -533,28 +539,11 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
     setShowPartModal(false);
     setPartName('');
     setPartErr(null);
-    setFeedbackMsg(`Repuesto ${created.sku} agregado al inventario.`);
+    pushToast(`Repuesto ${created.sku} agregado al inventario.`);
   };
 
   return (
     <div className="space-y-6">
-      {feedbackMsg && (
-        <div
-          role="status"
-          className="flex items-center justify-between gap-4 bg-slate-900 text-white px-4 py-3 rounded-xl text-sm"
-        >
-          <span>{feedbackMsg}</span>
-          <button
-            type="button"
-            onClick={() => setFeedbackMsg(null)}
-            aria-label="Cerrar notificación financiera"
-            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg hover:bg-slate-800 shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
-
       {/* Interactive Financial & Technical Closure Summary Strip */}
       <section aria-label="Resumen financiero y cierre técnico" className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <button
@@ -747,7 +736,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                 <button
                   type="button"
                   onClick={handleExportProfitabilityCsv}
-                  className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
                   <Download className="w-4 h-4" aria-hidden="true" />
                   Exportar CSV contable
@@ -758,7 +747,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
               <button
                 type="button"
                 onClick={handleOpenInvoiceModal}
-                className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap"
+                className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap"
               >
                 <Plus className="w-4 h-4" aria-hidden="true" />
                 Emitir factura desde OT
@@ -771,7 +760,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                   setExpErr(null);
                   setShowExpenseModal(true);
                 }}
-                className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap"
+                className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap"
               >
                 <Plus className="w-4 h-4" aria-hidden="true" />
                 Registrar gasto
@@ -784,7 +773,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                   setPartErr(null);
                   setShowPartModal(true);
                 }}
-                className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap"
+                className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap"
               >
                 <Plus className="w-4 h-4" aria-hidden="true" />
                 Nuevo repuesto
@@ -803,7 +792,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                 <button
                   type="button"
                   onClick={handleExportKardexCsv}
-                  className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
                   <Download className="w-4 h-4" aria-hidden="true" />
                   Exportar CSV
@@ -982,7 +971,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                             aria-label={`Cierre técnico Gmail de ${order.code}`}
                             className={`min-h-[42px] px-3.5 py-2 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap ${
                               stage === 'listo_cierre_tecnico'
-                                ? 'bg-slate-900 hover:bg-slate-800 text-white'
+                                ? 'bg-blue-700 hover:bg-blue-800 text-white'
                                 : 'border border-slate-300 bg-white hover:bg-slate-50 text-slate-800'
                             }`}
                           >
@@ -1001,7 +990,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                               type="button"
                               onClick={() => {
                                 onCreateInvoiceFromClosure(order);
-                                setFeedbackMsg(
+                                pushToast(
                                   `Factura emitida para ${order.code} (${pkg.ocNumber || 'respaldo comercial'}).`
                                 );
                               }}
@@ -1238,7 +1227,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
         {/* Sub-tab 1: Facturación */}
         {activeSubTab === 'facturas' && (
           <div className="divide-y divide-slate-100">
-            {invoices.map((inv) => {
+            {invoices.slice(0, invoicesVisibleCount).map((inv) => {
               const totals = calculateInvoiceTotals(inv);
               const statusColor =
                 inv.status === 'Pagada'
@@ -1309,7 +1298,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                           type="button"
                           onClick={() => {
                             onUpdateInvoiceStatus(inv.id, 'Pagada');
-                            setFeedbackMsg(`Factura ${inv.number} marcada como pagada.`);
+                            pushToast(`Factura ${inv.number} marcada como pagada.`);
                           }}
                           className="min-h-[44px] px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                         >
@@ -1326,13 +1315,19 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                 </div>
               );
             })}
+            <ShowMoreButton
+              remaining={invoices.length - invoicesVisibleCount}
+              label="Mostrar más facturas"
+              onClick={() => setInvoicesVisibleCount((prev) => prev + 30)}
+              className="px-4 py-3"
+            />
           </div>
         )}
 
         {/* Sub-tab 2: Control de Gastos */}
         {activeSubTab === 'gastos' && (
           <div className="divide-y divide-slate-100">
-            {expenses.map((exp) => {
+            {expenses.slice(0, expensesVisibleCount).map((exp) => {
               const crew = exp.crewId ? crewMap[exp.crewId] : undefined;
               const linkedWo = exp.workOrderId ? workOrderMap[exp.workOrderId] : undefined;
               const statusLabel =
@@ -1385,6 +1380,12 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                 </div>
               );
             })}
+            <ShowMoreButton
+              remaining={expenses.length - expensesVisibleCount}
+              label="Mostrar más gastos"
+              onClick={() => setExpensesVisibleCount((prev) => prev + 30)}
+              className="px-4 py-3"
+            />
           </div>
         )}
 
@@ -1482,7 +1483,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                 type="button"
                 onClick={() => {
                   const res = onCreatePurchaseOrder();
-                  setFeedbackMsg(res.message);
+                  pushToast(res.message);
                 }}
                 className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center gap-2 whitespace-nowrap cursor-pointer shrink-0"
               >
@@ -1501,7 +1502,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                 </p>
               </div>
             ) : (
-              purchaseOrders.map((po) => {
+              purchaseOrders.slice(0, purchaseOrdersVisibleCount).map((po) => {
                 const isReceived = po.status === 'recibida';
                 const isCancelled = po.status === 'cancelada';
                 const statusColor = isReceived
@@ -1569,7 +1570,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                             type="button"
                             onClick={() => {
                               const res = onReceivePurchaseOrder(po.id);
-                              setFeedbackMsg(res.message);
+                              pushToast(res.message);
                             }}
                             aria-label={`Recibir orden de compra ${po.poNumber}`}
                             className="min-h-[44px] px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
@@ -1582,7 +1583,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                               type="button"
                               onClick={() => {
                                 const res = onCancelPurchaseOrder(po.id);
-                                setFeedbackMsg(res.message);
+                                pushToast(res.message);
                               }}
                               className="min-h-[44px] px-3.5 py-2 border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-medium rounded-xl whitespace-nowrap cursor-pointer"
                             >
@@ -1602,6 +1603,11 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                 );
               })
             )}
+            <ShowMoreButton
+              remaining={purchaseOrders.length - purchaseOrdersVisibleCount}
+              label="Mostrar más órdenes de compra"
+              onClick={() => setPurchaseOrdersVisibleCount((prev) => prev + 30)}
+            />
           </div>
         )}
 
@@ -1692,7 +1698,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {filteredKardexMovements.map((m) => (
+                      {filteredKardexMovements.slice(0, kardexVisibleCount).map((m) => (
                         <tr key={m.id} className="hover:bg-slate-50/60">
                           <td className="py-2.5 pl-4 pr-2 font-mono text-slate-600 tabular-nums whitespace-nowrap">
                             {m.date}
@@ -1732,7 +1738,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
 
                 {/* Mobile Kardex Cards */}
                 <div className="md:hidden divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
-                  {filteredKardexMovements.map((m) => (
+                  {filteredKardexMovements.slice(0, kardexVisibleCount).map((m) => (
                     <div key={m.id} className="p-3.5 bg-white space-y-1.5 text-xs">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono font-semibold text-slate-900">
@@ -1756,6 +1762,18 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                     </div>
                   ))}
                 </div>
+
+                {filteredKardexMovements.length > kardexVisibleCount && (
+                  <div className="pt-1 flex items-center justify-center">
+                    <button
+                      type="button"
+                      onClick={() => setKardexVisibleCount((prev) => prev + 30)}
+                      className="min-h-[40px] px-4 py-2 bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 text-xs font-semibold rounded-xl cursor-pointer transition-colors"
+                    >
+                      Mostrar más movimientos ({filteredKardexMovements.length - kardexVisibleCount} restantes)
+                    </button>
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -1850,7 +1868,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="min-h-[44px] px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-xl"
+                  className="min-h-[44px] px-5 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium rounded-xl"
                 >
                   Emitir factura
                 </button>
@@ -1985,7 +2003,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="min-h-[44px] px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-xl"
+                  className="min-h-[44px] px-5 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium rounded-xl"
                 >
                   Guardar gasto
                 </button>
@@ -2097,7 +2115,7 @@ export const FinanceInventoryView: React.FC<FinanceInventoryViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="min-h-[44px] px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-xl"
+                  className="min-h-[44px] px-5 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium rounded-xl"
                 >
                   Guardar repuesto
                 </button>

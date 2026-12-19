@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useToast } from './ToastStack';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -6,13 +7,16 @@ import {
   CalendarCheck2,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Clock,
   FileText,
   MapPin,
   Plus,
   RefreshCw,
+  Search,
   UserCheck,
   UserMinus,
   UserPlus,
@@ -188,7 +192,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   const [editCrewId, setEditCrewId] = useState<string>('');
   const [editMemberUids, setEditMemberUids] = useState<string[]>([]);
   const [showNewModal, setShowNewModal] = useState(false);
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const pushToast = useToast();
 
   // Active scheduling mode state (monthly calendar + individual technician picker)
   const [localSchedulingOrderId, setLocalSchedulingOrderId] = useState<string | null>(
@@ -199,6 +203,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   const [planDuration, setPlanDuration] = useState<number>(120);
   const [planSelectedTechIds, setPlanSelectedTechIds] = useState<string[]>([]);
   const [lastScheduledSummary, setLastScheduledSummary] = useState<string | null>(null);
+  const [techFilterQuery, setTechFilterQuery] = useState<string>('');
+  const [showBusyTechs, setShowBusyTechs] = useState<boolean>(false);
 
   // New scheduled job form state
   const [newTitle, setNewTitle] = useState('');
@@ -546,7 +552,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     }.`;
 
     setLastScheduledSummary(summary);
-    setFeedback(summary);
+    pushToast(summary);
     setActiveSchedulingId(null);
   };
 
@@ -574,7 +580,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       assignedCrewId: matchedCrewId,
       assignedMemberUids: editMemberUids,
     });
-    setFeedback('Horario y técnicos actualizados en el calendario.');
+    pushToast('Horario y técnicos actualizados en el calendario.');
     setEditingOrderId(null);
   };
 
@@ -584,7 +590,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     if (!order || !crew) return;
     const nextSlot = findNextAvailableSlot(order, workOrders, crew, sites);
     if (!nextSlot) {
-      setFeedback(
+      pushToast(
         `No hay hueco libre en el turno de ${crew.name} (${crew.shiftStart}–${crew.shiftEnd}). Prueba reasignar técnicos o cuadrilla.`
       );
       return;
@@ -598,7 +604,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         ? order.assignedMemberUids
         : crew.memberUids ?? [],
     });
-    setFeedback(
+    pushToast(
       `${order.code} reprogramada al siguiente hueco libre (${nextSlot}) con ${crew.name}.`
     );
   };
@@ -608,7 +614,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     if (!order) return;
     const candidates = findAvailableCrewsForSlot(order, workOrders, crews, sites);
     if (candidates.length === 0) {
-      setFeedback(
+      pushToast(
         `Ninguna cuadrilla tiene libre la franja ${order.scheduledTime}. Usa el panel de técnicos o "Siguiente hueco libre".`
       );
       return;
@@ -622,13 +628,13 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       assignedCrewId: chosen.id,
       assignedMemberUids: chosen.memberUids ?? [],
     });
-    setFeedback(`${order.code} reasignada sin conflictos a ${chosen.name}.`);
+    pushToast(`${order.code} reasignada sin conflictos a ${chosen.name}.`);
   };
 
   const handleBatchAssignDay = () => {
     const plan = assignAvailableCrewsForDate(workOrders, crews, sites, selectedDate);
     if (plan.assignments.length === 0) {
-      setFeedback(
+      pushToast(
         'No hay franjas libres compatibles para las órdenes pendientes de este día. Ajusta hora manualmente.'
       );
       return;
@@ -648,7 +654,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         });
       }
     }
-    setFeedback(
+    pushToast(
       plan.unresolvedOrderIds.length > 0
         ? `${plan.assignments.length} orden(es) asignadas sin solapamiento; ${plan.unresolvedOrderIds.length} requiere(n) ajuste manual de hora.`
         : `${plan.assignments.length} orden(es) del ${selectedDate} asignadas automáticamente a cuadrillas libres.`
@@ -724,7 +730,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     setNewPurchaseOrder('');
     setNewWorkshopTime('');
     setShowNewModal(false);
-    setFeedback(
+    pushToast(
       `Trabajo ${newOrder.code} (Folio OT N° ${folio}) programado para las ${cleanStoreTime} (${selectedDate}).`
     );
   };
@@ -1040,20 +1046,6 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           </div>
         )}
       </section>
-
-      {feedback && !lastScheduledSummary && (
-        <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-xs sm:text-sm text-blue-900">
-          <span>{feedback}</span>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            aria-label="Cerrar aviso"
-            className="p-1 text-blue-700 hover:text-blue-900 cursor-pointer"
-          >
-            <X className="w-4 h-4" aria-hidden="true" />
-          </button>
-        </div>
-      )}
 
       {/* ═══════════════════════════════════════════════════════════════════════ */}
       {/* VIEW 1: MONTHLY OCCUPANCY CALENDAR + DAILY TECHNICIAN AVAILABILITY      */}
@@ -1397,14 +1389,46 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   </span>
                 </div>
 
-                {freeTechnicians.length === 0 ? (
-                  <p className="text-xs sm:text-sm text-slate-600">
-                    No hay técnicos libres en la franja {planTimeWindow.startLabel}–
-                    {planTimeWindow.endLabel}. Prueba cambiar la hora o elegir otro día del mes.
-                  </p>
-                ) : (
-                  <div className="divide-y divide-slate-100">
-                    {freeTechnicians.map((item) => {
+                {(freeTechnicians.length + busyTechnicians.length > 4 || techFilterQuery) && (
+                  <div className="relative">
+                    <Search
+                      className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="search"
+                      value={techFilterQuery}
+                      onChange={(e) => setTechFilterQuery(e.target.value)}
+                      placeholder="Filtrar técnico o cuadrilla..."
+                      aria-label="Filtrar técnicos por nombre o cuadrilla"
+                      className="w-full min-h-[38px] pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                    />
+                  </div>
+                )}
+
+                {(() => {
+                  const q = techFilterQuery.trim().toLowerCase();
+                  const visibleFree = q
+                    ? freeTechnicians.filter((item) =>
+                        `${item.technician.displayName} ${item.technician.crewName ?? ''}`
+                          .toLowerCase()
+                          .includes(q)
+                      )
+                    : freeTechnicians;
+
+                  if (visibleFree.length === 0) {
+                    return (
+                      <p className="text-xs sm:text-sm text-slate-600">
+                        {q
+                          ? `Sin técnicos libres que coincidan con "${techFilterQuery}".`
+                          : `No hay técnicos libres en la franja ${planTimeWindow.startLabel}–${planTimeWindow.endLabel}. Prueba cambiar la hora o elegir otro día del mes.`}
+                      </p>
+                    );
+                  }
+
+                  return (
+                    <div className="divide-y divide-slate-100">
+                      {visibleFree.map((item) => {
                       const isPicked = planSelectedTechIds.includes(item.technician.id);
                       return (
                         <div
@@ -1466,96 +1490,143 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                       );
                     })}
                   </div>
-                )}
+                  );
+                })()}
               </div>
 
-              {/* BUSY / OUT-OF-SHIFT TECHNICIANS SECTION */}
-              <div className="p-4 sm:p-5 border-b border-slate-200 space-y-3 bg-slate-50/50">
-                <h4 className="text-sm font-bold text-red-800">
-                  Técnicos OCUPADOS o fuera de turno ({busyTechnicians.length})
-                </h4>
+              {/* BUSY / OUT-OF-SHIFT TECHNICIANS SECTION (collapsible for balanced height) */}
+              {(() => {
+                const q = techFilterQuery.trim().toLowerCase();
+                const visibleBusy = q
+                  ? busyTechnicians.filter((item) =>
+                      `${item.technician.displayName} ${item.technician.crewName ?? ''}`
+                        .toLowerCase()
+                        .includes(q)
+                    )
+                  : busyTechnicians;
+                const expanded =
+                  showBusyTechs || Boolean(q) || (Boolean(schedulingOrder) && selectedTechClashes.length > 0);
 
-                {busyTechnicians.length === 0 ? (
-                  <p className="text-xs sm:text-sm text-slate-600">
-                    Todo el personal técnico está libre en este horario.
-                  </p>
-                ) : (
-                  <div className="divide-y divide-slate-200/70">
-                    {busyTechnicians.map((item) => {
-                      const isPicked = planSelectedTechIds.includes(item.technician.id);
-                      return (
-                        <div
-                          key={item.technician.id}
-                          className="py-2.5 first:pt-0 last:pb-0 flex items-start justify-between gap-3"
-                        >
-                          <div className="min-w-0 space-y-0.5">
-                            <p className="text-sm font-bold text-slate-900 truncate">
-                              {item.technician.displayName}
-                            </p>
-                            <p className="text-xs text-slate-600 truncate">
-                              {item.technician.crewName} · Turno{' '}
-                              <span className="font-mono tabular-nums">
-                                {item.technician.shiftStart}–{item.technician.shiftEnd}
-                              </span>
-                            </p>
-                            {item.status === 'fuera_turno' ? (
-                              <p className="text-xs font-semibold text-amber-800">
-                                {item.technician.isOnRest
-                                  ? 'En descanso'
-                                  : `Fuera de turno (${item.technician.shiftStart}–${item.technician.shiftEnd})`}
-                              </p>
-                            ) : (
-                              <div className="space-y-0.5">
-                                {item.conflictingCommitments.map((c) => (
-                                  <p key={c.orderId} className="text-xs text-red-800 font-medium">
-                                    Ocupado{' '}
-                                    <span className="font-mono font-bold">
-                                      {c.startLabel}–{c.endLabel}
-                                    </span>{' '}
-                                    · {c.siteName} ({c.otFolio ? `OT ${c.otFolio}` : c.code})
+                return (
+                  <div className="p-4 sm:p-5 border-b border-slate-200 space-y-3 bg-slate-50/50">
+                    <button
+                      type="button"
+                      onClick={() => setShowBusyTechs((prev) => !prev)}
+                      aria-expanded={expanded}
+                      className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+                    >
+                      <h4 className="text-sm font-bold text-red-800">
+                        Técnicos OCUPADOS o fuera de turno ({visibleBusy.length})
+                      </h4>
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 shrink-0">
+                        {expanded ? 'Ocultar' : 'Ver detalle'}
+                        {expanded ? (
+                          <ChevronUp className="w-4 h-4" aria-hidden="true" />
+                        ) : (
+                          <ChevronDown className="w-4 h-4" aria-hidden="true" />
+                        )}
+                      </span>
+                    </button>
+
+                    {!expanded ? (
+                      visibleBusy.length === 0 ? (
+                        <p className="text-xs text-slate-600">
+                          Todo el personal técnico está libre en este horario.
+                        </p>
+                      ) : (
+                        <p className="text-xs text-slate-600 truncate">
+                          {visibleBusy
+                            .slice(0, 4)
+                            .map((i) => i.technician.displayName)
+                            .join(', ')}
+                          {visibleBusy.length > 4 ? ` y ${visibleBusy.length - 4} más` : ''}
+                        </p>
+                      )
+                    ) : visibleBusy.length === 0 ? (
+                      <p className="text-xs sm:text-sm text-slate-600">
+                        {q
+                          ? `Sin técnicos ocupados que coincidan con "${techFilterQuery}".`
+                          : 'Todo el personal técnico está libre en este horario.'}
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-slate-200/70">
+                        {visibleBusy.map((item) => {
+                          const isPicked = planSelectedTechIds.includes(item.technician.id);
+                          return (
+                            <div
+                              key={item.technician.id}
+                              className="py-2.5 first:pt-0 last:pb-0 flex items-start justify-between gap-3"
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <p className="text-sm font-bold text-slate-900 truncate">
+                                  {item.technician.displayName}
+                                </p>
+                                <p className="text-xs text-slate-600 truncate">
+                                  {item.technician.crewName} · Turno{' '}
+                                  <span className="font-mono tabular-nums">
+                                    {item.technician.shiftStart}–{item.technician.shiftEnd}
+                                  </span>
+                                </p>
+                                {item.status === 'fuera_turno' ? (
+                                  <p className="text-xs font-semibold text-amber-800">
+                                    {item.technician.isOnRest
+                                      ? 'En descanso'
+                                      : `Fuera de turno (${item.technician.shiftStart}–${item.technician.shiftEnd})`}
                                   </p>
-                                ))}
-                                {item.nextFreeWindowLabel && (
-                                  <p className="text-xs text-emerald-800 font-medium">
-                                    Libre hoy en tramo:{' '}
-                                    <span className="font-mono font-bold">
-                                      {item.nextFreeWindowLabel}
-                                    </span>
-                                  </p>
+                                ) : (
+                                  <div className="space-y-0.5">
+                                    {item.conflictingCommitments.map((c) => (
+                                      <p key={c.orderId} className="text-xs text-red-800 font-medium">
+                                        Ocupado{' '}
+                                        <span className="font-mono font-bold">
+                                          {c.startLabel}–{c.endLabel}
+                                        </span>{' '}
+                                        · {c.siteName} ({c.otFolio ? `OT ${c.otFolio}` : c.code})
+                                      </p>
+                                    ))}
+                                    {item.nextFreeWindowLabel && (
+                                      <p className="text-xs text-emerald-800 font-medium">
+                                        Libre hoy en tramo:{' '}
+                                        <span className="font-mono font-bold">
+                                          {item.nextFreeWindowLabel}
+                                        </span>
+                                      </p>
+                                    )}
+                                  </div>
                                 )}
                               </div>
-                            )}
-                          </div>
 
-                          {schedulingOrder && canManageSchedule && (
-                            <button
-                              type="button"
-                              onClick={() => togglePlanTechnician(item.technician.id)}
-                              className={`min-h-[38px] px-2.5 py-1.5 text-xs font-semibold rounded-xl inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
-                                isPicked
-                                  ? 'bg-red-700 hover:bg-red-800 text-white'
-                                  : 'bg-white border border-slate-300 hover:bg-slate-100 text-slate-700'
-                              }`}
-                            >
-                              {isPicked ? (
-                                <>
-                                  <UserMinus className="w-3.5 h-3.5" aria-hidden="true" />
-                                  Quitar
-                                </>
-                              ) : (
-                                <>
-                                  <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
-                                  Igual sumar
-                                </>
+                              {schedulingOrder && canManageSchedule && (
+                                <button
+                                  type="button"
+                                  onClick={() => togglePlanTechnician(item.technician.id)}
+                                  className={`min-h-[38px] px-2.5 py-1.5 text-xs font-semibold rounded-xl inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
+                                    isPicked
+                                      ? 'bg-red-700 hover:bg-red-800 text-white'
+                                      : 'bg-white border border-slate-300 hover:bg-slate-100 text-slate-700'
+                                  }`}
+                                >
+                                  {isPicked ? (
+                                    <>
+                                      <UserMinus className="w-3.5 h-3.5" aria-hidden="true" />
+                                      Quitar
+                                    </>
+                                  ) : (
+                                    <>
+                                      <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                                      Igual sumar
+                                    </>
+                                  )}
+                                </button>
                               )}
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
+                );
+              })()}
 
               {/* CONFIRM SCHEDULING FOOTER */}
               {schedulingOrder && canManageSchedule && (
@@ -1949,7 +2020,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => setActiveSchedulingId(order.id)}
-                                  className="min-h-[36px] px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer"
+                                  className="min-h-[36px] px-2.5 py-1 bg-blue-700 hover:bg-blue-800 text-white text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer"
                                 >
                                   Reprogramar
                                 </button>
@@ -2220,7 +2291,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                           <button
                             type="button"
                             onClick={() => setActiveSchedulingId(order.id)}
-                            className="min-h-[40px] px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl whitespace-nowrap cursor-pointer"
+                            className="min-h-[40px] px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl whitespace-nowrap cursor-pointer"
                           >
                             Reprogramar
                           </button>
@@ -2415,7 +2486,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => setActiveSchedulingId(order.id)}
-                                    className="min-h-[40px] px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-xl whitespace-nowrap cursor-pointer"
+                                    className="min-h-[40px] px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white text-xs font-medium rounded-xl whitespace-nowrap cursor-pointer"
                                   >
                                     Reprogramar
                                   </button>
@@ -2736,7 +2807,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               </button>
               <button
                 type="submit"
-                className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl cursor-pointer"
+                className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl cursor-pointer"
               >
                 Confirmar programación
               </button>
@@ -2761,7 +2832,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           onClose={() => setRosterOrderId(null)}
           onMarkAccessRosterSent={(orderId) => {
             onMarkAccessRosterSent(orderId);
-            setFeedback(`Nómina de acceso marcada como enviada para ${rosterOrder.code}.`);
+            pushToast(`Nómina de acceso marcada como enviada para ${rosterOrder.code}.`);
           }}
         />
       )}

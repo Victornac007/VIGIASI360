@@ -536,7 +536,7 @@ export const QuickCreateActivityModal: React.FC<QuickCreateActivityModalProps> =
               </button>
               <button
                 type="submit"
-                className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-xl cursor-pointer"
+                className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-xl cursor-pointer"
               >
                 {leaveUnscheduled ? 'Guardar "Por programar"' : 'Guardar actividad'}
               </button>

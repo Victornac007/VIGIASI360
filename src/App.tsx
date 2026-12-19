@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import {
   applyOtPdfAttachmentToOrder,
@@ -22,6 +22,7 @@ import {
   QrCode,
   Receipt,
   RotateCcw,
+  Search,
   ShieldCheck,
   Type,
   Users,
@@ -146,31 +147,71 @@ import {
   slugifyCompanyId,
 } from './utils/governanceEngine';
 import { AuthGateScreen } from './components/AuthGateScreen';
-import {
-  CompaniesAdminView,
-  COMPANY_ACCENT_STYLES,
-  type CreateCompanyInput,
-  type UpdateCompanyInput,
+import { COMPANY_ACCENT_STYLES } from './lib/companyAccents';
+import type {
+  CreateCompanyInput,
+  UpdateCompanyInput,
 } from './components/CompaniesAdminView';
-import { OperationsView } from './components/OperationsView';
-import { ActivitiesCommandBoard } from './components/ActivitiesCommandBoard';
-import { QuickCreateActivityModal } from './components/QuickCreateActivityModal';
-import { PermitsManagementModal } from './components/PermitsManagementModal';
 import {
   createWorkPermitPdfDocument,
   downloadPdfDocument,
 } from './utils/reportingExportEngine';
-import { ScheduleView } from './components/ScheduleView';
-import { MapLogisticsView } from './components/MapLogisticsView';
-import { StoreAssetsView } from './components/StoreAssetsView';
-import { ToolsQrView } from './components/ToolsQrView';
-import { FinanceInventoryView } from './components/FinanceInventoryView';
-import { ManagementHubView } from './components/ManagementHubView';
-import { OperarioHomeView } from './components/OperarioHomeView';
-import { FieldExecutionModal } from './components/FieldExecutionModal';
-import { FieldReportPrintModal } from './components/FieldReportPrintModal';
-import { TechnicalClosureModal } from './components/TechnicalClosureModal';
-import { ClientPortalView } from './components/ClientPortalView';
+import { useGlobalModalEscape } from './hooks/useGlobalModalEscape';
+import { ModuleErrorBoundary } from './components/ModuleErrorBoundary';
+import { ModuleLoadingFallback } from './components/ModuleLoadingFallback';
+import { ToastProvider, ToastStack, useToastQueue } from './components/ToastStack';
+import { GlobalQuickSearchModal } from './components/GlobalQuickSearchModal';
+
+const CompaniesAdminView = lazy(() =>
+  import('./components/CompaniesAdminView').then((m) => ({ default: m.CompaniesAdminView }))
+);
+const OperationsView = lazy(() =>
+  import('./components/OperationsView').then((m) => ({ default: m.OperationsView }))
+);
+const ActivitiesCommandBoard = lazy(() =>
+  import('./components/ActivitiesCommandBoard').then((m) => ({ default: m.ActivitiesCommandBoard }))
+);
+const QuickCreateActivityModal = lazy(() =>
+  import('./components/QuickCreateActivityModal').then((m) => ({
+    default: m.QuickCreateActivityModal,
+  }))
+);
+const PermitsManagementModal = lazy(() =>
+  import('./components/PermitsManagementModal').then((m) => ({ default: m.PermitsManagementModal }))
+);
+const ScheduleView = lazy(() =>
+  import('./components/ScheduleView').then((m) => ({ default: m.ScheduleView }))
+);
+const MapLogisticsView = lazy(() =>
+  import('./components/MapLogisticsView').then((m) => ({ default: m.MapLogisticsView }))
+);
+const StoreAssetsView = lazy(() =>
+  import('./components/StoreAssetsView').then((m) => ({ default: m.StoreAssetsView }))
+);
+const ToolsQrView = lazy(() =>
+  import('./components/ToolsQrView').then((m) => ({ default: m.ToolsQrView }))
+);
+const FinanceInventoryView = lazy(() =>
+  import('./components/FinanceInventoryView').then((m) => ({ default: m.FinanceInventoryView }))
+);
+const ManagementHubView = lazy(() =>
+  import('./components/ManagementHubView').then((m) => ({ default: m.ManagementHubView }))
+);
+const OperarioHomeView = lazy(() =>
+  import('./components/OperarioHomeView').then((m) => ({ default: m.OperarioHomeView }))
+);
+const FieldExecutionModal = lazy(() =>
+  import('./components/FieldExecutionModal').then((m) => ({ default: m.FieldExecutionModal }))
+);
+const FieldReportPrintModal = lazy(() =>
+  import('./components/FieldReportPrintModal').then((m) => ({ default: m.FieldReportPrintModal }))
+);
+const TechnicalClosureModal = lazy(() =>
+  import('./components/TechnicalClosureModal').then((m) => ({ default: m.TechnicalClosureModal }))
+);
+const ClientPortalView = lazy(() =>
+  import('./components/ClientPortalView').then((m) => ({ default: m.ClientPortalView }))
+);
 import type {
   CreateStaffMemberInput,
   ResetStaffPasswordInput,
@@ -419,6 +460,24 @@ const SECTION_TITLES: Record<NavTab, { title: string; shortLabel: string }> = {
   finanzas: { title: 'Finanzas e Inventario', shortLabel: 'Finanzas' },
 };
 
+const VALID_NAV_TABS: ReadonlySet<NavTab> = new Set<NavTab>([
+  'empresas',
+  'operaciones',
+  'cuadro_mando',
+  'agenda',
+  'mapa',
+  'activos',
+  'herramientas',
+  'gestion',
+  'finanzas',
+]);
+
+function readTabFromHash(): NavTab | null {
+  if (typeof window === 'undefined') return null;
+  const cleaned = window.location.hash.replace(/^#\/?/, '').trim() as NavTab;
+  return VALID_NAV_TABS.has(cleaned) ? cleaned : null;
+}
+
 export default function App() {
   const autostart = useMemo(() => getAutostartConfig(), []);
   const clientPortalUrl = useMemo(() => getClientPortalUrlParams(), []);
@@ -460,13 +519,14 @@ export default function App() {
   );
   const [cloudState, setCloudState] = useState<OperationsState>(() => createEmptyOperationsState());
 
-  const [activeTab, setActiveTab] = useState<NavTab>('operaciones');
+  const [activeTab, setActiveTab] = useState<NavTab>(() => readTabFromHash() ?? 'operaciones');
   const [managementInitialSubTab, setManagementInitialSubTab] = useState<
     'clientes' | 'plantillas' | 'equipos' | 'planilla' | 'asistencia' | 'aprobaciones' | 'auditoria' | 'analitica'
   >('clientes');
   const [mapFocusCrewId, setMapFocusCrewId] = useState<string | null>(null);
   const [mapFocusSiteId, setMapFocusSiteId] = useState<string | null>(null);
   const [mobileMoreOpen, setMobileMoreOpen] = useState<boolean>(false);
+  const [quickSearchOpen, setQuickSearchOpen] = useState<boolean>(false);
   const [fieldExecutionOrderId, setFieldExecutionOrderId] = useState<string | null>(null);
   const [fieldExecutionFocusAssetId, setFieldExecutionFocusAssetId] = useState<string | null>(null);
   const [technicalClosureOrderId, setTechnicalClosureOrderId] = useState<string | null>(null);
@@ -477,6 +537,9 @@ export default function App() {
   const [schedulingOrderId, setSchedulingOrderId] = useState<string | null>(null);
   const [quickCreateActivityOpen, setQuickCreateActivityOpen] = useState<boolean>(false);
   const [permitsModalOpen, setPermitsModalOpen] = useState<boolean>(false);
+  const { toasts, pushToast, dismissToast } = useToastQueue();
+  useGlobalModalEscape();
+
   const [comfortTextMode, setComfortTextMode] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     try {
@@ -495,6 +558,40 @@ export default function App() {
       // Ignore storage quota / private mode errors
     }
   }, [comfortTextMode]);
+
+  // Sync active tab with URL hash so refresh & Back/Forward preserve navigation
+  useEffect(() => {
+    if (typeof window === 'undefined' || clientPortalUrl.enabled) return;
+    const expectedHash = `#/${activeTab}`;
+    if (window.location.hash !== expectedHash) {
+      window.history.pushState(null, '', expectedHash);
+    }
+  }, [activeTab, clientPortalUrl.enabled]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || clientPortalUrl.enabled) return;
+    const handleHashChange = () => {
+      const fromHash = readTabFromHash();
+      if (fromHash) {
+        setActiveTab(fromHash);
+      }
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, [clientPortalUrl.enabled]);
+
+  // Global Ctrl+K / Cmd+K quick search shortcut
+  useEffect(() => {
+    if (typeof window === 'undefined' || clientPortalUrl.enabled) return;
+    const handleQuickSearchKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setQuickSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleQuickSearchKey);
+    return () => window.removeEventListener('keydown', handleQuickSearchKey);
+  }, [clientPortalUrl.enabled]);
 
   const accessibleCompanies = useMemo(
     () => (currentUser ? getAccessibleCompaniesForUser(currentUser, companies) : []),
@@ -977,6 +1074,7 @@ export default function App() {
     if (navigateToOps) {
       setActiveTab('operaciones');
     }
+    pushToast(`Espacio activo: ${targetCompany.name}`, 'info', 2800);
   };
 
   const handleReturnToWelcomeFilter = () => {
@@ -1435,6 +1533,7 @@ export default function App() {
       void upsertWorkOrderDoc(activeCompanyId, updatedOrder);
     }
     recordAudit('operaciones', 'Cambio de estado de orden', workOrderId, `Estado cambiado a ${status}.`);
+    pushToast(`Estado actualizado a "${status}"`, 'success');
   };
 
   const handleAddPhoto = (workOrderId: string, photo: PhotoEvidence) => {
@@ -1791,6 +1890,10 @@ export default function App() {
       workOrders: [enriched, ...prev.workOrders],
       templateConfig: nextTemplateConfig ?? prev.templateConfig,
     }));
+    pushToast(
+      `Actividad creada: ${enriched.otFolio ? `OT ${enriched.otFolio}` : enriched.code}`,
+      'success'
+    );
     if (useCloudData) {
       const uploaderUid = currentUser?.uid || auth.currentUser?.uid || 'admin';
       const uploaderName = currentUser?.displayName || auth.currentUser?.displayName || 'Administrador';
@@ -3478,6 +3581,7 @@ export default function App() {
         [DEMO_COMPANY_ID]: INITIAL_STATE,
       }));
       setPreviewRole(null);
+      pushToast('Datos de demostración restablecidos.', 'info');
       return;
     }
     setCompanies(INITIAL_COMPANIES);
@@ -3485,6 +3589,7 @@ export default function App() {
     setActiveCompanyId(DEFAULT_COMPANY_ID);
     setPreviewRole(null);
     window.localStorage.removeItem(STORAGE_KEY);
+    pushToast('Datos base restablecidos.', 'info');
   };
 
   // ─── Read-Only Client / Mandante Portal (Direct Shareable Link) ──────────
@@ -3526,16 +3631,20 @@ export default function App() {
     }
 
     return (
-      <ClientPortalView
-        company={portalCompany}
-        client={portalClient}
-        sites={portalState.sites}
-        assets={portalState.assets}
-        workOrders={portalState.workOrders}
-        fieldReports={portalState.fieldReports}
-        templateConfig={portalState.templateConfig}
-        isPublicLink
-      />
+      <ModuleErrorBoundary moduleLabel="Portal Cliente" resetKey={`${portalCompany.id}:${portalClient.id}`}>
+        <Suspense fallback={<div className="min-h-screen bg-canvas p-6"><ModuleLoadingFallback label="Cargando Portal Cliente..." /></div>}>
+          <ClientPortalView
+            company={portalCompany}
+            client={portalClient}
+            sites={portalState.sites}
+            assets={portalState.assets}
+            workOrders={portalState.workOrders}
+            fieldReports={portalState.fieldReports}
+            templateConfig={portalState.templateConfig}
+            isPublicLink
+          />
+        </Suspense>
+      </ModuleErrorBoundary>
     );
   }
 
@@ -3640,16 +3749,20 @@ export default function App() {
     const previewClient = state.clients.find((c) => c.id === portalPreviewClientId);
     if (previewClient) {
       return (
-        <ClientPortalView
-          company={activeCompany}
-          client={previewClient}
-          sites={state.sites}
-          assets={state.assets}
-          workOrders={state.workOrders}
-          fieldReports={state.fieldReports}
-          templateConfig={state.templateConfig}
-          onExitPreview={() => setPortalPreviewClientId(null)}
-        />
+        <ModuleErrorBoundary moduleLabel="Vista previa de Portal Cliente" resetKey={portalPreviewClientId}>
+          <Suspense fallback={<div className="min-h-screen bg-canvas p-6"><ModuleLoadingFallback label="Cargando Portal Cliente..." /></div>}>
+            <ClientPortalView
+              company={activeCompany}
+              client={previewClient}
+              sites={state.sites}
+              assets={state.assets}
+              workOrders={state.workOrders}
+              fieldReports={state.fieldReports}
+              templateConfig={state.templateConfig}
+              onExitPreview={() => setPortalPreviewClientId(null)}
+            />
+          </Suspense>
+        </ModuleErrorBoundary>
       );
     }
   }
@@ -3744,6 +3857,7 @@ export default function App() {
       : SECTION_TITLES[activeTab];
 
   return (
+    <ToastProvider pushToast={pushToast}>
     <div className="min-h-screen flex flex-col lg:flex-row bg-canvas text-slate-900">
       {/* Desktop Left Sidebar */}
       <aside className="no-print hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white border-r border-slate-200 z-30">
@@ -3948,6 +4062,19 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => setQuickSearchOpen(true)}
+              aria-label="Búsqueda rápida (Ctrl+K)"
+              title="Búsqueda rápida (Ctrl+K)"
+              className="min-h-[38px] lg:min-h-[40px] px-2.5 sm:px-3 py-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-medium rounded-xl inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <Search className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">Buscar...</span>
+              <span className="hidden xl:inline font-mono text-xs text-slate-500 bg-white border border-slate-200 px-1.5 py-0.5 rounded-md">
+                Ctrl K
+              </span>
+            </button>
             <span className="hidden md:inline text-xs font-mono text-slate-500 tabular-nums whitespace-nowrap">
               {ROLE_LABELS[effectiveRole]} · {REFERENCE_DATE_ISO}
             </span>
@@ -4068,6 +4195,11 @@ export default function App() {
               </div>
             )}
 
+          <ModuleErrorBoundary
+            moduleLabel={headerTitle.title}
+            resetKey={`${activeTab}:${activeCompanyId}`}
+          >
+          <Suspense fallback={<ModuleLoadingFallback label={`Cargando ${headerTitle.title}...`} />}>
           {activeTab === 'empresas' && perms.canManageCompanies && (
             <CompaniesAdminView
               companies={companies}
@@ -4360,6 +4492,8 @@ export default function App() {
               onAddCustomCategory={perms.canManageUsers ? handleAddCustomCategory : undefined}
             />
           )}
+          </Suspense>
+          </ModuleErrorBoundary>
         </main>
       </div>
 
@@ -4585,6 +4719,13 @@ export default function App() {
         </div>
       )}
 
+      {/* Lazy Modals wrapped cleanly so opening never flashes a full skeleton */}
+      <ModuleErrorBoundary
+        compact
+        moduleLabel="ventana modal"
+        resetKey={`${fieldExecutionOrderId ?? ''}:${technicalClosureOrderId ?? ''}:${quickCreateActivityOpen ? 1 : 0}:${permitsModalOpen ? 1 : 0}:${printPreviewState?.orderId ?? ''}`}
+      >
+      <Suspense fallback={null}>
       {/* Fase 2: Field Execution Modal (22-Point Planilla + Digital OT + Signatures) */}
       {fieldExecutionOrderId &&
         activeCompany &&
@@ -4779,6 +4920,40 @@ export default function App() {
         }}
         onDownloadPermitPdf={handleDownloadPermitPdf}
       />
+      </Suspense>
+      </ModuleErrorBoundary>
+
+      <GlobalQuickSearchModal
+        isOpen={quickSearchOpen}
+        onClose={() => setQuickSearchOpen(false)}
+        navItems={navItems.map((item) => ({
+          id: item.id,
+          label: item.label,
+          description: SECTION_TITLES[item.id].title,
+        }))}
+        workOrders={visibleWorkOrders}
+        sites={state.sites}
+        assets={state.assets}
+        users={state.users}
+        canManageUsers={perms.canManageUsers}
+        onSelectTab={(tab) => setActiveTab(tab)}
+        onOpenWorkOrder={(order) => {
+          setActiveTab('operaciones');
+          setFieldExecutionOrderId(order.id);
+        }}
+        onSelectSiteOnMap={(siteId) => {
+          setMapFocusSiteId(siteId);
+          setActiveTab('mapa');
+        }}
+        onOpenAssetsTab={() => setActiveTab('activos')}
+        onOpenStaffTab={() => {
+          setManagementInitialSubTab('planilla');
+          setActiveTab('gestion');
+        }}
+      />
+
+      <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </div>
+    </ToastProvider>
   );
 }

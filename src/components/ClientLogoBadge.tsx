@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { CompanyAccent } from '../types/logistics';
-import { COMPANY_ACCENT_STYLES } from './CompaniesAdminView';
+import { COMPANY_ACCENT_STYLES } from '../lib/companyAccents';
 
 interface ClientLogoBadgeProps {
   name: string;

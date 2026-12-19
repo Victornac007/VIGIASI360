@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useToast } from './ToastStack';
 import {
   AlertCircle,
   AlertTriangle,
@@ -56,7 +57,7 @@ export const PermitsManagementModal: React.FC<PermitsManagementModalProps> = ({
   const [activeFilter, setActiveFilter] = useState<PermitTabFilter>('todos');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedClientId, setSelectedClientId] = useState<string>('all');
-  const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
+  const pushToast = useToast();
 
   // Renewal sub-modal state
   const [renewingOrderId, setRenewingOrderId] = useState<string | null>(null);
@@ -143,8 +144,7 @@ export const PermitsManagementModal: React.FC<PermitsManagementModalProps> = ({
         : `${order.description}\n[ALERTA PERMISO]: Prioridad elevada a ${targetPriority} para ejecutar faena antes de la expiración del permiso de obra.`,
     };
     onUpdateWorkOrder(updated);
-    setFeedbackBanner(`Prioridad de ${order.code} elevada a "${targetPriority}" exitosamente.`);
-    setTimeout(() => setFeedbackBanner(null), 4000);
+    pushToast(`Prioridad de ${order.code} elevada a "${targetPriority}" exitosamente.`);
   };
 
   const handleEscalateAllAtRisk = () => {
@@ -155,8 +155,7 @@ export const PermitsManagementModal: React.FC<PermitsManagementModalProps> = ({
         count += 1;
       }
     });
-    setFeedbackBanner(`Se elevaron ${count} órdenes afectadas a prioridad Urgente.`);
-    setTimeout(() => setFeedbackBanner(null), 5000);
+    pushToast(`Se elevaron ${count} órdenes afectadas a prioridad Urgente.`);
   };
 
   const handleOpenRenewModal = (order: WorkOrder) => {
@@ -189,10 +188,9 @@ export const PermitsManagementModal: React.FC<PermitsManagementModalProps> = ({
 
     onUpdateWorkOrder(updatedOrder);
     setRenewingOrderId(null);
-    setFeedbackBanner(
+    pushToast(
       `Permiso ${renewedPermit.permitNumber} renovado hasta ${renewedPermit.validUntil} (+${renewDays} días).`
     );
-    setTimeout(() => setFeedbackBanner(null), 4500);
   };
 
   const handleQuickApprovePermit = (order: WorkOrder) => {
@@ -208,8 +206,7 @@ export const PermitsManagementModal: React.FC<PermitsManagementModalProps> = ({
       permit: updatedPermit,
     };
     onUpdateWorkOrder(updatedOrder);
-    setFeedbackBanner(`Permiso ${order.permit.permitNumber} visado y aprobado.`);
-    setTimeout(() => setFeedbackBanner(null), 3500);
+    pushToast(`Permiso ${order.permit.permitNumber} visado y aprobado.`);
   };
 
   const renewingItem = renewingOrderId
@@ -256,14 +253,6 @@ export const PermitsManagementModal: React.FC<PermitsManagementModalProps> = ({
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
-
-        {/* Feedback Alert */}
-        {feedbackBanner && (
-          <div className="bg-emerald-50 border-b border-emerald-200 px-5 py-2.5 text-xs font-semibold text-emerald-900 flex items-center gap-2 shrink-0">
-            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
-            <span>{feedbackBanner}</span>
-          </div>
-        )}
 
         {/* Proactive Risk Alert Banner */}
         {summary.atRiskCount > 0 && (
