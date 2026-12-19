@@ -86,20 +86,7 @@ export const PersonnelAssignmentPicker: React.FC<PersonnelAssignmentPickerProps>
     }
 
     const derivedCrew = deriveCrewIdFromTechnicians(nextIds, techById);
-    const keepExplicitCrew =
-      selectedCrewId &&
-      nextIds.some((id) => {
-        const tech = techById.get(id);
-        const crew = crewById.get(selectedCrewId);
-        return (
-          tech?.crewId === selectedCrewId ||
-          Boolean(crew?.memberUids?.includes(id))
-        );
-      })
-        ? selectedCrewId
-        : derivedCrew;
-
-    onChange(keepExplicitCrew ?? null, nextIds);
+    onChange(derivedCrew, nextIds);
   };
 
   const handleClearAll = () => {

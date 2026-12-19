@@ -1744,7 +1744,10 @@ export default function App() {
     const enriched: WorkOrder = {
       ...order,
       code: normalizedCode,
-      assignedMemberUids: crew?.memberUids ?? order.assignedMemberUids ?? [],
+      assignedMemberUids:
+        order.assignedMemberUids && order.assignedMemberUids.length > 0
+          ? Array.from(new Set(order.assignedMemberUids.filter(Boolean)))
+          : crew?.memberUids ?? [],
     };
     const numericFolio = order.otFolio ? parseInt(order.otFolio.replace(/\D/g, ''), 10) : NaN;
     const shouldBumpFolio =

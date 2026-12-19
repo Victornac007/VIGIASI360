@@ -585,7 +585,7 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
                   className="min-h-[46px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-bold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
                 >
                   <Plus className="w-4 h-4" aria-hidden="true" />
-                  Crear actividad
+                  Nueva Actividad
                 </button>
               )}
             </div>
@@ -713,7 +713,7 @@ export const ActivitiesCommandBoard: React.FC<ActivitiesCommandBoardProps> = ({
                   className="min-h-[46px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-bold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Plus className="w-4 h-4" aria-hidden="true" />
-                  Crear actividad
+                  Nueva Actividad
                 </button>
               )}
             </div>

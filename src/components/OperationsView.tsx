@@ -346,7 +346,13 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   );
 
   const unassignedCount = useMemo(
-    () => workOrders.filter((wo) => !wo.assignedCrewId && wo.status !== 'Completada').length,
+    () =>
+      workOrders.filter(
+        (wo) =>
+          !wo.assignedCrewId &&
+          (wo.assignedMemberUids?.length ?? 0) === 0 &&
+          wo.status !== 'Completada'
+      ).length,
     [workOrders]
   );
 
@@ -438,7 +444,12 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     const q = searchTerm.trim().toLowerCase();
     return workOrders.filter((wo) => {
       if (statusFilter === 'Urgentes' && wo.priority !== 'Urgente') return false;
-      if (statusFilter === 'Sin asignar' && (Boolean(wo.assignedCrewId) || wo.status === 'Completada'))
+      if (
+        statusFilter === 'Sin asignar' &&
+        (Boolean(wo.assignedCrewId) ||
+          (wo.assignedMemberUids?.length ?? 0) > 0 ||
+          wo.status === 'Completada')
+      )
         return false;
       if (
         statusFilter === 'Permisos' &&
@@ -783,7 +794,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
 
         {/* 1-Click Quick Action Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          {/* 1. Primary Action: Nueva Orden de Trabajo */}
+          {/* 1. Primary Action: Nueva Actividad */}
           <button
             type="button"
             onClick={() => openCreateModal(false)}
@@ -793,9 +804,9 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
               <Plus className="w-6 h-6" aria-hidden="true" />
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block text-base font-bold leading-snug">Nueva Orden de Trabajo</span>
+              <span className="block text-base font-bold leading-snug">Nueva Actividad</span>
               <span className="block text-xs sm:text-sm text-blue-100 mt-0.5 leading-snug">
-                Crear OT con buscador de local
+                Crear actividad con buscador de local
               </span>
             </span>
             <ChevronRight className="w-5 h-5 text-blue-200 shrink-0" aria-hidden="true" />
@@ -912,7 +923,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                 jumpToOrdersWithFilter('Permisos');
               }
             }}
-            className={`min-h-[82px] p-4 rounded-xl border text-left flex items-center gap-3.5 transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2 ${
+            className={`sm:col-span-2 lg:col-span-3 min-h-[70px] p-4 rounded-xl border text-left flex items-center gap-3.5 transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2 ${
               permitsSummary.atRiskCount > 0
                 ? 'bg-rose-50 hover:bg-rose-100 border-rose-300 text-rose-950 shadow-xs'
                 : 'bg-white hover:bg-slate-50 border-slate-200 hover:border-slate-300 text-slate-900'
@@ -1492,7 +1503,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="text-lg sm:text-xl font-bold text-slate-900">
-                  Órdenes de trabajo del día
+                  Actividades y órdenes del día
                 </h2>
                 <p className="text-sm text-slate-600 mt-0.5">
                   Mostrando{' '}
@@ -1509,7 +1520,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                 className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 self-start sm:self-center cursor-pointer"
               >
                 <Plus className="w-4 h-4" aria-hidden="true" />
-                Nueva orden
+                Nueva Actividad
               </button>
             </div>
 
@@ -1571,7 +1582,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                 No hay órdenes que coincidan con este filtro.
               </p>
               <p className="text-sm text-slate-600">
-                Puedes volver a ver todas las órdenes o registrar una nueva orden de trabajo.
+                Puedes volver a ver todas las órdenes o registrar una nueva actividad.
               </p>
               <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
                 <button
@@ -1589,7 +1600,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                   onClick={() => openCreateModal(false)}
                   className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-xl cursor-pointer"
                 >
-                  Nueva orden
+                  Nueva Actividad
                 </button>
               </div>
             </div>
@@ -2184,22 +2195,86 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                         {siteMap[selectedOrder.siteId]?.contactPhone}
                       </p>
                     </div>
-                    <div>
-                      <p className="text-xs font-semibold text-slate-500">Cuadrilla y horario</p>
-                      <p className="text-sm font-semibold text-slate-900 mt-1">
-                        {selectedOrder.assignedCrewId
-                          ? crewMap[selectedOrder.assignedCrewId]?.name
-                          : 'Sin cuadrilla asignada'}
+                    <div className="space-y-1.5">
+                      <p className="text-xs font-semibold text-slate-500">
+                        Cuadrilla, técnicos y horario
                       </p>
-                      <p className="text-xs text-slate-600 mt-0.5 tabular-nums">
-                        Programado: {selectedOrder.scheduledDate} · {selectedOrder.scheduledTime}{' '}
-                        ({selectedOrder.estimatedDurationMin} min)
-                      </p>
-                      <p className="text-xs text-slate-500 mt-1">
-                        Notas de acceso: {siteMap[selectedOrder.siteId]?.accessNotes}
-                      </p>
+                      {(() => {
+                        const detailTechs = resolveOrderAssignedTechnicians(
+                          selectedOrder,
+                          technicianDirectory,
+                          crews
+                        );
+                        const detailHours = formatWorkshopAndStoreTimes(selectedOrder);
+                        return (
+                          <>
+                            <p className="text-sm font-semibold text-slate-900">
+                              {selectedOrder.assignedCrewId
+                                ? crewMap[selectedOrder.assignedCrewId]?.name
+                                : detailTechs.length > 0
+                                ? `Equipo individual (${detailTechs.length})`
+                                : 'Sin cuadrilla asignada'}
+                            </p>
+                            {detailTechs.length > 0 ? (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                {detailTechs.map((tech) => (
+                                  <span
+                                    key={tech.id}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-50 border border-blue-200 text-xs font-semibold text-blue-900"
+                                  >
+                                    <Users className="w-3 h-3 text-blue-700" aria-hidden="true" />
+                                    {tech.displayName}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <p className="text-xs font-semibold text-amber-800">
+                                Sin técnicos asignados aún
+                              </p>
+                            )}
+                            <p className="text-xs text-slate-600 tabular-nums">
+                              {isWorkOrderScheduled(selectedOrder)
+                                ? `Programado: ${selectedOrder.scheduledDate} · ${selectedOrder.scheduledTime} (${selectedOrder.estimatedDurationMin} min)`
+                                : `Por programar en calendario (${selectedOrder.estimatedDurationMin} min)`}
+                            </p>
+                            {detailHours && (
+                              <p className="text-xs font-mono font-semibold text-blue-800 tabular-nums">
+                                {detailHours}
+                              </p>
+                            )}
+                            <p className="text-xs text-slate-500">
+                              Notas de acceso: {siteMap[selectedOrder.siteId]?.accessNotes}
+                            </p>
+                          </>
+                        );
+                      })()}
                     </div>
                   </div>
+
+                  {selectedOrder.status !== 'Completada' && (
+                    <div className="pt-3 border-t border-slate-100">
+                      <PersonnelAssignmentPicker
+                        compact
+                        crews={crews}
+                        users={users}
+                        selectedCrewId={selectedOrder.assignedCrewId}
+                        selectedMemberUids={resolveOrderAssignedTechnicians(
+                          selectedOrder,
+                          technicianDirectory,
+                          crews
+                        ).map((t) => t.id)}
+                        onChange={(nextCrewId, nextMemberUids) => {
+                          if (onAssignPersonnel) {
+                            onAssignPersonnel(selectedOrder.id, nextCrewId, nextMemberUids);
+                          } else {
+                            onAssignCrew(selectedOrder.id, nextCrewId);
+                          }
+                        }}
+                        label="Asignar cuadrilla o técnicos individuales"
+                        selectId={`detail-crew-select-${selectedOrder.id}`}
+                      />
+                    </div>
+                  )}
 
                   {/* Linked Asset */}
                   {selectedOrder.assetId && (
@@ -2713,7 +2788,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
           <div className="bg-white w-full sm:max-w-lg max-h-[90vh] rounded-t-3xl sm:rounded-2xl border border-slate-200 flex flex-col overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <h2 id="create-wo-title" className="text-lg font-bold text-slate-900">
-                {createAsUrgent ? 'Registrar avería urgente' : 'Nueva orden de trabajo'}
+                {createAsUrgent ? 'Registrar emergencia' : 'Nueva Actividad'}
               </h2>
               <button
                 type="button"
@@ -2992,7 +3067,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                       : 'bg-slate-900 hover:bg-slate-800'
                   }`}
                 >
-                  Guardar orden
+                  Guardar actividad
                 </button>
               </div>
             </form>

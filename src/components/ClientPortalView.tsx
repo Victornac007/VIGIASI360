@@ -255,7 +255,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
           <div className="bg-white border border-slate-200 rounded-2xl p-4">
             <div className="flex items-center justify-between text-slate-500">
               <span className="text-[11px] font-semibold uppercase tracking-wider">
-                Cortinas / Equipos
+                Equipos / Activos
               </span>
               <ShieldCheck className="w-4 h-4" aria-hidden="true" />
             </div>

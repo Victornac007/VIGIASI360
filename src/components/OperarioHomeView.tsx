@@ -173,6 +173,7 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
   const [issueNote, setIssueNote] = useState('');
   const [qrReturnTargetTool, setQrReturnTargetTool] = useState<WorkshopTool | null>(null);
   const [qrReturnError, setQrReturnError] = useState<string | null>(null);
+  const [expandedPermitOrderIds, setExpandedPermitOrderIds] = useState<Record<string, boolean>>({});
 
   const siteMap = useMemo(() => new Map(sites.map((s) => [s.id, s])), [sites]);
   const reportByOrderId = useMemo(
@@ -434,7 +435,7 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
               className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ScanLine className="w-4 h-4" aria-hidden="true" />
-              Escanear QR cortina
+              Escanear QR / Equipo
             </button>
           )}
           <button
@@ -528,10 +529,10 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
                         <span className="text-amber-300 font-sans font-semibold inline-flex items-center gap-1">
                           <CloudOff className="w-3 h-3" aria-hidden="true" />
                           {nextOfflineState === 'draft_local'
-                            ? 'Borrador en teléfono'
+                            ? 'Guardado en teléfono'
                             : nextOfflineState === 'sync_error'
-                            ? 'Error sync'
-                            : 'Pendiente sync'}
+                            ? 'Error al enviar'
+                            : 'Por enviar con señal'}
                         </span>
                       )}
                       <span className="text-slate-200">{nextProgress.completionPercent}%</span>
@@ -707,7 +708,9 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
                         {progress.statusLabel}
                         {progress.findingsCount > 0
                           ? ` · ${progress.findingsCount} ${
-                              progress.findingsCount === 1 ? 'hallazgo R/X' : 'hallazgos R/X'
+                              progress.findingsCount === 1
+                                ? 'observación por reparar'
+                                : 'observaciones por reparar'
                             }`
                           : ''}
                       </span>
@@ -719,10 +722,10 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
                         >
                           <CloudOff className="w-3.5 h-3.5" aria-hidden="true" />
                           {offlineState === 'draft_local'
-                            ? 'Borrador local'
+                            ? 'Guardado en teléfono'
                             : offlineState === 'sync_error'
-                            ? 'Reintentar sync'
-                            : 'Pendiente sync'}
+                            ? 'Reintentar envío'
+                            : 'Por enviar con señal'}
                         </span>
                       )}
                     </div>
@@ -755,22 +758,52 @@ export const OperarioHomeView: React.FC<OperarioHomeViewProps> = ({
                         {order.permit.status}
                       </span>
                     </div>
-                    {order.permit.checklist.slice(0, 2).map((item) => (
-                      <label
-                        key={item.id}
-                        className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={item.checked}
-                          disabled={order.status === 'Completada'}
-                          onChange={() => onTogglePermitCheck(order.id, item.id)}
-                        />
-                        <span className={item.checked ? 'line-through text-slate-400' : ''}>
-                          {item.label}
-                        </span>
-                      </label>
-                    ))}
+                    {(() => {
+                      const isExpanded = Boolean(expandedPermitOrderIds[order.id]);
+                      const totalItems = order.permit.checklist.length;
+                      const checkedCount = order.permit.checklist.filter((i) => i.checked).length;
+                      const visibleItems = isExpanded
+                        ? order.permit.checklist
+                        : order.permit.checklist.slice(0, 2);
+                      return (
+                        <>
+                          {visibleItems.map((item) => (
+                            <label
+                              key={item.id}
+                              className="flex items-start gap-2.5 py-0.5 text-xs text-slate-700 cursor-pointer"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={item.checked}
+                                disabled={order.status === 'Completada'}
+                                onChange={() => onTogglePermitCheck(order.id, item.id)}
+                                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-700 shrink-0"
+                              />
+                              <span className={item.checked ? 'line-through text-slate-400' : ''}>
+                                {item.label}
+                              </span>
+                            </label>
+                          ))}
+                          {totalItems > 2 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedPermitOrderIds((prev) => ({
+                                  ...prev,
+                                  [order.id]: !prev[order.id],
+                                }))
+                              }
+                              aria-expanded={isExpanded}
+                              className="min-h-[34px] text-xs font-semibold text-blue-700 hover:text-blue-800 inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              {isExpanded
+                                ? 'Mostrar menos'
+                                : `Ver checklist completo (${checkedCount}/${totalItems} marcados)`}
+                            </button>
+                          )}
+                        </>
+                      );
+                    })()}
                   </div>
 
                   {/* Touch-friendly Actions */}
