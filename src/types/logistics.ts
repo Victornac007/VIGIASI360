@@ -119,6 +119,8 @@ export type AuditModule =
 
 export type ServiceType =
   | 'preventiva_cortinas'
+  | 'checklist_cortinas_ac'
+  | 'puertas_emergencia'
   | 'emergencia'
   | 'trabajo_correctivo'
   | 'instalacion_nueva'
@@ -160,10 +162,13 @@ export interface CurtainTechnicalSpecs {
 export interface ChecklistTemplateItem {
   id: string;
   label: string;
-  isCore: boolean; // true for the 22 mandatory preventive curtain items (cannot be deleted)
+  isCore: boolean; // true for mandatory base items (cannot be deleted)
   active: boolean;
   requirePhoto: boolean;
   order: number;
+  procedureHint?: string;
+  responseMode?: 'status4' | 'si_no_brm';
+  groupLabel?: string;
 }
 
 export interface ServiceChecklistTemplate {
@@ -649,19 +654,28 @@ export interface ChecklistItemResponse {
   note?: string;
   photoDataUrl?: string;
   photoTimestamp?: string;
+  procedureHint?: string;
+  responseMode?: 'status4' | 'si_no_brm';
+  yesNo?: 'SI' | 'NO' | null;
+  doorScale?: 'BIEN' | 'REGULAR' | 'MALO' | null;
 }
 
 export interface CurtainInspectionSheet {
   id: string;
   assetId?: string;
+  sheetKind?: 'cortina' | 'puerta_emergencia';
   curtainLabel: string; // e.g. "Cortina N° 1 — Principal Ingreso"
   locationZone: string;
   operationMode: 'Automatizada' | 'Manual';
   widthMm?: number;
   heightMm?: number;
   motorSpecs?: string;
+  doorOpening?: 'DERECHA' | 'IZQUIERDA' | '';
+  doorMaterial?: string;
+  doorClosureType?: string;
   items: ChecklistItemResponse[];
   observations: string;
+  extraObservations?: string;
   completedAt?: string;
 }
 

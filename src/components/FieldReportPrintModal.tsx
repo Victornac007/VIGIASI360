@@ -160,7 +160,15 @@ const OfficialLetterhead: React.FC<{
   );
 };
 
-const SignatureBlocksRow: React.FC<{ report: FieldExecutionRecord }> = ({ report }) => {
+const SignatureBlocksRow: React.FC<{
+  report: FieldExecutionRecord;
+  leftTitle?: string;
+  rightTitle?: string;
+}> = ({
+  report,
+  leftTitle = 'Supervisor / Técnico Responsable',
+  rightTitle = 'Recibe Conforme — RUT y Firma',
+}) => {
   return (
     <section
       aria-label="Firmas de conformidad"
@@ -180,7 +188,7 @@ const SignatureBlocksRow: React.FC<{ report: FieldExecutionRecord }> = ({ report
           )}
         </div>
         <p className="text-xs font-bold text-slate-900 mt-1.5 uppercase tracking-wide">
-          Supervisor / Técnico Responsable
+          {leftTitle}
         </p>
         {report.supervisorSignature && (
           <p className="text-[11px] text-slate-600 mt-0.5">
@@ -224,7 +232,7 @@ const SignatureBlocksRow: React.FC<{ report: FieldExecutionRecord }> = ({ report
               )}
             </div>
             <p className="text-xs font-bold text-slate-900 mt-1.5 uppercase tracking-wide">
-              Recibe Conforme — RUT y Firma
+              {rightTitle}
             </p>
             {report.clientSignaturePrimary && (
               <p className="text-[11px] text-slate-600 mt-0.5">
@@ -283,7 +291,11 @@ export const FieldReportPrintModal: React.FC<FieldReportPrintModalProps> = ({
   const [activeDoc, setActiveDoc] = useState<PrintDocumentTab>(initialTab);
   const [selectedSheetFilter, setSelectedSheetFilter] = useState<'all' | string>('all');
   const [showCollageCurator, setShowCollageCurator] = useState(false);
-  const [showOfficeReview, setShowOfficeReview] = useState(false);
+  const [showOfficeReview, setShowOfficeReview] = useState<boolean>(
+    () =>
+      Boolean(canCurateReport && onUpdateReport) &&
+      (report.officeReview?.status ?? 'Pendiente Revisión') === 'Pendiente Revisión'
+  );
   const pushToast = useToast();
   const [downloadingPdf, setDownloadingPdf] = useState(false);
 
@@ -366,7 +378,11 @@ export const FieldReportPrintModal: React.FC<FieldReportPrintModalProps> = ({
       });
       const prefix =
         activeDoc === 'planilla'
-          ? 'planilla-22pts'
+          ? report.serviceType === 'puertas_emergencia'
+            ? 'planilla-puerta-emergencia'
+            : report.serviceType === 'checklist_cortinas_ac'
+            ? 'checklist-cortinas-30pts'
+            : 'planilla-22pts'
           : activeDoc === 'informe'
           ? 'informe-tecnico'
           : 'orden-trabajo';
@@ -574,7 +590,16 @@ export const FieldReportPrintModal: React.FC<FieldReportPrintModalProps> = ({
           >
             {(
               [
-                { id: 'planilla', label: 'Planilla 22 Puntos', icon: FileSpreadsheet },
+                {
+                  id: 'planilla',
+                  label:
+                    report.serviceType === 'puertas_emergencia'
+                      ? 'Planilla Puerta Emergencia'
+                      : report.serviceType === 'checklist_cortinas_ac'
+                      ? 'Check List Cortinas (30 pts)'
+                      : 'Planilla 22 Puntos',
+                  icon: FileSpreadsheet,
+                },
                 { id: 'informe', label: 'Informe Técnico + Collage', icon: ClipboardList },
                 { id: 'ot', label: 'Orden de Trabajo (OT)', icon: FileText },
               ] as const
@@ -720,10 +745,367 @@ export const FieldReportPrintModal: React.FC<FieldReportPrintModalProps> = ({
             </section>
           )}
 
-          {/* ─── DOCUMENT 1: PLANILLA OFICIAL 22 PUNTOS ────────────────────── */}
+          {/* ─── DOCUMENT 1: PLANILLA OFICIAL (30 pts / Puerta Emergencia / 22 pts) ─── */}
           {activeDoc === 'planilla' && (
             <div className="space-y-6">
-              {visibleSheets.map((sheet, sheetIdx) => (
+              {visibleSheets.map((sheet, sheetIdx) => {
+                const isEmergencyDoor =
+                  report.serviceType === 'puertas_emergencia' ||
+                  sheet.sheetKind === 'puerta_emergencia';
+                const isChecklist30 = report.serviceType === 'checklist_cortinas_ac';
+
+                if (isEmergencyDoor) {
+                  return (
+                    <article
+                      key={sheet.id}
+                      className={`print-paper bg-white max-w-[820px] mx-auto p-6 sm:p-9 rounded-xl border border-slate-300 shadow-sm text-slate-900 ${
+                        sheetIdx > 0 ? 'print-page-break' : ''
+                      }`}
+                    >
+                      <OfficialLetterhead
+                        company={company}
+                        client={client}
+                        site={site}
+                        docTitle="SERVICIO TÉCNICO INDUSTRIAL"
+                        docSubtitle="PLANILLA DE MANTENCIÓN — PUERTAS DE EMERGENCIA"
+                        folioBadge={report.otFolio}
+                      />
+
+                      <section className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2 py-4 text-xs border-b border-slate-200">
+                        <div className="flex items-baseline gap-2 border-b border-slate-400 pb-1">
+                          <span className="font-bold text-slate-800 shrink-0">Cliente:</span>
+                          <span className="font-semibold text-slate-900 truncate">
+                            {client?.name ?? site?.name ?? '—'}
+                          </span>
+                        </div>
+                        <div className="flex items-baseline gap-2 border-b border-slate-400 pb-1">
+                          <span className="font-bold text-slate-800 shrink-0">Fecha:</span>
+                          <span className="font-mono font-semibold tabular-nums">
+                            {formatDateCl(report.executionDate)}
+                          </span>
+                        </div>
+                        <div className="flex items-baseline gap-2 border-b border-slate-400 pb-1 sm:col-span-2">
+                          <span className="font-bold text-slate-800 shrink-0">Centro comercial:</span>
+                          <span className="font-semibold text-slate-900 truncate">
+                            {site?.name ?? '—'}
+                            {site?.address ? ` — ${site.address}` : ''}
+                          </span>
+                        </div>
+                      </section>
+
+                      <div className="mt-4 overflow-x-auto">
+                        <table className="w-full border-collapse border border-slate-900 text-xs">
+                          <thead>
+                            <tr className="bg-slate-100">
+                              <th className="border border-slate-900 px-3 py-2 text-left font-bold uppercase tracking-wide">
+                                PUERTA DE EMERGENCIA. ({sheet.curtainLabel})
+                              </th>
+                              <th className="border border-slate-900 px-1.5 py-2 text-center font-bold w-11 text-[10px]">
+                                SI
+                              </th>
+                              <th className="border border-slate-900 px-1.5 py-2 text-center font-bold w-11 text-[10px]">
+                                NO
+                              </th>
+                              <th className="border border-slate-900 px-1.5 py-2 text-center font-bold w-14 text-[10px]">
+                                BIEN
+                              </th>
+                              <th className="border border-slate-900 px-1.5 py-2 text-center font-bold w-16 text-[10px]">
+                                REGULAR
+                              </th>
+                              <th className="border border-slate-900 px-1.5 py-2 text-center font-bold w-14 text-[10px]">
+                                MALO
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {sheet.items.map((item, idx) => {
+                              const resolvedYesNo =
+                                item.yesNo ??
+                                (item.status === 'OK'
+                                  ? 'SI'
+                                  : item.status === 'X'
+                                  ? 'NO'
+                                  : null);
+                              const resolvedScale =
+                                item.doorScale ??
+                                (item.status === 'OK'
+                                  ? 'BIEN'
+                                  : item.status === 'R'
+                                  ? 'REGULAR'
+                                  : item.status === 'X'
+                                  ? 'MALO'
+                                  : null);
+                              return (
+                                <tr
+                                  key={item.itemId}
+                                  className={
+                                    resolvedScale === 'MALO'
+                                      ? 'bg-red-50/60'
+                                      : resolvedScale === 'REGULAR'
+                                      ? 'bg-amber-50/50'
+                                      : idx % 2 === 1
+                                      ? 'bg-slate-50/40'
+                                      : 'bg-white'
+                                  }
+                                >
+                                  <td className="border border-slate-800 px-3 py-1.5 text-slate-900">
+                                    <div className="flex items-start justify-between gap-2">
+                                      <div>
+                                        <span className="font-medium">{item.label}</span>
+                                        {item.note && (
+                                          <p className="text-[11px] text-slate-600 mt-0.5">
+                                            {item.note}
+                                          </p>
+                                        )}
+                                      </div>
+                                      {item.photoDataUrl && (
+                                        <div className="shrink-0 flex items-center gap-1">
+                                          <img
+                                            src={item.photoDataUrl}
+                                            alt={`Foto evidencia ${item.label}`}
+                                            className="w-7 h-7 object-cover rounded border border-slate-300"
+                                          />
+                                        </div>
+                                      )}
+                                    </div>
+                                  </td>
+                                  <td className="border border-slate-800 px-1 py-1 text-center font-bold text-emerald-700">
+                                    {resolvedYesNo === 'SI' ? '✕' : ''}
+                                  </td>
+                                  <td className="border border-slate-800 px-1 py-1 text-center font-bold text-red-700">
+                                    {resolvedYesNo === 'NO' ? '✕' : ''}
+                                  </td>
+                                  <td className="border border-slate-800 px-1 py-1 text-center font-bold text-emerald-700">
+                                    {resolvedScale === 'BIEN' ? '✕' : ''}
+                                  </td>
+                                  <td className="border border-slate-800 px-1 py-1 text-center font-bold text-amber-700">
+                                    {resolvedScale === 'REGULAR' ? '✕' : ''}
+                                  </td>
+                                  <td className="border border-slate-800 px-1 py-1 text-center font-bold text-red-700">
+                                    {resolvedScale === 'MALO' ? '✕' : ''}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {/* Official AC Montelec / Cenco Malls Extra Fields */}
+                      <section className="mt-4 space-y-2.5 text-xs print-avoid-break">
+                        <div className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-slate-400 pb-1.5">
+                          <span className="font-bold text-slate-900">Tipo de apertura:</span>
+                          <span className="inline-flex items-center gap-1.5 font-semibold">
+                            DERECHA
+                            <span className="inline-flex items-center justify-center w-5 h-5 border-2 border-slate-900 font-bold text-xs">
+                              {sheet.doorOpening === 'DERECHA' ? '✕' : ''}
+                            </span>
+                          </span>
+                          <span className="inline-flex items-center gap-1.5 font-semibold">
+                            IZQUIERDA
+                            <span className="inline-flex items-center justify-center w-5 h-5 border-2 border-slate-900 font-bold text-xs">
+                              {sheet.doorOpening === 'IZQUIERDA' ? '✕' : ''}
+                            </span>
+                          </span>
+                        </div>
+                        <div className="border-b border-slate-400 pb-1">
+                          <span className="font-bold text-slate-900">Tipo de puerta. (Materiales): </span>
+                          <span className="text-slate-800">{sheet.doorMaterial || '—'}</span>
+                        </div>
+                        <div className="border-b border-slate-400 pb-1">
+                          <span className="font-bold text-slate-900">Tipo de cierre.: </span>
+                          <span className="text-slate-800">{sheet.doorClosureType || '—'}</span>
+                        </div>
+                        <div className="border-b border-slate-400 pb-1">
+                          <span className="font-bold text-slate-900">Ubicación de la puerta.: </span>
+                          <span className="text-slate-800">{sheet.locationZone || '—'}</span>
+                        </div>
+                      </section>
+
+                      <section className="mt-4 border border-slate-800 rounded-lg p-3 print-avoid-break">
+                        <p className="text-xs font-bold text-slate-900 uppercase">Observaciones:</p>
+                        <p className="text-xs text-slate-800 mt-1.5 leading-relaxed whitespace-pre-line min-h-[52px]">
+                          {[sheet.observations, sheet.extraObservations, report.generalObservations]
+                            .filter((t) => t && t.trim().length > 0)
+                            .join('\n') || 'Sin observaciones adicionales registradas.'}
+                        </p>
+                      </section>
+
+                      <SignatureBlocksRow
+                        report={report}
+                        leftTitle="Supervisor"
+                        rightTitle="Recibe Conforme Rut. Y Firma"
+                      />
+                    </article>
+                  );
+                }
+
+                if (isChecklist30) {
+                  return (
+                    <article
+                      key={sheet.id}
+                      className={`print-paper bg-white max-w-[820px] mx-auto p-6 sm:p-9 rounded-xl border border-slate-300 shadow-sm text-slate-900 ${
+                        sheetIdx > 0 ? 'print-page-break' : ''
+                      }`}
+                    >
+                      <OfficialLetterhead
+                        company={company}
+                        client={client}
+                        site={site}
+                        docTitle="CHECK LIST DE INSPECCIÓN Y MANTENCIÓN"
+                        docSubtitle="SISTEMA DE GESTIÓN DE PROCESO · Plan de Tareas"
+                        folioBadge={report.otFolio}
+                      />
+
+                      <section className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2 py-4 text-xs border-b border-slate-200">
+                        <div className="flex items-baseline gap-2 border-b border-slate-400 pb-1">
+                          <span className="font-bold text-slate-800 shrink-0">Cliente:</span>
+                          <span className="font-semibold text-slate-900 truncate">
+                            {client?.name ?? site?.name ?? '—'}
+                          </span>
+                        </div>
+                        <div className="flex items-baseline gap-2 border-b border-slate-400 pb-1">
+                          <span className="font-bold text-slate-800 shrink-0">Nro. De Cortinas:</span>
+                          <span className="font-semibold text-slate-900">
+                            {sheet.curtainLabel} ({sheetIdx + 1}/{report.sheets.length})
+                          </span>
+                        </div>
+                        <div className="flex items-baseline gap-2 border-b border-slate-400 pb-1">
+                          <span className="font-bold text-slate-800 shrink-0">Sucursal:</span>
+                          <span className="font-semibold text-slate-900 truncate">
+                            {site?.name ?? '—'}
+                            {site?.storeCode ? ` (${site.storeCode})` : ''}
+                          </span>
+                        </div>
+                        <div className="flex items-baseline gap-2 border-b border-slate-400 pb-1">
+                          <span className="font-bold text-slate-800 shrink-0">Fecha:</span>
+                          <span className="font-mono font-semibold tabular-nums">
+                            {formatDateCl(report.executionDate)}
+                          </span>
+                        </div>
+                      </section>
+
+                      <div className="mt-4 overflow-x-auto">
+                        <table className="w-full border-collapse border border-slate-900 text-xs">
+                          <thead>
+                            <tr className="bg-slate-100">
+                              <th className="border border-slate-900 px-2 py-1.5 text-center font-mono w-9">
+                                N°
+                              </th>
+                              <th className="border border-slate-900 px-3 py-1.5 text-left font-bold">
+                                <span className="uppercase">SUBTAREAS</span>
+                                <span className="block text-[10px] font-semibold text-slate-600">
+                                  Grupo/Parte: Cortinas Metálicas · {formatDimensions(sheet)}
+                                </span>
+                              </th>
+                              <th className="border border-slate-900 px-2 py-1.5 text-center font-bold w-28">
+                                Procedimiento
+                              </th>
+                              <th className="border border-slate-900 px-2.5 py-1.5 text-left font-bold w-40">
+                                Resultado
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {sheet.items.map((item, idx) => {
+                              const meta = item.status ? CHECKLIST_STATUS_META[item.status] : null;
+                              const resultText =
+                                item.status === 'OK'
+                                  ? 'SI / Conforme'
+                                  : item.status === 'X'
+                                  ? 'NO / Hallazgo'
+                                  : item.status === 'R'
+                                  ? 'Requiere cambio (R)'
+                                  : item.status === 'NA'
+                                  ? 'N/A'
+                                  : 'Pendiente';
+                              return (
+                                <tr
+                                  key={item.itemId}
+                                  className={
+                                    item.status === 'X'
+                                      ? 'bg-red-50/60'
+                                      : item.status === 'R'
+                                      ? 'bg-amber-50/50'
+                                      : idx % 2 === 1
+                                      ? 'bg-slate-50/40'
+                                      : 'bg-white'
+                                  }
+                                >
+                                  <td className="border border-slate-800 px-2 py-1 text-center font-mono text-[11px] text-slate-600 tabular-nums">
+                                    {idx + 1}
+                                  </td>
+                                  <td className="border border-slate-800 px-3 py-1.5 font-medium text-slate-900 leading-snug">
+                                    {item.label}
+                                  </td>
+                                  <td className="border border-slate-800 px-2 py-1 text-center text-[10px] text-slate-700 leading-tight">
+                                    {item.procedureHint || 'SI / No'}
+                                  </td>
+                                  <td className="border border-slate-800 px-2.5 py-1">
+                                    <div className="flex items-start justify-between gap-2">
+                                      <div className="min-w-0">
+                                        <span
+                                          className={`font-bold text-[11px] ${
+                                            meta?.colorClass ?? 'text-slate-400'
+                                          }`}
+                                        >
+                                          {resultText}
+                                        </span>
+                                        {item.note && (
+                                          <p className="text-[11px] text-slate-700 leading-snug mt-0.5">
+                                            {item.note}
+                                          </p>
+                                        )}
+                                      </div>
+                                      {item.photoDataUrl && (
+                                        <img
+                                          src={item.photoDataUrl}
+                                          alt={`Foto evidencia punto ${idx + 1}`}
+                                          className="w-7 h-7 object-cover rounded border border-slate-300 shrink-0"
+                                        />
+                                      )}
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      <div className="mt-4 space-y-3 print-avoid-break">
+                        <section className="border border-slate-800 rounded-lg p-3">
+                          <p className="text-xs font-bold text-slate-900">
+                            Observaciones:{' '}
+                            <span className="font-normal text-slate-600">
+                              (Por favor ingresar los comentarios acerca de lo encontrado en el mantenimiento).
+                            </span>
+                          </p>
+                          <p className="text-xs text-slate-800 mt-1.5 leading-relaxed whitespace-pre-line min-h-[40px]">
+                            {sheet.observations?.trim() || 'Sin observaciones registradas.'}
+                          </p>
+                        </section>
+
+                        <section className="border border-slate-800 rounded-lg p-3">
+                          <p className="text-xs font-bold text-slate-900">Observaciones:</p>
+                          <p className="text-xs text-slate-800 mt-1.5 leading-relaxed whitespace-pre-line min-h-[36px]">
+                            {[sheet.extraObservations, report.generalObservations]
+                              .filter((t) => t && t.trim().length > 0)
+                              .join('\n') || '—'}
+                          </p>
+                        </section>
+                      </div>
+
+                      <SignatureBlocksRow
+                        report={report}
+                        leftTitle="Técnico Responsable · Rut. y Firma"
+                        rightTitle="Recibe Conforme · Rut., Firma y Timbre"
+                      />
+                    </article>
+                  );
+                }
+
+                return (
                 <article
                   key={sheet.id}
                   className={`print-paper bg-white max-w-[820px] mx-auto p-6 sm:p-9 rounded-xl border border-slate-300 shadow-sm text-slate-900 ${
@@ -826,7 +1208,18 @@ export const FieldReportPrintModal: React.FC<FieldReportPrintModalProps> = ({
                                 {meta ? meta.shortSymbol : '—'}
                               </td>
                               <td className="border border-slate-800 px-3 py-1 text-slate-700">
-                                {item.note || (item.photoDataUrl ? 'Evidencia fotográfica adjunta' : '')}
+                                <div className="flex items-center justify-between gap-2">
+                                  <span>
+                                    {item.note || (item.photoDataUrl ? 'Evidencia fotográfica adjunta' : '')}
+                                  </span>
+                                  {item.photoDataUrl && (
+                                    <img
+                                      src={item.photoDataUrl}
+                                      alt={`Evidencia punto ${idx + 1}`}
+                                      className="w-6 h-6 object-cover rounded border border-slate-300 shrink-0"
+                                    />
+                                  )}
+                                </div>
                               </td>
                             </tr>
                           );
@@ -863,7 +1256,8 @@ export const FieldReportPrintModal: React.FC<FieldReportPrintModalProps> = ({
 
                   <SignatureBlocksRow report={report} />
                 </article>
-              ))}
+                );
+              })}
             </div>
           )}
 

@@ -97,6 +97,8 @@ export function resolveCategoryPhotoKey(
 
 export const SERVICE_TYPE_LABELS: Record<ServiceType, string> = {
   preventiva_cortinas: 'Mantención Preventiva',
+  checklist_cortinas_ac: 'Check List Cortinas Metálicas (30 pts)',
+  puertas_emergencia: 'Puertas de Emergencia (13 pts)',
   emergencia: 'Emergencia',
   trabajo_correctivo: 'Trabajo Correctivo',
   instalacion_nueva: 'Instalación Nueva',
@@ -106,6 +108,8 @@ export const SERVICE_TYPE_LABELS: Record<ServiceType, string> = {
 
 const VALID_SERVICE_TYPES: readonly ServiceType[] = [
   'preventiva_cortinas',
+  'checklist_cortinas_ac',
+  'puertas_emergencia',
   'emergencia',
   'trabajo_correctivo',
   'instalacion_nueva',
@@ -166,6 +170,58 @@ export const CORE_CURTAIN_CHECKLIST_LABELS: readonly string[] = [
   'Buen estado de pernos de sujeción',
 ] as const;
 
+export const AC_MONTELEC_30PT_CHECKLIST_ITEMS: ReadonlyArray<{
+  label: string;
+  procedureHint: string;
+}> = [
+  { label: 'Inspección visual del estado general del Paño de la cortina metálica.', procedureHint: 'Verificación e Indicar' },
+  { label: 'Medidas de la cortina (Ancho mm y Alto mm).', procedureHint: 'Verificación e Indicar' },
+  { label: '¿La cortina metálica se encuentra funcionando correctamente, sin ruidos molestos o trabas?', procedureHint: 'SI / No' },
+  { label: '¿Qué Sistema Motorizado posee la Cortina: Motor Central y/o Motor Lateral? ¿Qué capacidad tiene el motor?', procedureHint: 'Verificación e Indicar · Si / No' },
+  { label: '¿El motor se encuentra en buen estado, funcionando correctamente? ¿Pivote de seguridad?', procedureHint: 'Si / No' },
+  { label: '¿El Sistema de Eje que posee la cortina es: Eje Central (2", 3") o Lateral (Octogonal / Hexagonal)? ¿El eje se encuentra en buen estado? ¿Con o sin resorte?', procedureHint: 'Verificación e Indicar · Si / No' },
+  { label: '¿La estructura de soporte de la cortina metálica se encuentra en buen estado? ¿Los soportes son hechizos y/o galvanizados?', procedureHint: 'SI / No' },
+  { label: '¿Los tambores se encuentran en buen estado? ¿Los resortes se encuentran en buen estado?', procedureHint: 'SI / No' },
+  { label: '¿Los ganchos se encuentran en buen estado? ¿Los ganchos son hechizos y/o zincados?', procedureHint: 'SI / No' },
+  { label: '¿Los pilares se encuentran en buen estado? ¿Qué tipo de pilar posee y cuál es su medida?', procedureHint: 'SI / No' },
+  { label: '¿Las guías se encuentran en buen estado? ¿Qué tipo de guías posee y cuál es su medida?', procedureHint: 'SI / No · Verificación e Indicar' },
+  { label: '¿El Sistema de banderolas que posee la cortina es de 3" o 5"? ¿Las banderolas se encuentran en buen estado?', procedureHint: 'Verificación e Indicar · Si / No' },
+  { label: 'Verificar el estado de los límites de carrera, ajustar si es necesario.', procedureHint: 'SI / No' },
+  { label: 'Verificar el funcionamiento y estado de los destrabes manuales.', procedureHint: 'Verificación e Indicar' },
+  { label: 'Verificar el estado y funcionamiento de los controles remotos.', procedureHint: 'Verificación e Indicar' },
+  { label: '¿La cortina cuenta con central? ¿Qué tipo de central se encuentra instalada?', procedureHint: 'SI / No · Verificación e Indicar' },
+  { label: '¿La central se encuentra en buen estado funcionando correctamente?', procedureHint: 'SI / No' },
+  { label: 'Verificar el estado de los cables y sistema eléctrico de la cortina.', procedureHint: 'Verificación e Indicar' },
+  { label: 'Reponer y reparar los cables en mal estado, con el fin de evitar cortes.', procedureHint: 'SI / No' },
+  { label: 'Realizar limpieza de la cortina (paño) y todos sus sistemas.', procedureHint: 'SI / No' },
+  { label: 'Engrasar y lubricar todos los elementos móviles (eje, resortes, motor, etc.) y las guías.', procedureHint: 'SI / No' },
+  { label: 'Alineación y calibración de las láminas.', procedureHint: 'SI / No' },
+  { label: 'Ajuste y reapriete de los pernos de sujeción, tornillos y piezas necesarias, al igual que el afianzamiento de elementos sueltos.', procedureHint: 'SI / No' },
+  { label: '¿Las aldabas se encuentran bien alineadas y permiten poner los candados con facilidad?', procedureHint: 'SI / No' },
+  { label: '¿Los candados de seguridad de guías se encuentran bien alineados y permiten ser colocados con facilidad?', procedureHint: 'SI / No' },
+  { label: '¿Los candados de seguridad de piso se encuentran bien alineados y permiten ser colocados con facilidad?', procedureHint: 'SI / No' },
+  { label: '¿Las cortinas cuentan con registro de acceso?', procedureHint: 'SI / No' },
+  { label: '¿La cortina cuenta con UPS? ¿La UPS se encuentra funcionando correctamente?', procedureHint: 'SI / No · Verificación e Indicar' },
+  { label: '¿Se realizó el retiro de todos los residuos, desechos y materiales generados por el mantenimiento?', procedureHint: 'SI / No' },
+  { label: '¿Se realizó adecuadamente la disposición final de los residuos generados?', procedureHint: 'SI / No' },
+] as const;
+
+export const CENCO_EMERGENCY_DOOR_13PT_LABELS: readonly string[] = [
+  'Revisión y lubricación de barra antipánico.',
+  'Revisión de cerradura de manilla externa.',
+  'Lubricación de barra seguro externa de barra antipánico.',
+  'Marco de puerta.',
+  'Revisión y lubricación de pomeles.',
+  'Revisión y lubricación de bisagra.',
+  'Revisión y ajuste de brazo hidráulico.',
+  'Revisión y ajuste de quicios.',
+  'Apriete de soporte plásticos de barras antipánico.',
+  'Reapriete y lubricación de cerradura.',
+  'Revisión de burlete.',
+  'Presenta activación de alarma.',
+  'Presenta manilla de sujeción.',
+] as const;
+
 export function createDefaultCompanyTemplateConfig(
   companyId: string,
   nowIso: string = '2026-12-03T08:30:00Z'
@@ -183,6 +239,34 @@ export function createDefaultCompanyTemplateConfig(
     })
   );
 
+  const acCurtain30Items: ChecklistTemplateItem[] = AC_MONTELEC_30PT_CHECKLIST_ITEMS.map(
+    (entry, index) => ({
+      id: `acm-chk30-${String(index + 1).padStart(2, '0')}`,
+      label: entry.label,
+      procedureHint: entry.procedureHint,
+      groupLabel: 'Cortinas Metálicas',
+      responseMode: 'status4',
+      isCore: true,
+      active: true,
+      requirePhoto: true,
+      order: index + 1,
+    })
+  );
+
+  const emergencyDoor13Items: ChecklistTemplateItem[] = CENCO_EMERGENCY_DOOR_13PT_LABELS.map(
+    (label, index) => ({
+      id: `cenco-door-${String(index + 1).padStart(2, '0')}`,
+      label,
+      procedureHint: 'SI / NO · BIEN / REGULAR / MALO',
+      groupLabel: 'Puerta de Emergencia',
+      responseMode: 'si_no_brm',
+      isCore: true,
+      active: true,
+      requirePhoto: true,
+      order: index + 1,
+    })
+  );
+
   const templates: ServiceChecklistTemplate[] = [
     {
       serviceType: 'preventiva_cortinas',
@@ -190,6 +274,20 @@ export function createDefaultCompanyTemplateConfig(
       photoMode: 'foto_por_item',
       requirePhotoPerItem: true,
       items: preventiveItems,
+    },
+    {
+      serviceType: 'checklist_cortinas_ac',
+      name: 'Check List de Inspección y Mantención — Cortinas Metálicas AC Montelec (30 Puntos)',
+      photoMode: 'foto_por_item',
+      requirePhotoPerItem: true,
+      items: acCurtain30Items,
+    },
+    {
+      serviceType: 'puertas_emergencia',
+      name: 'Planilla de Mantención Puertas de Emergencia — Grupo Cenco (13 Puntos)',
+      photoMode: 'foto_por_item',
+      requirePhotoPerItem: true,
+      items: emergencyDoor13Items,
     },
     {
       serviceType: 'emergencia',
@@ -647,11 +745,16 @@ export function toggleChecklistItemActive(
   if (!targetItem) {
     return { ok: false, config, reason: 'Ítem no encontrado.' };
   }
-  if (targetItem.isCore && serviceType === 'preventiva_cortinas') {
+  if (
+    targetItem.isCore &&
+    (serviceType === 'preventiva_cortinas' ||
+      serviceType === 'checklist_cortinas_ac' ||
+      serviceType === 'puertas_emergencia')
+  ) {
     return {
       ok: false,
       config,
-      reason: 'Los 22 puntos base de Mantención Preventiva de Cortinas son obligatorios y permanecen siempre activos.',
+      reason: 'Los puntos base oficiales de esta planilla son obligatorios y permanecen siempre activos.',
     };
   }
 

@@ -117,6 +117,8 @@ interface ActivitiesCommandBoardProps {
 
 const SHORT_SERVICE_LABELS: Record<ServiceType, string> = {
   preventiva_cortinas: 'Mantención Preventiva',
+  checklist_cortinas_ac: 'Check List Cortinas (30 pts)',
+  puertas_emergencia: 'Puertas Emergencia (13 pts)',
   emergencia: 'Emergencia',
   trabajo_correctivo: 'Trabajo Correctivo',
   instalacion_nueva: 'Instalación Nueva',
@@ -143,6 +145,12 @@ function getActivityTypeTextColor(order: WorkOrder): string {
   }
   if (order.serviceType === 'ingenieria_electrica') {
     return 'text-amber-800';
+  }
+  if (order.serviceType === 'puertas_emergencia') {
+    return 'text-emerald-800';
+  }
+  if (order.serviceType === 'checklist_cortinas_ac') {
+    return 'text-blue-800';
   }
   if (order.serviceType === 'obras_civiles') {
     return 'text-teal-800';

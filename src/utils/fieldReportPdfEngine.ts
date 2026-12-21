@@ -242,8 +242,15 @@ async function drawSignaturesSection(params: {
   doc: jsPDF;
   startY: number;
   report: FieldExecutionRecord;
+  leftTitle?: string;
+  rightTitle?: string;
 }): Promise<number> {
-  const { doc, report } = params;
+  const {
+    doc,
+    report,
+    leftTitle = 'Supervisor / Técnico Responsable',
+    rightTitle = 'Recibe Conforme — Cliente / Mandante',
+  } = params;
   let y = params.startY;
   const pageHeight = doc.internal.pageSize.getHeight();
   const pageWidth = doc.internal.pageSize.getWidth();
@@ -265,12 +272,12 @@ async function drawSignaturesSection(params: {
     fallbackNote?: string;
   }> = [
     {
-      title: 'Supervisor / Técnico Responsable',
+      title: leftTitle,
       record: report.supervisorSignature,
       fallbackNote: 'Firma pendiente de registro',
     },
     {
-      title: 'Recibe Conforme — Cliente / Mandante',
+      title: rightTitle,
       record: report.clientSignaturePrimary,
       fallbackNote: report.closedWithoutClientSignature
         ? `Cierre sin firma: ${report.noClientSignatureReason || 'Horario nocturno / sin encargado'}`
@@ -359,6 +366,207 @@ function appendPlanillaContent(params: {
     if (sheetIdx > 0 && y > pageHeight - 80) {
       doc.addPage();
       y = 18;
+    }
+
+    const isEmergencyDoor =
+      report.serviceType === 'puertas_emergencia' || sheet.sheetKind === 'puerta_emergencia';
+    const isChecklist30 = report.serviceType === 'checklist_cortinas_ac';
+
+    if (isEmergencyDoor) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(...SLATE_900);
+      doc.text(`Puerta de Emergencia: ${sheet.curtainLabel}`, 14, y);
+      y += 4;
+
+      autoTable(doc, {
+        startY: y,
+        margin: { left: 14, right: 14, bottom: 18 },
+        head: [['PUERTA DE EMERGENCIA.', 'SI', 'NO', 'BIEN', 'REGULAR', 'MALO']],
+        body: sheet.items.map((item) => {
+          const yesNo =
+            item.yesNo ?? (item.status === 'OK' ? 'SI' : item.status === 'X' ? 'NO' : null);
+          const scale =
+            item.doorScale ??
+            (item.status === 'OK'
+              ? 'BIEN'
+              : item.status === 'R'
+              ? 'REGULAR'
+              : item.status === 'X'
+              ? 'MALO'
+              : null);
+          const labelParts = [item.label];
+          if (item.note?.trim()) labelParts.push(`Obs: ${item.note.trim()}`);
+          if (item.photoDataUrl) labelParts.push('[Foto adjunta]');
+          return [
+            labelParts.join(' — '),
+            yesNo === 'SI' ? 'X' : '',
+            yesNo === 'NO' ? 'X' : '',
+            scale === 'BIEN' ? 'X' : '',
+            scale === 'REGULAR' ? 'X' : '',
+            scale === 'MALO' ? 'X' : '',
+          ];
+        }),
+        styles: { fontSize: 7.5, cellPadding: 2, textColor: SLATE_900, lineColor: SLATE_900, lineWidth: 0.2 },
+        headStyles: { fillColor: SLATE_900, textColor: [255, 255, 255], fontStyle: 'bold', halign: 'center' },
+        alternateRowStyles: { fillColor: SLATE_50 },
+        columnStyles: {
+          0: { cellWidth: 'auto', halign: 'left' },
+          1: { cellWidth: 11, halign: 'center', fontStyle: 'bold' },
+          2: { cellWidth: 11, halign: 'center', fontStyle: 'bold' },
+          3: { cellWidth: 14, halign: 'center', fontStyle: 'bold' },
+          4: { cellWidth: 18, halign: 'center', fontStyle: 'bold' },
+          5: { cellWidth: 14, halign: 'center', fontStyle: 'bold' },
+        },
+        didParseCell(hookData) {
+          if (hookData.section === 'body' && hookData.column.index >= 1) {
+            if (hookData.cell.raw === 'X') {
+              if (hookData.column.index === 1 || hookData.column.index === 3) {
+                hookData.cell.styles.textColor = EMERALD_700;
+              } else if (hookData.column.index === 4) {
+                hookData.cell.styles.textColor = AMBER_700;
+              } else {
+                hookData.cell.styles.textColor = RED_700;
+              }
+            }
+          }
+        },
+      });
+
+      y = getLastAutoTableY(doc, y + 30) + 5;
+      const openingText =
+        sheet.doorOpening === 'DERECHA'
+          ? 'DERECHA [X]   IZQUIERDA [ ]'
+          : sheet.doorOpening === 'IZQUIERDA'
+          ? 'DERECHA [ ]   IZQUIERDA [X]'
+          : 'DERECHA [ ]   IZQUIERDA [ ]';
+      const detailRows = [
+        ['Tipo de apertura:', openingText],
+        ['Tipo de puerta (Materiales):', sheet.doorMaterial?.trim() || '—'],
+        ['Tipo de cierre:', sheet.doorClosureType?.trim() || '—'],
+        ['Ubicación de la puerta:', sheet.locationZone?.trim() || '—'],
+      ];
+      autoTable(doc, {
+        startY: y,
+        margin: { left: 14, right: 14, bottom: 18 },
+        body: detailRows,
+        styles: { fontSize: 7.8, cellPadding: 2, textColor: SLATE_900, lineColor: SLATE_700, lineWidth: 0.2 },
+        columnStyles: {
+          0: { cellWidth: 48, fontStyle: 'bold', fillColor: SLATE_50 },
+          1: { cellWidth: 'auto' },
+        },
+      });
+      y = getLastAutoTableY(doc, y + 20) + 4;
+
+      if (sheet.observations?.trim()) {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8);
+        doc.setTextColor(...SLATE_900);
+        doc.text('Observaciones:', 14, y);
+        y += 3.5;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.8);
+        doc.setTextColor(...SLATE_700);
+        const obsLines = doc.splitTextToSize(sheet.observations.trim(), 180);
+        doc.text(obsLines, 14, y);
+        y += obsLines.length * 3.8 + 4;
+      }
+      return;
+    }
+
+    if (isChecklist30) {
+      const dims =
+        sheet.widthMm && sheet.heightMm ? `${sheet.widthMm} x ${sheet.heightMm} mm` : 'Por relevar';
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(...SLATE_900);
+      doc.text(
+        `Nro. De Cortinas: ${sheet.curtainLabel} (${sheetIdx + 1}/${report.sheets.length}) · ${dims}`,
+        14,
+        y
+      );
+      y += 4;
+
+      autoTable(doc, {
+        startY: y,
+        margin: { left: 14, right: 14, bottom: 18 },
+        head: [['N°', 'SUBTAREAS (Grupo/Parte: Cortinas Metálicas)', 'Procedimiento', 'Resultado']],
+        body: sheet.items.map((item, idx) => {
+          const resultLabel =
+            item.status === 'OK'
+              ? 'SI / Conforme'
+              : item.status === 'X'
+              ? 'NO / Hallazgo'
+              : item.status === 'R'
+              ? 'Requiere cambio (R)'
+              : item.status === 'NA'
+              ? 'N/A'
+              : 'Pendiente';
+          const resultDetail = [
+            resultLabel,
+            item.note?.trim() || '',
+            item.photoDataUrl ? '[Foto adjunta]' : '',
+          ]
+            .filter(Boolean)
+            .join('\n');
+          return [
+            String(idx + 1).padStart(2, '0'),
+            item.label,
+            item.procedureHint || 'SI / No',
+            resultDetail,
+          ];
+        }),
+        styles: { fontSize: 6.9, cellPadding: 1.5, textColor: SLATE_900, lineColor: SLATE_700, lineWidth: 0.15 },
+        headStyles: { fillColor: SLATE_900, textColor: [255, 255, 255], fontStyle: 'bold' },
+        alternateRowStyles: { fillColor: SLATE_50 },
+        columnStyles: {
+          0: { cellWidth: 9, halign: 'center' },
+          1: { cellWidth: 92 },
+          2: { cellWidth: 30, halign: 'center' },
+          3: { cellWidth: 'auto', fontStyle: 'bold' },
+        },
+        didParseCell(hookData) {
+          if (hookData.section === 'body' && hookData.column.index === 3) {
+            const raw = String(hookData.cell.raw ?? '');
+            if (raw.startsWith('SI')) hookData.cell.styles.textColor = EMERALD_700;
+            else if (raw.startsWith('Requiere')) hookData.cell.styles.textColor = AMBER_700;
+            else if (raw.startsWith('NO')) hookData.cell.styles.textColor = RED_700;
+            else hookData.cell.styles.textColor = SLATE_500;
+          }
+        },
+      });
+
+      y = getLastAutoTableY(doc, y + 30) + 4;
+      if (y > pageHeight - 40) {
+        doc.addPage();
+        y = 18;
+      }
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.8);
+      doc.setTextColor(...SLATE_900);
+      doc.text('Observaciones (comentarios acerca de lo encontrado en el mantenimiento):', 14, y);
+      y += 3.5;
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(...SLATE_700);
+      const obs1 = doc.splitTextToSize(
+        sheet.observations?.trim() || 'Sin observaciones registradas.',
+        180
+      );
+      doc.text(obs1, 14, y);
+      y += obs1.length * 3.6 + 3.5;
+
+      if (sheet.extraObservations?.trim()) {
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(...SLATE_900);
+        doc.text('Observaciones:', 14, y);
+        y += 3.5;
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(...SLATE_700);
+        const obs2 = doc.splitTextToSize(sheet.extraObservations.trim(), 180);
+        doc.text(obs2, 14, y);
+        y += obs2.length * 3.6 + 3.5;
+      }
+      return;
     }
 
     const dims =
@@ -792,7 +1000,12 @@ export async function createFieldReportPdfDocument(params: {
   const clientMonogram = client?.code || client?.name?.slice(0, 3) || company.codePrefix;
 
   const titleByType: Record<FieldReportPdfType, string> = {
-    planilla: 'Planilla de Inspección Técnica (22 Puntos)',
+    planilla:
+      report.serviceType === 'puertas_emergencia'
+        ? 'Planilla de Mantención — Puerta de Emergencia'
+        : report.serviceType === 'checklist_cortinas_ac'
+        ? 'Check List de Inspección y Mantención — Cortinas Metálicas'
+        : 'Planilla de Inspección Técnica (22 Puntos)',
     informe: 'Informe Técnico Ejecutivo + Respaldo Fotográfico',
     ot: 'Orden de Trabajo Digital (OT)',
     completo: 'Dossier Oficial de Cierre Técnico (OT + Informe)',
@@ -821,7 +1034,23 @@ export async function createFieldReportPdfDocument(params: {
 
   if (docType === 'planilla') {
     y = appendPlanillaContent({ doc, startY: y, report });
-    await drawSignaturesSection({ doc, startY: y, report });
+    await drawSignaturesSection({
+      doc,
+      startY: y,
+      report,
+      leftTitle:
+        report.serviceType === 'puertas_emergencia'
+          ? 'Supervisor'
+          : report.serviceType === 'checklist_cortinas_ac'
+          ? 'Técnico Responsable · Rut. y Firma'
+          : 'Supervisor / Técnico Responsable',
+      rightTitle:
+        report.serviceType === 'puertas_emergencia'
+          ? 'Recibe Conforme Rut. Y Firma'
+          : report.serviceType === 'checklist_cortinas_ac'
+          ? 'Recibe Conforme · Rut., Firma y Timbre'
+          : 'Recibe Conforme — Cliente / Mandante',
+    });
   } else if (docType === 'informe') {
     y = await appendInformeAndCollageContent({ doc, startY: y, report });
     await drawSignaturesSection({ doc, startY: y, report });

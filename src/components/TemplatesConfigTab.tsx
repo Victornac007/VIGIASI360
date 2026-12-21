@@ -37,6 +37,8 @@ interface TemplatesConfigTabProps {
 
 const SERVICE_TYPES: ServiceType[] = [
   'preventiva_cortinas',
+  'checklist_cortinas_ac',
+  'puertas_emergencia',
   'emergencia',
   'trabajo_correctivo',
   'instalacion_nueva',
@@ -371,7 +373,10 @@ export const TemplatesConfigTab: React.FC<TemplatesConfigTabProps> = ({
             <div className="border border-slate-200 rounded-xl divide-y divide-slate-100">
               {activeTemplate.items.map((item, idx) => {
                 const lockedPreventiveCore =
-                  item.isCore && selectedService === 'preventiva_cortinas';
+                  item.isCore &&
+                  (selectedService === 'preventiva_cortinas' ||
+                    selectedService === 'checklist_cortinas_ac' ||
+                    selectedService === 'puertas_emergencia');
 
                 return (
                   <div

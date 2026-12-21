@@ -79,7 +79,13 @@ export function buildBlankInspectionSheet(params: {
     isCore: tplItem.isCore,
     requirePhoto: template.requirePhotoPerItem && tplItem.requirePhoto,
     status: null,
+    procedureHint: tplItem.procedureHint,
+    responseMode: tplItem.responseMode ?? 'status4',
+    yesNo: tplItem.responseMode === 'si_no_brm' ? null : undefined,
+    doorScale: tplItem.responseMode === 'si_no_brm' ? null : undefined,
   }));
+
+  const isEmergencyDoor = template.serviceType === 'puertas_emergencia';
 
   const motorSpecs = asset?.shutterSpecs
     ? [
@@ -95,14 +101,23 @@ export function buildBlankInspectionSheet(params: {
   return {
     id: `sheet-${Date.now()}-${index}`,
     assetId: asset?.id,
-    curtainLabel: asset ? asset.name : `Equipo / Cortina N° ${index}`,
+    sheetKind: isEmergencyDoor ? 'puerta_emergencia' : 'cortina',
+    curtainLabel: asset
+      ? asset.name
+      : isEmergencyDoor
+      ? `Puerta de Emergencia N° ${index}`
+      : `Equipo / Cortina N° ${index}`,
     locationZone: asset?.zoneInsideStore || 'Acceso principal',
     operationMode: asset?.shutterSpecs?.operationMode ?? 'Automatizada',
     widthMm: asset?.shutterSpecs?.widthMm,
     heightMm: asset?.shutterSpecs?.heightMm,
     motorSpecs,
+    doorOpening: isEmergencyDoor ? '' : undefined,
+    doorMaterial: isEmergencyDoor ? '' : undefined,
+    doorClosureType: isEmergencyDoor ? '' : undefined,
     items,
     observations: '',
+    extraObservations: '',
   };
 }
 
@@ -170,7 +185,10 @@ export function createDraftFieldExecution(params: {
   const nowIso = params.nowIso ?? new Date().toISOString();
   const serviceType: ServiceType =
     order.serviceType ??
-    (order.category === 'Obras Civiles'
+    (order.category.toLowerCase().includes('puertas de salida de emergencia') ||
+    order.category.toLowerCase().includes('puerta de emergencia')
+      ? 'puertas_emergencia'
+      : order.category === 'Obras Civiles'
       ? 'obras_civiles'
       : order.category === 'Sistema Eléctrico' || order.category === 'Iluminación'
       ? 'ingenieria_electrica'
@@ -257,7 +275,10 @@ export function validateCurtainSheetCompletion(
   let firstMissingItemId: string | null = null;
 
   for (const item of sheet.items) {
-    const hasStatus = item.status !== null;
+    const isDoorMode = item.responseMode === 'si_no_brm';
+    const hasStatus = isDoorMode
+      ? Boolean(item.yesNo || item.doorScale || item.status !== null)
+      : item.status !== null;
     if (hasStatus) {
       answeredCount += 1;
     } else {

@@ -429,6 +429,22 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     [workOrders, reportByOrderId, invoices]
   );
 
+  const pendingSupervisorReviews = useMemo(
+    () =>
+      workOrders
+        .map((wo) => {
+          const fr = reportByOrderId.get(wo.id);
+          if (!fr || fr.status !== 'Cerrado Técnico') return null;
+          const reviewStatus = fr.officeReview?.status ?? 'Pendiente Revisión';
+          if (reviewStatus === 'Aprobado Oficina') return null;
+          return { order: wo, report: fr, reviewStatus };
+        })
+        .filter((x): x is { order: WorkOrder; report: FieldExecutionRecord; reviewStatus: 'Pendiente Revisión' | 'Observado' } => Boolean(x)),
+    [workOrders, reportByOrderId]
+  );
+
+  const canReviewReports = effectiveRole !== 'operario';
+
   const toolsAndKitsAlertCount =
     homeAlerts.overdueToolAlerts.length + homeAlerts.fixedKitReplacementAlerts.length;
   const totalAttentionCount = urgentActiveOrders.length + homeAlerts.totalAlerts;
@@ -1222,6 +1238,75 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
         </button>
       </section>
 
+      {/* ZONE 2.5: Supervisor Review Queue for Completed Checklists */}
+      {canReviewReports && pendingSupervisorReviews.length > 0 && (
+        <section
+          aria-label="Informes y check list pendientes de revisión por supervisor"
+          className="bg-amber-50/80 border border-amber-300 rounded-2xl p-4 sm:p-5 space-y-3"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <ClipboardCheck className="w-5 h-5 text-amber-800 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="min-w-0">
+                <h2 className="text-sm sm:text-base font-bold text-amber-950">
+                  Informes pendientes de revisión y confirmación ({pendingSupervisorReviews.length})
+                </h2>
+                <p className="text-xs text-amber-900 mt-0.5">
+                  Revisa las fotografías de respaldo y confirma el visado técnico de los check list finalizados por terreno.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => jumpToOrdersWithFilter('Cierres / PDF')}
+              className="min-h-[38px] px-3 py-1.5 bg-white hover:bg-amber-100 border border-amber-300 text-amber-950 text-xs font-semibold rounded-xl whitespace-nowrap shrink-0 self-start sm:self-center cursor-pointer"
+            >
+              Ver todos en Cierres / PDF
+            </button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {pendingSupervisorReviews.slice(0, 6).map(({ order: reviewOrder, report: reviewReport, reviewStatus }) => {
+              const reviewSite = siteMap[reviewOrder.siteId];
+              return (
+                <div
+                  key={reviewReport.id}
+                  className="bg-white border border-amber-200 rounded-xl p-3 flex flex-col justify-between gap-2.5"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-mono font-bold text-slate-900">
+                        {reviewOrder.code} · N° {reviewReport.otFolio}
+                      </span>
+                      <span
+                        className={`font-semibold ${
+                          reviewStatus === 'Observado' ? 'text-red-700' : 'text-amber-800'
+                        }`}
+                      >
+                        {reviewStatus}
+                      </span>
+                    </div>
+                    <p className="text-xs font-bold text-slate-900 truncate mt-1">
+                      {reviewSite?.name ?? reviewOrder.title}
+                    </p>
+                    <p className="text-[11px] text-slate-600 truncate">
+                      {SERVICE_TYPE_LABELS[reviewReport.serviceType]}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onOpenFieldReportPrint(reviewOrder, reviewReport)}
+                    className="min-h-[38px] w-full px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <FileCheck2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    Revisar y confirmar informe
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* ZONE 3: Unified, Collapsible "Requiere tu atención hoy" Panel */}
       {totalAttentionCount > 0 && (
         <section
@@ -1923,21 +2008,21 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                               {fieldReport ? fieldReport.status : 'Sin iniciar'}
                             </strong>
                           </span>
-                          {fieldReport?.officeReview && (
+                          {fieldReport && (fieldReport.officeReview || fieldReport.status === 'Cerrado Técnico') && (
                             <span>
                               Oficina:{' '}
                               <strong
                                 className={
-                                  fieldReport.officeReview.status === 'Aprobado Oficina'
+                                  fieldReport.officeReview?.status === 'Aprobado Oficina'
                                     ? 'text-emerald-700 font-semibold'
-                                    : fieldReport.officeReview.status === 'Observado'
-                                    ? 'text-amber-800 font-semibold'
-                                    : 'text-slate-700 font-medium'
+                                    : fieldReport.officeReview?.status === 'Observado'
+                                    ? 'text-red-700 font-semibold'
+                                    : 'text-amber-800 font-semibold'
                                 }
                               >
-                                {fieldReport.officeReview.status === 'Aprobado Oficina'
+                                {fieldReport.officeReview?.status === 'Aprobado Oficina'
                                   ? 'Visado'
-                                  : fieldReport.officeReview.status}
+                                  : fieldReport.officeReview?.status ?? 'Pendiente Revisión'}
                               </strong>
                             </span>
                           )}
@@ -2101,17 +2186,31 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                             <FileCheck2 className="w-4 h-4 shrink-0" aria-hidden="true" />
                             Permiso
                           </button>
-                          {fieldReport && (
-                            <button
-                              type="button"
-                              onClick={() => onOpenFieldReportPrint(wo, fieldReport)}
-                              aria-label={`Ver PDF de ${wo.code}`}
-                              className="min-h-[40px] px-3 py-1.5 text-xs sm:text-sm font-semibold text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-                            >
-                              <FileText className="w-4 h-4 shrink-0" aria-hidden="true" />
-                              Ver PDF
-                            </button>
-                          )}
+                          {fieldReport && (() => {
+                            const isPendingReview =
+                              canReviewReports &&
+                              fieldReport.status === 'Cerrado Técnico' &&
+                              (fieldReport.officeReview?.status ?? 'Pendiente Revisión') !== 'Aprobado Oficina';
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => onOpenFieldReportPrint(wo, fieldReport)}
+                                aria-label={
+                                  isPendingReview
+                                    ? `Revisar y confirmar informe de ${wo.code}`
+                                    : `Ver PDF de ${wo.code}`
+                                }
+                                className={`min-h-[40px] px-3 py-1.5 text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer border ${
+                                  isPendingReview
+                                    ? 'text-amber-950 bg-amber-100 hover:bg-amber-200 border-amber-300'
+                                    : 'text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border-emerald-300'
+                                }`}
+                              >
+                                <FileText className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                {isPendingReview ? 'Revisar informe' : 'Ver PDF'}
+                              </button>
+                            );
+                          })()}
                           {onOpenTechnicalClosure &&
                             (fieldReport ||
                               closureStage === 'esperando_oc_emergencia' ||

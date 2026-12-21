@@ -708,7 +708,7 @@ service cloud.firestore {
             && isValidId(data.workOrderId)
             && isValidId(data.siteId)
             && data.orgId == companyId
-            && data.serviceType in ['preventiva_cortinas', 'emergencia', 'trabajo_correctivo', 'instalacion_nueva', 'ingenieria_electrica', 'obras_civiles']
+            && data.serviceType in ['preventiva_cortinas', 'checklist_cortinas_ac', 'puertas_emergencia', 'emergencia', 'trabajo_correctivo', 'instalacion_nueva', 'ingenieria_electrica', 'obras_civiles']
             && data.otFolio is string && data.otFolio.size() >= 1 && data.otFolio.size() <= 24
             && data.executionDate is string && data.executionDate.size() == 10
             && data.status in ['Borrador', 'En Ejecución', 'Cerrado Técnico']

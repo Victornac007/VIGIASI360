@@ -182,3 +182,78 @@ test('allocateNextOtFolio skips already-used folios and formats with 5 digits', 
   assert.equal(res.folio, '09421');
   assert.equal(res.nextCounter, 9422);
 });
+
+test('puertas_emergencia supports si_no_brm answers while strictly requiring proof photo per item', () => {
+  const montelec = INITIAL_COMPANY_STATES[AC_MONTELEC_COMPANY_ID];
+  const order = {
+    ...montelec.workOrders[0],
+    serviceType: 'puertas_emergencia' as const,
+    category: 'Puerta de Emergencia' as const,
+  };
+  const draft = createDraftFieldExecution({
+    order,
+    site: montelec.sites[0],
+    crew: montelec.crews[0],
+    assets: montelec.assets,
+    users: montelec.users,
+    templateConfig: montelec.templateConfig,
+  });
+
+  assert.equal(draft.serviceType, 'puertas_emergencia');
+  assert.equal(draft.sheets[0].sheetKind, 'puerta_emergencia');
+  assert.equal(draft.sheets[0].items.length, 13);
+
+  const answeredNoPhotos = {
+    ...draft.sheets[0],
+    items: draft.sheets[0].items.map((item, idx) => ({
+      ...item,
+      yesNo: idx === 0 ? ('SI' as const) : null,
+      doorScale: idx === 0 ? ('BIEN' as const) : idx === 1 ? ('REGULAR' as const) : ('BIEN' as const),
+      status: null,
+    })),
+  };
+  const blocked = validateCurtainSheetCompletion(answeredNoPhotos, true);
+  assert.equal(blocked.missingStatusCount, 0);
+  assert.equal(blocked.missingPhotoCount, 13);
+  assert.equal(blocked.isComplete, false);
+
+  const withPhotos = {
+    ...answeredNoPhotos,
+    items: answeredNoPhotos.items.map((item) => ({
+      ...item,
+      photoDataUrl: 'data:image/jpeg;base64,door-proof',
+    })),
+  };
+  const ok = validateCurtainSheetCompletion(withPhotos, true);
+  assert.equal(ok.isComplete, true);
+  assert.equal(ok.missingPhotoCount, 0);
+});
+
+test('checklist_cortinas_ac creates 30 subtasks with procedure hints and requires proof photos', () => {
+  const montelec = INITIAL_COMPANY_STATES[AC_MONTELEC_COMPANY_ID];
+  const order = {
+    ...montelec.workOrders[0],
+    serviceType: 'checklist_cortinas_ac' as const,
+  };
+  const draft = createDraftFieldExecution({
+    order,
+    site: montelec.sites[0],
+    crew: montelec.crews[0],
+    assets: montelec.assets,
+    users: montelec.users,
+    templateConfig: montelec.templateConfig,
+  });
+
+  assert.equal(draft.sheets[0].items.length, 30);
+  assert.ok(draft.sheets[0].items.every((i) => Boolean(i.procedureHint) && i.requirePhoto));
+
+  const missingPhotos = {
+    ...draft.sheets[0],
+    items: draft.sheets[0].items.map((i) => ({ ...i, status: 'OK' as const })),
+  };
+  const blocked = validateCurtainSheetCompletion(missingPhotos, true);
+  assert.equal(blocked.isComplete, false);
+  assert.equal(blocked.missingStatusCount, 0);
+  assert.equal(blocked.missingPhotoCount, 30);
+});
+

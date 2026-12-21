@@ -26,7 +26,9 @@ test('default AC MONTELEC template seeds all 22 mandatory preventive curtain ite
   const cfg = createDefaultCompanyTemplateConfig('emp_ac_montelec');
   assert.equal(cfg.nextOtFolio, 9419);
   assert.equal(formatOtFolio(cfg.nextOtFolio), '09419');
-  assert.equal(cfg.templates.length, 6);
+  assert.equal(cfg.templates.length, 8);
+  assert.ok(cfg.templates.some((t) => t.serviceType === 'checklist_cortinas_ac'));
+  assert.ok(cfg.templates.some((t) => t.serviceType === 'puertas_emergencia'));
   assert.ok(cfg.templates.some((t) => t.serviceType === 'emergencia'));
   assert.ok(cfg.templates.some((t) => t.serviceType === 'trabajo_correctivo'));
   assert.ok(cfg.templates.some((t) => t.serviceType === 'obras_civiles'));
@@ -332,7 +334,9 @@ test('company operation categories include all 14 new specialties and allow admi
     customCategories: undefined,
   };
   const upgraded = mergeMissingDefaultTemplates(legacyCfg, 'emp_ac_montelec');
-  assert.equal(upgraded.templates.length, 6);
+  assert.equal(upgraded.templates.length, 8);
+  assert.ok(upgraded.templates.some((t) => t.serviceType === 'checklist_cortinas_ac'));
+  assert.ok(upgraded.templates.some((t) => t.serviceType === 'puertas_emergencia'));
   assert.ok(upgraded.templates.some((t) => t.serviceType === 'emergencia'));
   assert.ok(upgraded.templates.some((t) => t.serviceType === 'trabajo_correctivo'));
   assert.ok(upgraded.templates.some((t) => t.serviceType === 'obras_civiles'));
@@ -341,3 +345,22 @@ test('company operation categories include all 14 new specialties and allow admi
   assert.ok(corrTpl?.items.some((i) => i.id === 'custom-legacy-1'));
   assert.deepEqual(upgraded.customCategories, []);
 });
+
+test('AC Montelec 30-pt Cortinas and Cenco Malls 13-pt Puertas Emergencia enforce photo-per-item and lock core items', () => {
+  const cfg = createDefaultCompanyTemplateConfig('emp_ac_montelec');
+
+  const checklist30 = cfg.templates.find((t) => t.serviceType === 'checklist_cortinas_ac');
+  assert.ok(checklist30);
+  assert.equal(checklist30.items.length, 30);
+  assert.equal(checklist30.requirePhotoPerItem, true);
+  assert.ok(checklist30.items.every((i) => i.isCore && i.requirePhoto && i.procedureHint));
+  assert.equal(toggleChecklistItemActive(cfg, 'checklist_cortinas_ac', checklist30.items[0].id).ok, false);
+
+  const doors13 = cfg.templates.find((t) => t.serviceType === 'puertas_emergencia');
+  assert.ok(doors13);
+  assert.equal(doors13.items.length, 13);
+  assert.equal(doors13.requirePhotoPerItem, true);
+  assert.ok(doors13.items.every((i) => i.isCore && i.requirePhoto && i.responseMode === 'si_no_brm'));
+  assert.equal(toggleChecklistItemActive(cfg, 'puertas_emergencia', doors13.items[0].id).ok, false);
+});
+

@@ -299,7 +299,44 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
     updateActiveSheet((sheet) => ({
       ...sheet,
       items: sheet.items.map((item) =>
-        item.itemId === itemId ? { ...item, status } : item
+        item.itemId === itemId
+          ? {
+              ...item,
+              status,
+              ...(status === 'NA' ? { yesNo: null, doorScale: null } : {}),
+            }
+          : item
+      ),
+    }));
+  };
+
+  const handleSetDoorYesNo = (itemId: string, yesNo: 'SI' | 'NO') => {
+    updateActiveSheet((sheet) => ({
+      ...sheet,
+      items: sheet.items.map((item) => {
+        if (item.itemId !== itemId) return item;
+        const derivedStatus: ChecklistItemStatus =
+          item.doorScale === 'MALO'
+            ? 'X'
+            : item.doorScale === 'REGULAR'
+            ? 'R'
+            : item.doorScale === 'BIEN'
+            ? 'OK'
+            : yesNo === 'SI'
+            ? 'OK'
+            : 'X';
+        return { ...item, yesNo, status: derivedStatus };
+      }),
+    }));
+  };
+
+  const handleSetDoorScale = (itemId: string, doorScale: 'BIEN' | 'REGULAR' | 'MALO') => {
+    const derivedStatus: ChecklistItemStatus =
+      doorScale === 'MALO' ? 'X' : doorScale === 'REGULAR' ? 'R' : 'OK';
+    updateActiveSheet((sheet) => ({
+      ...sheet,
+      items: sheet.items.map((item) =>
+        item.itemId === itemId ? { ...item, doorScale, status: derivedStatus } : item
       ),
     }));
   };
@@ -681,6 +718,11 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
       onLocalDraftChanged?.(order.id, false);
     });
     setErrorBanner(null);
+    pushToast(
+      `Informe OT N° ${savedReport.otFolio} finalizado y enviado a revisión de Supervisor.`,
+      'success',
+      5000
+    );
     onOpenPrintPreview(savedReport);
   };
 
@@ -1082,8 +1124,99 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
 
               {activeSheet && activeSheetValidation && (
                 <>
-                  {/* Active Curtain Technical Header */}
+                  {/* Active Equipment Technical Header (Curtain or Emergency Door) */}
                   <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+                    {activeSheet.sheetKind === 'puerta_emergencia' ||
+                    record.serviceType === 'puertas_emergencia' ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        <label className="block space-y-1 lg:col-span-2">
+                          <span className="text-xs font-medium text-slate-600">
+                            Puerta de Emergencia / Identificación
+                          </span>
+                          <input
+                            type="text"
+                            value={activeSheet.curtainLabel}
+                            onChange={(e) =>
+                              updateActiveSheet((s) => ({ ...s, curtainLabel: e.target.value }))
+                            }
+                            placeholder="Ej. Puerta Emergencia N° 1 — Pasillo Cine"
+                            className="w-full min-h-[40px] px-3 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-xl"
+                          />
+                        </label>
+                        <div className="space-y-1 lg:col-span-2">
+                          <span className="block text-xs font-medium text-slate-600">
+                            Tipo de apertura
+                          </span>
+                          <div className="grid grid-cols-2 gap-2">
+                            {(['DERECHA', 'IZQUIERDA'] as const).map((side) => {
+                              const active = activeSheet.doorOpening === side;
+                              return (
+                                <button
+                                  key={side}
+                                  type="button"
+                                  onClick={() =>
+                                    updateActiveSheet((s) => ({
+                                      ...s,
+                                      doorOpening: active ? '' : side,
+                                    }))
+                                  }
+                                  aria-pressed={active}
+                                  className={`min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                                    active
+                                      ? 'bg-blue-700 border-blue-700 text-white'
+                                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  {side}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        <label className="block space-y-1 sm:col-span-2">
+                          <span className="text-xs font-medium text-slate-600">
+                            Tipo de puerta (Materiales)
+                          </span>
+                          <input
+                            type="text"
+                            value={activeSheet.doorMaterial ?? ''}
+                            onChange={(e) =>
+                              updateActiveSheet((s) => ({ ...s, doorMaterial: e.target.value }))
+                            }
+                            placeholder="Ej. Metálica cortafuego RF-60, alma de acero"
+                            className="w-full min-h-[40px] px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                          />
+                        </label>
+                        <label className="block space-y-1 sm:col-span-2">
+                          <span className="text-xs font-medium text-slate-600">
+                            Tipo de cierre
+                          </span>
+                          <input
+                            type="text"
+                            value={activeSheet.doorClosureType ?? ''}
+                            onChange={(e) =>
+                              updateActiveSheet((s) => ({ ...s, doorClosureType: e.target.value }))
+                            }
+                            placeholder="Ej. Barra antipánico con brazo hidráulico"
+                            className="w-full min-h-[40px] px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                          />
+                        </label>
+                        <label className="block space-y-1 lg:col-span-4">
+                          <span className="text-xs font-medium text-slate-600">
+                            Ubicación de la puerta dentro del centro comercial / local
+                          </span>
+                          <input
+                            type="text"
+                            value={activeSheet.locationZone}
+                            onChange={(e) =>
+                              updateActiveSheet((s) => ({ ...s, locationZone: e.target.value }))
+                            }
+                            placeholder="Ej. Nivel -1, salida de evacuación sector patio comidas"
+                            className="w-full min-h-[40px] px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                          />
+                        </label>
+                      </div>
+                    ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                       <label className="block space-y-1 lg:col-span-2">
                         <span className="text-xs font-medium text-slate-600">
@@ -1175,6 +1308,7 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
                         />
                       </label>
                     </div>
+                    )}
 
                     {/* Progress Bar & Mandatory Photo Status */}
                     <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -1240,7 +1374,9 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
                     <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
                       <span className="font-bold text-slate-900">{template.name}</span>
                       <span>
-                        ✓ OK · R Requiere cambio · ✕ Malo/No existe · N/A No aplica
+                        {record.serviceType === 'puertas_emergencia'
+                          ? 'SI / NO · BIEN / REGULAR / MALO · Foto obligatoria por ítem'
+                          : '✓ OK · R Requiere cambio · ✕ Malo/No existe · N/A No aplica'}
                       </span>
                     </div>
 
@@ -1273,6 +1409,14 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
                                     ) : (
                                       <span className="text-blue-700 font-medium">Personalizado</span>
                                     )}
+                                    {item.procedureHint && item.responseMode !== 'si_no_brm' && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span className="font-medium text-slate-700">
+                                          {item.procedureHint}
+                                        </span>
+                                      </>
+                                    )}
                                     {needsPhoto && (
                                       <>
                                         <span aria-hidden="true">·</span>
@@ -1291,7 +1435,70 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
                                 </div>
                               </div>
 
-                              {/* 4 Fixed Status Buttons */}
+                              {/* Status Controls: SI/NO + BIEN/REGULAR/MALO (Puertas Emergencia) OR 4-Status (Cortinas) */}
+                              {item.responseMode === 'si_no_brm' ? (
+                                <div className="flex flex-wrap items-center gap-1.5 shrink-0 pl-8 lg:pl-0">
+                                  {(['SI', 'NO'] as const).map((yn) => {
+                                    const active = item.yesNo === yn;
+                                    return (
+                                      <button
+                                        key={yn}
+                                        type="button"
+                                        onClick={() => handleSetDoorYesNo(item.itemId, yn)}
+                                        aria-pressed={active}
+                                        className={`min-h-[38px] min-w-[44px] px-2.5 py-1 rounded-xl border text-xs font-bold cursor-pointer ${
+                                          active
+                                            ? yn === 'SI'
+                                              ? 'bg-emerald-700 border-emerald-700 text-white'
+                                              : 'bg-red-600 border-red-600 text-white'
+                                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                                        }`}
+                                      >
+                                        {yn}
+                                      </button>
+                                    );
+                                  })}
+                                  <span className="text-slate-300 px-0.5 hidden sm:inline" aria-hidden="true">
+                                    |
+                                  </span>
+                                  {(['BIEN', 'REGULAR', 'MALO'] as const).map((scale) => {
+                                    const active = item.doorScale === scale;
+                                    const activeStyle =
+                                      scale === 'BIEN'
+                                        ? 'bg-emerald-700 border-emerald-700 text-white'
+                                        : scale === 'REGULAR'
+                                        ? 'bg-amber-600 border-amber-600 text-white'
+                                        : 'bg-red-600 border-red-600 text-white';
+                                    return (
+                                      <button
+                                        key={scale}
+                                        type="button"
+                                        onClick={() => handleSetDoorScale(item.itemId, scale)}
+                                        aria-pressed={active}
+                                        className={`min-h-[38px] px-2.5 py-1 rounded-xl border text-xs font-bold cursor-pointer ${
+                                          active
+                                            ? activeStyle
+                                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                                        }`}
+                                      >
+                                        {scale}
+                                      </button>
+                                    );
+                                  })}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSetItemStatus(item.itemId, 'NA')}
+                                    aria-pressed={item.status === 'NA'}
+                                    className={`min-h-[38px] px-2.5 py-1 rounded-xl border text-xs font-bold cursor-pointer ${
+                                      item.status === 'NA'
+                                        ? 'bg-slate-700 border-slate-700 text-white'
+                                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+                                    }`}
+                                  >
+                                    N/A
+                                  </button>
+                                </div>
+                              ) : (
                               <div className="flex items-center gap-1.5 shrink-0 pl-8 lg:pl-0">
                                 {(['OK', 'R', 'X', 'NA'] as const).map((st) => {
                                   const meta = CHECKLIST_STATUS_META[st];
@@ -1322,19 +1529,24 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
                                   );
                                 })}
                               </div>
+                              )}
                             </div>
 
-                            {/* Photo Upload + Technical Note Row */}
+                            {/* Photo Upload (Camera + Gallery) + Technical Note Row */}
                             <div className="pl-8 flex flex-col sm:flex-row sm:items-center gap-2.5">
                               <input
                                 type="text"
                                 value={item.note ?? ''}
                                 onChange={(e) => handleSetItemNote(item.itemId, e.target.value)}
-                                placeholder="Medida / observación del punto (ej. Ángulo 5mm, Eje tubular, tope dañado...)"
+                                placeholder={
+                                  item.procedureHint?.toLowerCase().includes('indicar')
+                                    ? 'Indicar resultado / medida / tipo (obligatorio según planilla)...'
+                                    : 'Medida / observación del punto (ej. Ángulo 5mm, Eje tubular, tope dañado...)'
+                                }
                                 className="flex-1 min-h-[38px] px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white"
                               />
 
-                              <div className="flex items-center gap-2 shrink-0">
+                              <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
                                 {item.photoDataUrl ? (
                                   <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl p-1 pr-2">
                                     {failedPhotoIds[item.itemId] ? (
@@ -1362,28 +1574,46 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
                                     </button>
                                   </div>
                                 ) : (
-                                  <label
-                                    className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
-                                      missingPhoto
-                                        ? 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
-                                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                                    }`}
-                                  >
-                                    <Camera className="w-3.5 h-3.5" aria-hidden="true" />
-                                    {uploadingItemId === item.itemId
-                                      ? 'Procesando...'
-                                      : needsPhoto
-                                      ? 'Subir foto *'
-                                      : 'Foto opcional'}
-                                    <input
-                                      type="file"
-                                      accept="image/*"
-                                      capture="environment"
-                                      aria-label={`Adjuntar foto para ítem ${idx + 1}`}
-                                      onChange={(e) => handleItemPhotoUpload(item.itemId, e)}
-                                      className="sr-only"
-                                    />
-                                  </label>
+                                  <>
+                                    <label
+                                      className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                                        missingPhoto
+                                          ? 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
+                                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                                      }`}
+                                    >
+                                      <Camera className="w-3.5 h-3.5" aria-hidden="true" />
+                                      {uploadingItemId === item.itemId
+                                        ? 'Procesando...'
+                                        : needsPhoto
+                                        ? 'Tomar foto *'
+                                        : 'Cámara'}
+                                      <input
+                                        type="file"
+                                        accept="image/*"
+                                        capture="environment"
+                                        aria-label={`Tomar foto para ítem ${idx + 1}`}
+                                        onChange={(e) => handleItemPhotoUpload(item.itemId, e)}
+                                        className="sr-only"
+                                      />
+                                    </label>
+                                    <label
+                                      className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
+                                        missingPhoto
+                                          ? 'bg-white border-amber-300 text-amber-900 hover:bg-amber-50'
+                                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                                      }`}
+                                    >
+                                      Galería
+                                      <input
+                                        type="file"
+                                        accept="image/*"
+                                        aria-label={`Elegir foto desde galería para ítem ${idx + 1}`}
+                                        onChange={(e) => handleItemPhotoUpload(item.itemId, e)}
+                                        className="sr-only"
+                                      />
+                                    </label>
+                                  </>
                                 )}
                               </div>
                             </div>
@@ -1394,10 +1624,12 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
                   </div>
 
                   {/* Sheet Observations */}
-                  <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2">
+                  <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
                     <label className="block space-y-1">
                       <span className="text-xs font-bold text-slate-900">
-                        Observaciones técnicas de {activeSheet.curtainLabel}
+                        {record.serviceType === 'checklist_cortinas_ac'
+                          ? 'Observaciones (comentarios acerca de lo encontrado en el mantenimiento)'
+                          : `Observaciones técnicas de ${activeSheet.curtainLabel}`}
                       </span>
                       <textarea
                         rows={3}
@@ -1409,6 +1641,22 @@ export const FieldExecutionModal: React.FC<FieldExecutionModalProps> = ({
                         className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white"
                       />
                     </label>
+                    {record.serviceType === 'checklist_cortinas_ac' && (
+                      <label className="block space-y-1">
+                        <span className="text-xs font-bold text-slate-900">
+                          Observaciones adicionales
+                        </span>
+                        <textarea
+                          rows={2}
+                          value={activeSheet.extraObservations ?? ''}
+                          onChange={(e) =>
+                            updateActiveSheet((s) => ({ ...s, extraObservations: e.target.value }))
+                          }
+                          placeholder="Comentarios adicionales o compromisos de seguimiento..."
+                          className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white"
+                        />
+                      </label>
+                    )}
                   </div>
 
                   {/* Stage Photos Strip for Antes/Durante/Después Templates */}
