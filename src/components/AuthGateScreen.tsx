@@ -6,14 +6,15 @@ import {
   ChevronUp,
   Eye,
   EyeOff,
-  Globe,
   KeyRound,
   Lock,
   LogOut,
+  MailCheck,
   ShieldAlert,
   ShieldCheck,
   Wrench,
 } from 'lucide-react';
+import introHeroImg from '../assets/images/vigiaops_b2b_intro_1797811867470.jpg';
 import type { CompanyProfile, UserProfile } from '../types/logistics';
 import {
   AC_MONTELEC_COMPANY_ID,
@@ -38,6 +39,76 @@ interface AuthGateScreenProps {
   onReturnToSelector?: () => void;
 }
 
+const DarkBrandMark: React.FC<{ size?: 'sm' | 'lg'; pulse?: boolean }> = ({
+  size = 'sm',
+  pulse = false,
+}) => {
+  const outer = size === 'lg' ? 'w-20 h-20' : 'w-11 h-11';
+  const inner = size === 'lg' ? 'w-16 h-16 rounded-2xl' : 'w-10 h-10 rounded-xl';
+  const iconSize = size === 'lg' ? 'w-8 h-8' : 'w-5 h-5';
+
+  return (
+    <div className={`relative inline-flex items-center justify-center shrink-0 ${outer} vo-emblem-in`}>
+      {pulse && (
+        <>
+          <span
+            aria-hidden="true"
+            className="absolute inset-0 rounded-2xl border border-blue-400/50 vo-ring-pulse"
+          />
+          <span
+            aria-hidden="true"
+            className="absolute inset-0 rounded-2xl border border-sky-300/30 vo-ring-pulse-delay"
+          />
+        </>
+      )}
+      <div
+        className={`relative ${inner} bg-white/10 backdrop-blur-md border border-white/20 text-white shadow-lg flex items-center justify-center`}
+      >
+        <Wrench className={iconSize} aria-hidden="true" />
+      </div>
+    </div>
+  );
+};
+
+const ArchitecturalStageBackground: React.FC<{ darkOverlay?: string }> = ({
+  darkOverlay = 'from-slate-950/92 via-slate-950/72 to-slate-950/55',
+}) => (
+  <>
+    <img
+      src={introHeroImg}
+      alt=""
+      aria-hidden="true"
+      className="absolute inset-0 w-full h-full object-cover object-center vo-kenburns opacity-80"
+    />
+    <div
+      aria-hidden="true"
+      className={`absolute inset-0 bg-gradient-to-t ${darkOverlay}`}
+    />
+    <div
+      aria-hidden="true"
+      className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-950/50 to-slate-950/70"
+    />
+    <div aria-hidden="true" className="absolute inset-0 vo-arch-grid opacity-70" />
+    <div
+      aria-hidden="true"
+      className="absolute -bottom-24 -left-24 w-[28rem] h-[28rem] rounded-full bg-blue-600/20 blur-3xl vo-drift"
+    />
+  </>
+);
+
+const GoogleGlyph: React.FC = () => (
+  <svg
+    viewBox="0 0 24 24"
+    className="w-4 h-4 shrink-0"
+    aria-hidden="true"
+  >
+    <path
+      fill="currentColor"
+      d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81Z"
+    />
+  </svg>
+);
+
 export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
   mode,
   authError,
@@ -55,7 +126,10 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
 }) => {
   const [showPasswordLogin, setShowPasswordLogin] = useState<boolean>(() => {
     try {
-      return typeof window !== 'undefined' && window.localStorage.getItem('vigiaops_login_method') === 'password';
+      return (
+        typeof window !== 'undefined' &&
+        window.localStorage.getItem('vigiaops_login_method') === 'password'
+      );
     } catch {
       return false;
     }
@@ -86,30 +160,47 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
     persistLoginMethod('password');
     await onEmailPasswordLogin(loginEmail.trim().toLowerCase(), loginPassword);
   };
-  // 1. Loading & Account / Company Suspension States
-  if (mode === 'loading' || mode === 'suspended' || mode === 'company_suspended') {
+
+  // 1. Seamless Architectural Verification / Loading Stage
+  if (mode === 'loading') {
     return (
-      <div className="min-h-screen bg-canvas flex flex-col items-center justify-center p-4 sm:p-6">
-        <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6">
+      <div className="relative min-h-screen bg-slate-950 text-white flex items-center justify-center p-6 overflow-hidden">
+        <ArchitecturalStageBackground darkOverlay="from-slate-950/95 via-slate-950/80 to-slate-950/75" />
+        <div
+          role="status"
+          aria-live="polite"
+          className="relative z-10 w-full max-w-sm flex flex-col items-center text-center space-y-6 vo-fade-up"
+        >
+          <DarkBrandMark size="lg" pulse />
+          <div className="space-y-2">
+            <h1 className="text-2xl font-bold tracking-tight text-white">VigiaOps</h1>
+            <p className="text-sm text-slate-300 leading-relaxed">
+              Verificando tu correo y preparando tu espacio operativo...
+            </p>
+          </div>
+          <div className="w-56 h-1 bg-white/15 rounded-full overflow-hidden">
+            <div className="h-full w-2/5 bg-blue-500 rounded-full vo-progress-bar" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // 2. Account / Company Suspension States
+  if (mode === 'suspended' || mode === 'company_suspended') {
+    return (
+      <div className="relative min-h-screen bg-slate-950 flex items-center justify-center p-4 sm:p-6 overflow-hidden">
+        <ArchitecturalStageBackground darkOverlay="from-slate-950/95 via-slate-950/85 to-slate-950/80" />
+        <div className="relative z-10 w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6 shadow-2xl vo-panel-in">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
               <Wrench className="w-5 h-5" aria-hidden="true" />
             </div>
             <div>
               <h1 className="text-xl font-bold tracking-tight text-slate-900">VigiaOps</h1>
-              <p className="text-xs text-slate-500">Logística técnica y operaciones multi-empresa</p>
+              <p className="text-xs text-slate-500">Acceso corporativo</p>
             </div>
           </div>
-
-          {mode === 'loading' && (
-            <div className="py-6 space-y-3" role="status" aria-live="polite">
-              <div className="h-3 w-2/3 bg-slate-200 rounded animate-pulse" />
-              <div className="h-3 w-1/2 bg-slate-100 rounded animate-pulse" />
-              <p className="text-xs text-slate-500 pt-2">
-                Analizando tu correo y conectando con tu empresa autorizada...
-              </p>
-            </div>
-          )}
 
           {mode === 'suspended' && (
             <div className="space-y-4">
@@ -125,7 +216,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
               <button
                 type="button"
                 onClick={onSignOut}
-                className="w-full min-h-[44px] px-4 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-xl inline-flex items-center justify-center gap-2 transition-colors"
+                className="w-full min-h-[44px] px-4 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-xl inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 <LogOut className="w-4 h-4" aria-hidden="true" />
                 Cerrar sesión
@@ -154,7 +245,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                   <button
                     type="button"
                     onClick={onReturnToSelector}
-                    className="flex-1 min-h-[44px] px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-2 transition-colors"
+                    className="flex-1 min-h-[44px] px-4 py-2.5 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >
                     Ver empresas disponibles
                   </button>
@@ -162,7 +253,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                 <button
                   type="button"
                   onClick={onSignOut}
-                  className="flex-1 min-h-[44px] px-4 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-xl inline-flex items-center justify-center gap-2 transition-colors"
+                  className="flex-1 min-h-[44px] px-4 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-xl inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   <LogOut className="w-4 h-4" aria-hidden="true" />
                   Cerrar sesión
@@ -175,229 +266,291 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
     );
   }
 
-  // 2. Mandatory Welcome Login Filter (Unauthenticated)
+  // 3. Premium B2B Split-Stage Welcome & Sign-In Gate (never reveals registered companies)
   if (mode === 'login') {
     return (
-      <div className="min-h-screen bg-canvas text-slate-900 flex flex-col">
-        {/* Clean Minimal Top Bar */}
-        <header className="w-full border-b border-slate-200 bg-white">
-          <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0">
-                <Wrench className="w-4 h-4" aria-hidden="true" />
+      <div className="min-h-screen bg-slate-950 grid grid-cols-1 lg:grid-cols-12">
+        {/* Left Architectural B2B Stage */}
+        <section className="relative lg:col-span-7 xl:col-span-7 flex flex-col justify-between overflow-hidden px-6 py-8 sm:px-10 sm:py-10 lg:px-14 lg:py-12 min-h-[300px] lg:min-h-screen">
+          <ArchitecturalStageBackground />
+
+          {/* Top Brand Lockup */}
+          <header className="relative z-10 flex items-center justify-between gap-4 vo-fade-up">
+            <div className="flex items-center gap-3">
+              <DarkBrandMark size="sm" pulse />
+              <div className="leading-tight">
+                <span className="block text-lg font-bold tracking-tight text-white">
+                  VigiaOps
+                </span>
+                <span className="block text-[11px] font-medium tracking-wider uppercase text-slate-300/90">
+                  Operaciones en terreno
+                </span>
               </div>
-              <span className="font-bold text-base tracking-tight text-slate-900 whitespace-nowrap">
-                VigiaOps
-              </span>
             </div>
-            <span className="text-xs text-slate-500 whitespace-nowrap">
-              Acceso corporativo verificado
-            </span>
+          </header>
+
+          {/* Main Executive Welcome Headline */}
+          <div className="relative z-10 my-8 lg:my-auto max-w-xl space-y-5">
+            <h1 className="text-3xl sm:text-4xl xl:text-[3.25rem] font-bold tracking-tight text-white leading-[1.08] [text-wrap:balance] vo-fade-up-delay-1">
+              Control operativo para equipos técnicos en terreno.
+            </h1>
+
+            <div className="h-0.5 w-16 bg-blue-500 vo-accent-expand" aria-hidden="true" />
+
+            <p className="text-sm sm:text-base xl:text-lg text-slate-200/90 leading-relaxed max-w-lg vo-fade-up-delay-2">
+              Inicia sesión para comenzar. Conectamos automáticamente tu correo con el espacio corporativo que te corresponde.
+            </p>
           </div>
-        </header>
 
-        {/* Main 2-Column Welcome Filter */}
-        <main className="flex-1 flex items-center justify-center px-4 sm:px-6 py-8 sm:py-12">
-          <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-stretch">
-            {/* Left: Platform Welcome & Active Company Environments */}
-            <section className="lg:col-span-7 flex flex-col justify-between space-y-6">
-              <div className="space-y-4">
-                <p className="text-xs font-semibold text-blue-700">
-                  Control de acceso multi-empresa
-                </p>
-                <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-slate-900 leading-[1.15] [text-wrap:balance]">
-                  Inicia sesión para ingresar a tu espacio operativo
-                </h1>
-                <p className="text-sm sm:text-base text-slate-600 leading-relaxed max-w-xl">
-                  Cada empresa trabaja en un entorno completamente aislado de obras, cuadrillas, activos QR, asistencia GPS y finanzas. Al iniciar sesión, el sistema identifica automáticamente la empresa vinculada a tu correo e ingresa directamente.
-                </p>
-              </div>
+          {/* Quiet Unboxed B2B Value Pillars (Desktop / Tablet) */}
+          <div className="relative z-10 hidden sm:grid grid-cols-3 gap-6 pt-6 border-t border-white/15 vo-fade-up-delay-3">
+            <div className="space-y-1">
+              <span className="font-mono text-xs font-semibold text-blue-400">01</span>
+              <p className="text-sm font-semibold text-white">Agenda y despacho</p>
+              <p className="text-xs text-slate-300/85 leading-relaxed">
+                Coordinación diaria de cuadrillas, turnos y rutas.
+              </p>
+            </div>
+            <div className="space-y-1">
+              <span className="font-mono text-xs font-semibold text-blue-400">02</span>
+              <p className="text-sm font-semibold text-white">Evidencia verificada</p>
+              <p className="text-xs text-slate-300/85 leading-relaxed">
+                Check list fotográficos, firmas digitales e informes PDF.
+              </p>
+            </div>
+            <div className="space-y-1">
+              <span className="font-mono text-xs font-semibold text-blue-400">03</span>
+              <p className="text-sm font-semibold text-white">Acceso privado</p>
+              <p className="text-xs text-slate-300/85 leading-relaxed">
+                Entorno aislado con ingreso automático por correo.
+              </p>
+            </div>
+          </div>
+        </section>
 
-              <div className="divide-y divide-slate-200 border-t border-b border-slate-200">
-                <div className="py-4 flex items-start gap-4">
-                  <div className="w-10 h-10 rounded-xl bg-blue-700 text-white flex items-center justify-center font-mono text-xs font-bold shrink-0">
-                    DEM
-                  </div>
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h2 className="text-sm font-bold text-slate-900">01. VigiaOps DEMO</h2>
-                      <span className="text-xs text-slate-400" aria-hidden="true">
-                        ·
-                      </span>
-                      <span className="text-xs font-medium text-blue-700">
-                        Empresa pública de demostración
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      Disponible para cualquier usuario que inicie sesión. Permite recorrer agenda multi-obra, despacho automático, rutas GPS y taller QR en un entorno de prueba seguro.
-                    </p>
-                  </div>
+        {/* Right Elevated Porcelain Sign-In Console */}
+        <main className="lg:col-span-5 xl:col-span-5 bg-white flex flex-col justify-center px-6 py-10 sm:px-10 lg:px-12 xl:px-16">
+          <div className="w-full max-w-sm mx-auto space-y-7 vo-panel-in">
+            <div className="space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-blue-700">
+                Portal corporativo
+              </p>
+              <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+                Iniciar sesión
+              </h2>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Accede con tu correo autorizado para ingresar directamente a tu organización.
+              </p>
+            </div>
+
+            <div className="space-y-4">
+              {authError && (
+                <div
+                  role="alert"
+                  className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 leading-relaxed"
+                >
+                  {authError}
                 </div>
+              )}
 
-                <div className="py-4 flex items-start gap-4">
-                  <div className="w-10 h-10 rounded-xl bg-red-700 text-white flex items-center justify-center font-mono text-xs font-bold shrink-0">
-                    ACM
-                  </div>
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h2 className="text-sm font-bold text-slate-900">02. AC MONTELEC</h2>
-                      <span className="text-xs text-slate-400" aria-hidden="true">
-                        ·
-                      </span>
-                      <span className="text-xs font-medium text-slate-700">
-                        Espacio privado a medida
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      Ingeniería Eléctrica y Cortinas Metálicas (Servicio Técnico Industrial). Acceso exclusivo para personal autorizado e invitados de AC MONTELEC.
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </section>
+              <button
+                type="button"
+                onClick={() => {
+                  persistLoginMethod('google');
+                  onGoogleLogin();
+                }}
+                disabled={signingIn}
+                className="group w-full min-h-[50px] px-5 py-3 bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-2.5 shadow-sm transition-all cursor-pointer"
+              >
+                {signingIn ? (
+                  <ShieldCheck className="w-4 h-4 shrink-0 animate-pulse" aria-hidden="true" />
+                ) : (
+                  <GoogleGlyph />
+                )}
+                <span>{signingIn ? 'Verificando acceso...' : 'Continuar con Google'}</span>
+                {!signingIn && (
+                  <ArrowRight
+                    className="w-4 h-4 shrink-0 transition-transform group-hover:translate-x-0.5"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
 
-            {/* Right: Focused Google Sign-In Gate Card */}
-            <section className="lg:col-span-5 flex flex-col">
-              <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 flex-1 flex flex-col justify-between gap-6">
-                <div className="space-y-4">
-                  <div className="space-y-1.5">
-                    <h2 className="text-lg font-bold text-slate-900">
-                      Acceso directo por empresa
-                    </h2>
-                    <p className="text-sm text-slate-600 leading-relaxed">
-                      Inicia sesión con tu correo autorizado para ingresar automáticamente al espacio operativo que corresponde a tu organización.
-                    </p>
+              {onEmailPasswordLogin && (
+                <div className="space-y-3 pt-1">
+                  <div className="flex items-center gap-3 text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                    <span className="flex-1 h-px bg-slate-200" aria-hidden="true" />
+                    <span>o bien</span>
+                    <span className="flex-1 h-px bg-slate-200" aria-hidden="true" />
                   </div>
-
-                  {authError && (
-                    <div
-                      role="alert"
-                      className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 leading-relaxed"
-                    >
-                      {authError}
-                    </div>
-                  )}
 
                   <button
                     type="button"
-                    onClick={() => {
-                      persistLoginMethod('google');
-                      onGoogleLogin();
-                    }}
-                    disabled={signingIn}
-                    className="w-full min-h-[48px] px-4 py-3 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
+                    onClick={handleTogglePasswordLogin}
+                    aria-expanded={showPasswordLogin}
+                    className="w-full min-h-[46px] px-4 py-2.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-800 text-xs font-semibold rounded-xl inline-flex items-center justify-between gap-2 transition-colors cursor-pointer"
                   >
-                    <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span>{signingIn ? 'Conectando...' : 'Iniciar sesión con Google'}</span>
+                    <span className="inline-flex items-center gap-2">
+                      <KeyRound className="w-4 h-4 text-slate-600 shrink-0" aria-hidden="true" />
+                      <span>Ingresar con correo y contraseña</span>
+                    </span>
+                    {showPasswordLogin ? (
+                      <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+                    )}
                   </button>
 
-                  {onEmailPasswordLogin && (
-                    <div className="pt-1 space-y-3">
-                      <button
-                        type="button"
-                        onClick={handleTogglePasswordLogin}
-                        aria-expanded={showPasswordLogin}
-                        className="w-full min-h-[44px] px-3.5 py-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-800 text-xs font-semibold rounded-xl inline-flex items-center justify-between gap-2 transition-colors cursor-pointer"
-                      >
-                        <span className="inline-flex items-center gap-2">
-                          <KeyRound className="w-3.5 h-3.5 text-blue-700 shrink-0" aria-hidden="true" />
-                          <span>Técnicos / acceso con correo y contraseña</span>
-                        </span>
-                        {showPasswordLogin ? (
-                          <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
-                        ) : (
-                          <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
-                        )}
-                      </button>
+                  {showPasswordLogin && (
+                    <form
+                      onSubmit={handlePasswordSubmit}
+                      className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3 vo-fade-up"
+                    >
+                      <label className="block space-y-1 text-xs font-medium text-slate-700">
+                        <span>Correo corporativo</span>
+                        <input
+                          type="email"
+                          required
+                          autoComplete="username"
+                          value={loginEmail}
+                          onChange={(e) => setLoginEmail(e.target.value)}
+                          placeholder="nombre@empresa.cl"
+                          className="w-full min-h-[42px] px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        />
+                      </label>
 
-                      {showPasswordLogin && (
-                        <form
-                          onSubmit={handlePasswordSubmit}
-                          className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3"
-                        >
-                          <label className="block space-y-1 text-xs font-medium text-slate-700">
-                            <span>Correo corporativo</span>
-                            <input
-                              type="email"
-                              required
-                              autoComplete="username"
-                              value={loginEmail}
-                              onChange={(e) => setLoginEmail(e.target.value)}
-                              placeholder="usuario@empresa.cl"
-                              className="w-full min-h-[42px] px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-900"
-                            />
-                          </label>
-
-                          <label className="block space-y-1 text-xs font-medium text-slate-700">
-                            <span>Contraseña</span>
-                            <div className="relative">
-                              <input
-                                type={showLoginPassword ? 'text' : 'password'}
-                                required
-                                autoComplete="current-password"
-                                value={loginPassword}
-                                onChange={(e) => setLoginPassword(e.target.value)}
-                                placeholder="Ingresa tu contraseña asignada"
-                                className="w-full min-h-[42px] pl-3 pr-10 py-2 bg-white border border-slate-200 rounded-xl font-mono text-xs text-slate-900"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => setShowLoginPassword((v) => !v)}
-                                aria-label={showLoginPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-                                className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[34px] min-w-[34px] flex items-center justify-center text-slate-500 hover:text-slate-800 cursor-pointer"
-                              >
-                                {showLoginPassword ? (
-                                  <EyeOff className="w-4 h-4" aria-hidden="true" />
-                                ) : (
-                                  <Eye className="w-4 h-4" aria-hidden="true" />
-                                )}
-                              </button>
-                            </div>
-                          </label>
-
+                      <label className="block space-y-1 text-xs font-medium text-slate-700">
+                        <span>Contraseña</span>
+                        <div className="relative">
+                          <input
+                            type={showLoginPassword ? 'text' : 'password'}
+                            required
+                            autoComplete="current-password"
+                            value={loginPassword}
+                            onChange={(e) => setLoginPassword(e.target.value)}
+                            placeholder="Ingresa tu contraseña asignada"
+                            className="w-full min-h-[42px] pl-3 pr-10 py-2 bg-white border border-slate-300 rounded-xl font-mono text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
                           <button
-                            type="submit"
-                            disabled={signingIn}
-                            className="w-full min-h-[44px] px-4 py-2.5 bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                            type="button"
+                            onClick={() => setShowLoginPassword((v) => !v)}
+                            aria-label={showLoginPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[34px] min-w-[34px] flex items-center justify-center text-slate-500 hover:text-slate-800 cursor-pointer"
                           >
-                            {signingIn ? 'Verificando credenciales...' : 'Ingresar con credenciales'}
+                            {showLoginPassword ? (
+                              <EyeOff className="w-4 h-4" aria-hidden="true" />
+                            ) : (
+                              <Eye className="w-4 h-4" aria-hidden="true" />
+                            )}
                           </button>
-                        </form>
-                      )}
-                    </div>
+                        </div>
+                      </label>
+
+                      <button
+                        type="submit"
+                        disabled={signingIn}
+                        className="w-full min-h-[44px] px-4 py-2.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                      >
+                        {signingIn ? 'Verificando credenciales...' : 'Ingresar'}
+                      </button>
+                    </form>
                   )}
                 </div>
+              )}
+            </div>
 
-                <div className="pt-5 border-t border-slate-100 space-y-2.5 text-xs text-slate-500">
-                  <div className="flex items-start gap-2.5">
-                    <Lock className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" aria-hidden="true" />
-                    <p className="leading-snug">
-                      <strong className="font-semibold text-slate-700">Aislamiento garantizado:</strong>{' '}
-                      las sesiones, órdenes, personal y reportes de cada empresa se almacenan por separado.
-                    </p>
-                  </div>
-                  <div className="flex items-start gap-2.5">
-                    <Globe className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" aria-hidden="true" />
-                    <p className="leading-snug">
-                      <strong className="font-semibold text-slate-700">Enrutamiento automático:</strong>{' '}
-                      tu correo verificado determina automáticamente tu empresa y rol sin exponer espacios de otras organizaciones.
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </section>
+            <div className="pt-5 border-t border-slate-200 flex items-start gap-2.5 text-xs text-slate-500">
+              <Lock className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" aria-hidden="true" />
+              <p className="leading-relaxed">
+                Sesión cifrada con enrutamiento automático. Cada usuario accede únicamente al entorno de su empresa.
+              </p>
+            </div>
           </div>
         </main>
       </div>
     );
   }
 
-  // 3. Authenticated Company Selector (Welcome Filter Step 2)
+  // 4a. Authenticated but unlinked email (never reveals registered private companies)
   const hasPrivateAccess = accessibleCompanies.some((c) => !isPublicDemoCompany(c));
+  const demoCompany = accessibleCompanies.find((c) => isPublicDemoCompany(c));
 
+  if (!canManageCompanies && !hasPrivateAccess) {
+    return (
+      <div className="relative min-h-screen bg-slate-950 flex flex-col overflow-hidden">
+        <ArchitecturalStageBackground darkOverlay="from-slate-950/95 via-slate-950/82 to-slate-950/75" />
+
+        <header className="relative z-10 w-full border-b border-white/10">
+          <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <DarkBrandMark size="sm" />
+              <span className="font-bold text-base tracking-tight text-white whitespace-nowrap">
+                VigiaOps
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="min-h-[40px] px-3.5 py-2 bg-white/10 hover:bg-white/15 border border-white/20 text-white text-xs font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+              Cerrar sesión
+            </button>
+          </div>
+        </header>
+
+        <main className="relative z-10 flex-1 flex items-center justify-center px-4 sm:px-6 py-10">
+          <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 text-center space-y-5 shadow-2xl vo-panel-in">
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-blue-50 text-blue-700 flex items-center justify-center">
+              <MailCheck className="w-7 h-7" aria-hidden="true" />
+            </div>
+
+            <div className="space-y-2">
+              <h1 className="text-xl font-bold tracking-tight text-slate-900">
+                Correo pendiente de asignación
+              </h1>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Tu sesión está verificada como{' '}
+                <strong className="font-semibold text-slate-900">
+                  {userProfile?.email ?? 'usuario'}
+                </strong>
+                , pero este correo aún no está vinculado a ninguna organización autorizada.
+              </p>
+              <p className="text-xs text-slate-500 leading-relaxed">
+                Solicita al administrador de tu empresa que registre tu correo para ingresar automáticamente la próxima vez.
+              </p>
+            </div>
+
+            <div className="space-y-2.5 pt-2">
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="w-full min-h-[46px] px-4 py-2.5 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" aria-hidden="true" />
+                Probar con otro correo
+              </button>
+
+              {demoCompany && onSelectCompany && (
+                <button
+                  type="button"
+                  onClick={() => onSelectCompany(demoCompany.id)}
+                  className="w-full min-h-[44px] px-4 py-2.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-sm font-medium rounded-xl inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <span>Explorar vista de demostración</span>
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  // 4b. Superadmin Manual Company Switcher (only shown if Superadmin explicitly switches workspace)
   return (
     <div className="min-h-screen bg-canvas text-slate-900 flex flex-col">
-      {/* Top Bar with Authenticated User Identity & Sign Out */}
       <header className="w-full border-b border-slate-200 bg-white">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -417,7 +570,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                 </p>
                 <p className="text-xs text-slate-500 truncate">
                   {userProfile.email}
-                  {userProfile.status === 'activo' ? ` · ${ROLE_LABELS[userProfile.role]}` : ' · Acceso DEMO'}
+                  {userProfile.status === 'activo' ? ` · ${ROLE_LABELS[userProfile.role]}` : ''}
                 </p>
               </div>
             )}
@@ -434,21 +587,18 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
       </header>
 
       <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-12 space-y-8">
-        {/* Welcome Header */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div className="space-y-1.5">
             <p className="text-xs font-semibold text-blue-700">
-              Sesión verificada · {userProfile?.displayName ?? 'Usuario'}
+              Administración de plataforma · {userProfile?.displayName ?? 'Usuario'}
             </p>
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 [text-wrap:balance]">
-              Elige la empresa a la que deseas ingresar
+              Cambiar espacio de empresa
             </h1>
             <p className="text-sm text-slate-600 max-w-2xl">
               {canManageCompanies
-                ? 'Como Superadmin puedes ingresar a AC MONTELEC, probar la empresa pública DEMO o crear nuevas empresas aisladas.'
-                : hasPrivateAccess
-                ? 'Tu cuenta tiene acceso habilitado a tu espacio privado y también puedes usar la empresa pública DEMO para capacitación.'
-                : 'Tu sesión está activa. Puedes explorar la empresa pública DEMO ahora mismo mientras un Administrador habilita tu acceso privado.'}
+                ? 'Selecciona una empresa para administrarla o abre la consola de empresas para registrar nuevas organizaciones.'
+                : 'Selecciona tu espacio operativo autorizado.'}
             </p>
           </div>
 
@@ -464,7 +614,6 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
           )}
         </div>
 
-        {/* Company Cards Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {accessibleCompanies.map((company) => {
             const isDemo = isPublicDemoCompany(company);
@@ -491,7 +640,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                         </h2>
                         <div className="flex items-center gap-1.5 flex-wrap text-xs text-slate-500">
                           <span className={isDemo ? 'font-semibold text-blue-700' : 'font-semibold text-slate-800'}>
-                            {isDemo ? 'Empresa pública DEMO' : 'Empresa privada'}
+                            {isDemo ? 'Entorno de prueba' : 'Empresa privada'}
                           </span>
                           <span aria-hidden="true">·</span>
                           <span className="font-mono tabular-nums">
@@ -511,8 +660,8 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                   <p className="text-sm text-slate-600 leading-relaxed">
                     {company.sector ||
                       (isDemo
-                        ? 'Entorno público interactivo con datos de ejemplo para evaluar el flujo operativo completo.'
-                        : 'Espacio operativo privado con sincronización en la nube y datos estrictamente aislados.')}
+                        ? 'Entorno interactivo con datos de ejemplo para probar el flujo operativo.'
+                        : 'Espacio operativo privado con sincronización en la nube y datos aislados.')}
                   </p>
 
                   <div className="pt-3 border-t border-slate-100 grid grid-cols-2 gap-3 text-xs">
@@ -520,10 +669,10 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                       <span className="text-slate-400 block text-xs">Tipo de acceso</span>
                       <span className="font-medium text-slate-800">
                         {isDemo
-                          ? 'Abierto a cuentas verificadas'
+                          ? 'Abierto para pruebas'
                           : isAcMontelec
-                          ? 'A medida · Personal autorizado'
-                          : 'Exclusivo por invitación'}
+                          ? 'Personal autorizado'
+                          : 'Por invitación'}
                       </span>
                     </div>
                     <div>
@@ -544,46 +693,13 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                   }`}
                 >
                   <span>
-                    {isDemo ? `Explorar ${company.name}` : `Ingresar a ${company.name}`}
+                    {isDemo ? `Abrir ${company.name}` : `Ingresar a ${company.name}`}
                   </span>
                   <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
                 </button>
               </article>
             );
           })}
-
-          {/* Calm Private-Access Notice for Verified Visitors Without a Private Company Invite */}
-          {!canManageCompanies && !hasPrivateAccess && (
-            <article className="bg-slate-50 border border-slate-200 rounded-2xl p-6 flex flex-col justify-between gap-5">
-              <div className="space-y-3">
-                <div className="flex items-start gap-3.5">
-                  <div className="w-11 h-11 rounded-xl bg-white border border-slate-200 text-slate-600 flex items-center justify-center shrink-0">
-                    <Lock className="w-5 h-5" aria-hidden="true" />
-                  </div>
-                  <div className="space-y-0.5 min-w-0">
-                    <h2 className="text-base font-bold text-slate-900">
-                      Acceso a empresa privada
-                    </h2>
-                    <p className="text-xs text-slate-500">
-                      Por invitación de Administrador o Superadmin
-                    </p>
-                  </div>
-                </div>
-
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  Tu correo{' '}
-                  <span className="font-mono font-semibold text-slate-900">
-                    {userProfile?.email ?? 'Google'}
-                  </span>{' '}
-                  aún no está vinculado a un espacio corporativo privado. Solicita tu alta al Administrador de tu empresa para desbloquear tu espacio operativo.
-                </p>
-              </div>
-
-              <div className="pt-3 border-t border-slate-200/80 text-xs text-slate-500">
-                Mientras tanto, puedes utilizar la empresa pública DEMO con todas las herramientas activas sin afectar datos de terceros.
-              </div>
-            </article>
-          )}
         </div>
       </main>
     </div>
