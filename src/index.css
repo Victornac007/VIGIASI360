@@ -221,6 +221,28 @@
   background-size: 56px 56px;
 }
 
+@keyframes vo-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.vo-shimmer {
+  background: linear-gradient(
+    90deg,
+    #f1f5f9 25%,
+    #e2e8f0 37%,
+    #f8fafc 50%,
+    #e2e8f0 63%,
+    #f1f5f9 75%
+  );
+  background-size: 200% 100%;
+  animation: vo-shimmer 1.65s ease-in-out infinite;
+}
+
 @media print {
   @page {
     size: letter;

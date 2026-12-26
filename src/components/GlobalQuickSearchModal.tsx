@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   Building2,
   ClipboardList,
@@ -266,14 +267,20 @@ export const GlobalQuickSearchModal: React.FC<GlobalQuickSearchModalProps> = ({
   };
 
   return (
-    <div
+    <motion.div
       role="dialog"
       aria-modal="true"
       aria-label="Búsqueda rápida global"
-      className="no-print fixed inset-0 z-[75] bg-slate-950/55 backdrop-blur-xs flex items-start justify-center pt-[8vh] sm:pt-[12vh] px-3 sm:px-4"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.16, ease: 'easeOut' }}
+      className="no-print fixed inset-0 z-[75] bg-slate-950/50 backdrop-blur-[6px] flex items-start justify-center pt-[8vh] sm:pt-[12vh] px-3 sm:px-4"
       onClick={onClose}
     >
-      <div
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96, y: -8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ duration: 0.19, ease: [0.22, 1, 0.36, 1] }}
         className="w-full max-w-xl bg-white border border-slate-200 rounded-2xl shadow-[var(--shadow-modal)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
@@ -349,7 +356,7 @@ export const GlobalQuickSearchModal: React.FC<GlobalQuickSearchModalProps> = ({
           <span>Usa ↑ ↓ para elegir y Enter para abrir</span>
           <span className="font-mono">Esc para cerrar</span>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 };

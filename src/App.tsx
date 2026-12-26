@@ -4,6 +4,7 @@
  */
 
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import {
   applyOtPdfAttachmentToOrder,
@@ -162,15 +163,56 @@ import { ModuleLoadingFallback } from './components/ModuleLoadingFallback';
 import { ToastProvider, ToastStack, useToastQueue } from './components/ToastStack';
 import { GlobalQuickSearchModal } from './components/GlobalQuickSearchModal';
 
-const CompaniesAdminView = lazy(() =>
-  import('./components/CompaniesAdminView').then((m) => ({ default: m.CompaniesAdminView }))
-);
-const OperationsView = lazy(() =>
-  import('./components/OperationsView').then((m) => ({ default: m.OperationsView }))
-);
-const ActivitiesCommandBoard = lazy(() =>
-  import('./components/ActivitiesCommandBoard').then((m) => ({ default: m.ActivitiesCommandBoard }))
-);
+const loadCompaniesAdminView = () =>
+  import('./components/CompaniesAdminView').then((m) => ({ default: m.CompaniesAdminView }));
+const loadOperationsView = () =>
+  import('./components/OperationsView').then((m) => ({ default: m.OperationsView }));
+const loadActivitiesCommandBoard = () =>
+  import('./components/ActivitiesCommandBoard').then((m) => ({ default: m.ActivitiesCommandBoard }));
+const loadScheduleView = () =>
+  import('./components/ScheduleView').then((m) => ({ default: m.ScheduleView }));
+const loadMapLogisticsView = () =>
+  import('./components/MapLogisticsView').then((m) => ({ default: m.MapLogisticsView }));
+const loadStoreAssetsView = () =>
+  import('./components/StoreAssetsView').then((m) => ({ default: m.StoreAssetsView }));
+const loadToolsQrView = () =>
+  import('./components/ToolsQrView').then((m) => ({ default: m.ToolsQrView }));
+const loadFinanceInventoryView = () =>
+  import('./components/FinanceInventoryView').then((m) => ({ default: m.FinanceInventoryView }));
+const loadManagementHubView = () =>
+  import('./components/ManagementHubView').then((m) => ({ default: m.ManagementHubView }));
+const loadOperarioHomeView = () =>
+  import('./components/OperarioHomeView').then((m) => ({ default: m.OperarioHomeView }));
+
+const MODULE_LOADERS: Partial<Record<NavTab, () => Promise<unknown>>> = {
+  empresas: loadCompaniesAdminView,
+  operaciones: loadOperationsView,
+  cuadro_mando: loadActivitiesCommandBoard,
+  agenda: loadScheduleView,
+  mapa: loadMapLogisticsView,
+  activos: loadStoreAssetsView,
+  herramientas: loadToolsQrView,
+  gestion: loadManagementHubView,
+  finanzas: loadFinanceInventoryView,
+};
+
+const prefetchedModules = new Set<string>();
+
+function prefetchModule(tab: NavTab, isOperarioFocused = false) {
+  const key = tab === 'operaciones' && isOperarioFocused ? 'operaciones_campo' : tab;
+  if (prefetchedModules.has(key)) return;
+  const loader =
+    tab === 'operaciones' && isOperarioFocused ? loadOperarioHomeView : MODULE_LOADERS[tab];
+  if (!loader) return;
+  prefetchedModules.add(key);
+  void loader().catch(() => {
+    prefetchedModules.delete(key);
+  });
+}
+
+const CompaniesAdminView = lazy(loadCompaniesAdminView);
+const OperationsView = lazy(loadOperationsView);
+const ActivitiesCommandBoard = lazy(loadActivitiesCommandBoard);
 const QuickCreateActivityModal = lazy(() =>
   import('./components/QuickCreateActivityModal').then((m) => ({
     default: m.QuickCreateActivityModal,
@@ -179,27 +221,13 @@ const QuickCreateActivityModal = lazy(() =>
 const PermitsManagementModal = lazy(() =>
   import('./components/PermitsManagementModal').then((m) => ({ default: m.PermitsManagementModal }))
 );
-const ScheduleView = lazy(() =>
-  import('./components/ScheduleView').then((m) => ({ default: m.ScheduleView }))
-);
-const MapLogisticsView = lazy(() =>
-  import('./components/MapLogisticsView').then((m) => ({ default: m.MapLogisticsView }))
-);
-const StoreAssetsView = lazy(() =>
-  import('./components/StoreAssetsView').then((m) => ({ default: m.StoreAssetsView }))
-);
-const ToolsQrView = lazy(() =>
-  import('./components/ToolsQrView').then((m) => ({ default: m.ToolsQrView }))
-);
-const FinanceInventoryView = lazy(() =>
-  import('./components/FinanceInventoryView').then((m) => ({ default: m.FinanceInventoryView }))
-);
-const ManagementHubView = lazy(() =>
-  import('./components/ManagementHubView').then((m) => ({ default: m.ManagementHubView }))
-);
-const OperarioHomeView = lazy(() =>
-  import('./components/OperarioHomeView').then((m) => ({ default: m.OperarioHomeView }))
-);
+const ScheduleView = lazy(loadScheduleView);
+const MapLogisticsView = lazy(loadMapLogisticsView);
+const StoreAssetsView = lazy(loadStoreAssetsView);
+const ToolsQrView = lazy(loadToolsQrView);
+const FinanceInventoryView = lazy(loadFinanceInventoryView);
+const ManagementHubView = lazy(loadManagementHubView);
+const OperarioHomeView = lazy(loadOperarioHomeView);
 const FieldExecutionModal = lazy(() =>
   import('./components/FieldExecutionModal').then((m) => ({ default: m.FieldExecutionModal }))
 );
@@ -527,6 +555,7 @@ export default function App() {
   const [mapFocusSiteId, setMapFocusSiteId] = useState<string | null>(null);
   const [mobileMoreOpen, setMobileMoreOpen] = useState<boolean>(false);
   const [quickSearchOpen, setQuickSearchOpen] = useState<boolean>(false);
+  const [hoveredNavIdx, setHoveredNavIdx] = useState<number | null>(null);
   const [fieldExecutionOrderId, setFieldExecutionOrderId] = useState<string | null>(null);
   const [fieldExecutionFocusAssetId, setFieldExecutionFocusAssetId] = useState<string | null>(null);
   const [technicalClosureOrderId, setTechnicalClosureOrderId] = useState<string | null>(null);
@@ -3856,11 +3885,18 @@ export default function App() {
       ? { title: 'Mi Jornada en Campo', shortLabel: 'Mi Jornada' }
       : SECTION_TITLES[activeTab];
 
+  const hasBlurFocusOverlay = quickSearchOpen || mobileMoreOpen;
+
   return (
+    <MotionConfig reducedMotion="user">
     <ToastProvider pushToast={pushToast}>
     <div className="min-h-screen flex flex-col lg:flex-row bg-canvas text-slate-900">
       {/* Desktop Left Sidebar */}
-      <aside className="no-print hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white border-r border-slate-200 z-30">
+      <aside
+        className={`no-print hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white border-r border-slate-200 z-30 transition-[filter] duration-200 ${
+          hasBlurFocusOverlay ? 'blur-[1.5px]' : ''
+        }`}
+      >
         <div className="h-16 px-5 flex items-center gap-2.5 border-b border-slate-200 min-w-0">
           <div
             className={`w-8 h-8 rounded-lg ${brandAccent.iconBg} text-white flex items-center justify-center shrink-0`}
@@ -3935,29 +3971,60 @@ export default function App() {
           </div>
         )}
 
-        <nav aria-label="Navegación principal" className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-          {navItems.map((item) => {
+        <nav
+          aria-label="Navegación principal"
+          onMouseLeave={() => setHoveredNavIdx(null)}
+          className="flex-1 px-3 py-4 space-y-1 overflow-y-auto"
+        >
+          {navItems.map((item, idx) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
+            const distance = hoveredNavIdx === null ? 99 : Math.abs(hoveredNavIdx - idx);
+            const iconScale = distance === 0 ? 1.24 : distance === 1 ? 1.1 : 1;
+            const textShift = distance === 0 ? 2 : 0;
             return (
-              <button
+              <motion.button
                 key={item.id}
                 type="button"
+                whileTap={{ scale: 0.97 }}
                 onClick={() => setActiveTab(item.id)}
+                onMouseEnter={() => {
+                  setHoveredNavIdx(idx);
+                  prefetchModule(item.id, perms.isOperarioFocused);
+                }}
+                onFocus={() => prefetchModule(item.id, perms.isOperarioFocused)}
                 aria-current={active ? 'page' : undefined}
-                className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm font-medium flex items-center justify-between transition-colors ${
+                className={`relative w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm font-medium flex items-center justify-between transition-colors ${
                   active
-                    ? `${brandAccent.navActiveBg} text-white shadow-xs`
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    ? 'text-white'
+                    : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
                 }`}
               >
-                <span className="flex items-center gap-3 whitespace-nowrap">
-                  <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                {active && (
+                  <motion.span
+                    layoutId="sidebar-active-bg"
+                    transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                    className={`absolute inset-0 rounded-xl shadow-xs ${brandAccent.navActiveBg}`}
+                    aria-hidden="true"
+                  />
+                )}
+                <motion.span
+                  animate={{ x: textShift }}
+                  transition={{ type: 'spring', stiffness: 460, damping: 30 }}
+                  className="relative z-10 flex items-center gap-3 whitespace-nowrap"
+                >
+                  <motion.span
+                    animate={{ scale: iconScale }}
+                    transition={{ type: 'spring', stiffness: 460, damping: 24 }}
+                    className="inline-flex items-center justify-center shrink-0 origin-center"
+                  >
+                    <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  </motion.span>
                   <span>{item.label}</span>
-                </span>
+                </motion.span>
                 {item.alertCount !== undefined && item.alertCount > 0 ? (
                   <span
-                    className={`font-mono text-xs font-semibold tabular-nums ${
+                    className={`relative z-10 font-mono text-xs font-semibold tabular-nums ${
                       active ? 'text-amber-200' : 'text-red-700'
                     }`}
                   >
@@ -3965,14 +4032,14 @@ export default function App() {
                   </span>
                 ) : item.infoCount !== undefined && item.infoCount > 0 ? (
                   <span
-                    className={`font-mono text-xs font-semibold tabular-nums ${
+                    className={`relative z-10 font-mono text-xs font-semibold tabular-nums ${
                       active ? 'text-white/80' : 'text-slate-500'
                     }`}
                   >
                     {item.infoCount}
                   </span>
                 ) : null}
-              </button>
+              </motion.button>
             );
           })}
         </nav>
@@ -4044,7 +4111,9 @@ export default function App() {
 
       {/* Main Content Shell */}
       <div
-        className={`flex-1 flex flex-col lg:pl-64 min-w-0 ${printPreviewState ? 'no-print' : ''}`}
+        className={`flex-1 flex flex-col lg:pl-64 min-w-0 transition-[filter] duration-200 ${
+          hasBlurFocusOverlay ? 'blur-[1.5px]' : ''
+        } ${printPreviewState ? 'no-print' : ''}`}
       >
         {/* Compact Sticky Top Header (52px mobile, 64px desktop) */}
         <header className="no-print sticky top-0 z-30 h-[52px] lg:h-16 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4">
@@ -4055,10 +4124,19 @@ export default function App() {
             <span className="lg:hidden text-slate-300 shrink-0" aria-hidden="true">
               /
             </span>
-            <h1 className="text-sm sm:text-base lg:text-lg font-bold text-slate-900 truncate">
-              <span className="sm:hidden">{headerTitle.shortLabel}</span>
-              <span className="hidden sm:inline">{headerTitle.title}</span>
-            </h1>
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.h1
+                key={`${activeTab}:${perms.isOperarioFocused ? 'op' : 'std'}`}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -5 }}
+                transition={{ duration: 0.17, ease: [0.22, 1, 0.36, 1] }}
+                className="text-sm sm:text-base lg:text-lg font-bold text-slate-900 truncate"
+              >
+                <span className="sm:hidden">{headerTitle.shortLabel}</span>
+                <span className="hidden sm:inline">{headerTitle.title}</span>
+              </motion.h1>
+            </AnimatePresence>
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
@@ -4195,11 +4273,26 @@ export default function App() {
               </div>
             )}
 
+          <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={`${activeTab}:${activeCompanyId}`}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.19, ease: [0.22, 1, 0.36, 1] }}
+          >
           <ModuleErrorBoundary
             moduleLabel={headerTitle.title}
             resetKey={`${activeTab}:${activeCompanyId}`}
           >
-          <Suspense fallback={<ModuleLoadingFallback label={`Cargando ${headerTitle.title}...`} />}>
+          <Suspense
+            fallback={
+              <ModuleLoadingFallback
+                variant={activeTab}
+                label={`Cargando ${headerTitle.title}...`}
+              />
+            }
+          >
           {activeTab === 'empresas' && perms.canManageCompanies && (
             <CompaniesAdminView
               companies={companies}
@@ -4494,6 +4587,8 @@ export default function App() {
           )}
           </Suspense>
           </ModuleErrorBoundary>
+          </motion.div>
+          </AnimatePresence>
         </main>
       </div>
 
@@ -4511,37 +4606,52 @@ export default function App() {
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
-              <button
+              <motion.button
                 key={item.id}
                 type="button"
+                whileTap={{ scale: 0.88 }}
                 onClick={() => {
                   setActiveTab(item.id);
                   setMobileMoreOpen(false);
                 }}
+                onTouchStart={() => prefetchModule(item.id, perms.isOperarioFocused)}
                 aria-current={active ? 'page' : undefined}
                 aria-label={item.label}
                 className={`relative flex flex-col items-center justify-center min-h-[48px] transition-colors ${
                   active ? `${brandAccent.mobileActiveText} font-semibold` : 'text-slate-500'
                 }`}
               >
-                <div className="relative">
+                {active && (
+                  <motion.span
+                    layoutId="mobile-nav-active-bar"
+                    transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    className={`absolute top-0 left-3 right-3 h-0.5 rounded-full ${brandAccent.navActiveBg}`}
+                    aria-hidden="true"
+                  />
+                )}
+                <motion.div
+                  animate={{ scale: active ? 1.1 : 1, y: active ? -1 : 0 }}
+                  transition={{ type: 'spring', stiffness: 450, damping: 24 }}
+                  className="relative"
+                >
                   <Icon className="w-5 h-5" aria-hidden="true" />
                   {item.alertCount !== undefined && item.alertCount > 0 && (
                     <span className="absolute -top-1.5 -right-2.5 text-[11px] font-mono font-bold text-red-700 bg-red-50 px-1 rounded">
                       {item.alertCount}
                     </span>
                   )}
-                </div>
+                </motion.div>
                 <span className="text-[11px] mt-0.5 tracking-tight whitespace-nowrap">
                   {item.shortLabel}
                 </span>
-              </button>
+              </motion.button>
             );
           })}
 
           {!perms.isOperarioFocused && (
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.88 }}
               onClick={() => setMobileMoreOpen((v) => !v)}
               aria-expanded={mobileMoreOpen}
               aria-label="Más módulos"
@@ -4553,21 +4663,30 @@ export default function App() {
             >
               <MoreHorizontal className="w-5 h-5" aria-hidden="true" />
               <span className="text-[11px] mt-0.5 tracking-tight whitespace-nowrap">Más</span>
-            </button>
+            </motion.button>
           )}
         </div>
       </nav>
 
       {/* Mobile Overflow Bottom Sheet (Empresas [Superadmin only], Activos, Herramientas QR, Finanzas, Sesión) */}
+      <AnimatePresence>
       {mobileMoreOpen && !perms.isOperarioFocused && (
-        <div
+        <motion.div
           role="dialog"
           aria-modal="true"
           aria-label="Módulos adicionales"
-          className="lg:hidden fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16 }}
+          className="lg:hidden fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-[6px] flex items-end"
           onClick={() => setMobileMoreOpen(false)}
         >
-          <div
+          <motion.div
+            initial={{ y: '100%' }}
+            animate={{ y: 0 }}
+            exit={{ y: '100%' }}
+            transition={{ type: 'spring', stiffness: 380, damping: 36 }}
             className="w-full bg-white rounded-t-3xl border-t border-slate-200 shadow-[var(--shadow-modal)] p-5 pb-8 space-y-3 max-h-[85vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
@@ -4715,9 +4834,10 @@ export default function App() {
                 </button>
               )}
             </div>
-          </div>
-        </div>
+          </motion.div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       {/* Lazy Modals wrapped cleanly so opening never flashes a full skeleton */}
       <ModuleErrorBoundary
@@ -4955,5 +5075,6 @@ export default function App() {
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </div>
     </ToastProvider>
+    </MotionConfig>
   );
 }
