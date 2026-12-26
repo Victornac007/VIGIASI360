@@ -64,6 +64,11 @@ import {
   mergeMissingDefaultTemplates,
   normalizeServiceType,
 } from '../utils/montelecConfigEngine';
+import {
+  collectFieldReportMediaRefs,
+  hydrateFieldReportMedia,
+  offloadFieldReportMedia,
+} from '../utils/fieldReportMediaEngine';
 import { INITIAL_COMPANIES, INITIAL_COMPANY_STATES } from '../data/seedData';
 import {
   AC_MONTELEC_COMPANY_METADATA,
@@ -1049,6 +1054,67 @@ export async function seedInitialCatalogIfEmpty(
 
 // ─── Tenant-Isolated & Role-Scoped Real-Time Subscriptions ─────────────────
 
+// In-memory cache of hydrated field report photo blobs keyed by `${companyId}/${reportId}/${mediaId}`
+const fieldReportMediaCache = new Map<string, string>();
+const inflightFieldReportMedia = new Map<string, Promise<string | null>>();
+
+const QUERY_LIMITS = {
+  clients: 100,
+  sites: 500,
+  crews: 100,
+  assets: 1000,
+  tools: 500,
+  fieldReports: 300,
+  users: 300,
+  workOrders: 500,
+  attendanceLogs: 400,
+  approvalRequests: 200,
+  auditLogs: 300,
+  expenses: 400,
+  spareParts: 500,
+  sparePartMovements: 500,
+  purchaseOrders: 250,
+  invitations: 200,
+  invoices: 300,
+} as const;
+
+function fieldReportMediaCacheKey(companyId: string, reportId: string, mediaId: string): string {
+  return `${companyId}/${reportId}/${mediaId}`;
+}
+
+async function fetchFieldReportMediaOnce(
+  companyId: string,
+  reportId: string,
+  mediaId: string
+): Promise<string | null> {
+  const key = fieldReportMediaCacheKey(companyId, reportId, mediaId);
+  const cached = fieldReportMediaCache.get(key);
+  if (cached) return cached;
+  const inflight = inflightFieldReportMedia.get(key);
+  if (inflight) return inflight;
+
+  const task = (async () => {
+    try {
+      const ref = doc(db, 'companies', companyId, 'fieldReports', reportId, 'media', mediaId);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) return null;
+      const dataUrl = snap.data().dataUrl;
+      if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
+        fieldReportMediaCache.set(key, dataUrl);
+        return dataUrl;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      inflightFieldReportMedia.delete(key);
+    }
+  })();
+
+  inflightFieldReportMedia.set(key, task);
+  return task;
+}
+
 export function subscribeCompanyState(
   companyId: string,
   profile: UserProfile,
@@ -1056,6 +1122,7 @@ export function subscribeCompanyState(
 ): Unsubscribe {
   const perms = getRolePermissions(profile.role);
   const unsubs: Unsubscribe[] = [];
+  let isActive = true;
 
   const listen = <T,>(
     pathName: string,
@@ -1082,7 +1149,7 @@ export function subscribeCompanyState(
   // Physically isolated company subcollections
   listen<ClientAccount>(
     `companies/${companyId}/clients`,
-    query(companyCollection(companyId, 'clients'), where('orgId', '==', companyId)),
+    query(companyCollection(companyId, 'clients'), where('orgId', '==', companyId), limit(QUERY_LIMITS.clients)),
     'clients',
     (raw) => ({
       ...(raw as unknown as ClientAccount),
@@ -1131,38 +1198,104 @@ export function subscribeCompanyState(
 
   listen<SiteLocation>(
     `companies/${companyId}/sites`,
-    query(companyCollection(companyId, 'sites'), where('orgId', '==', companyId)),
+    query(companyCollection(companyId, 'sites'), where('orgId', '==', companyId), limit(QUERY_LIMITS.sites)),
     'sites'
   );
   listen<CrewTeam>(
     `companies/${companyId}/crews`,
-    query(companyCollection(companyId, 'crews'), where('orgId', '==', companyId)),
+    query(companyCollection(companyId, 'crews'), where('orgId', '==', companyId), limit(QUERY_LIMITS.crews)),
     'crews'
   );
   listen<SiteAsset>(
     `companies/${companyId}/assets`,
-    query(companyCollection(companyId, 'assets'), where('orgId', '==', companyId)),
+    query(companyCollection(companyId, 'assets'), where('orgId', '==', companyId), limit(QUERY_LIMITS.assets)),
     'assets'
   );
   listen<WorkshopTool>(
     `companies/${companyId}/tools`,
-    query(companyCollection(companyId, 'tools'), where('orgId', '==', companyId)),
+    query(companyCollection(companyId, 'tools'), where('orgId', '==', companyId), limit(QUERY_LIMITS.tools)),
     'tools'
   );
-  listen<FieldExecutionRecord>(
-    `companies/${companyId}/fieldReports`,
-    query(companyCollection(companyId, 'fieldReports'), where('orgId', '==', companyId)),
-    'fieldReports',
-    (raw) => ({
-      ...(raw as unknown as FieldExecutionRecord),
-      serviceType: normalizeServiceType(typeof raw.serviceType === 'string' ? raw.serviceType : undefined),
-      createdAt: tsToIso(raw.createdAt),
-      updatedAt: tsToIso(raw.updatedAt),
-    })
+  const unsubFieldReports = onSnapshot(
+    query(
+      companyCollection(companyId, 'fieldReports'),
+      where('orgId', '==', companyId),
+      limit(QUERY_LIMITS.fieldReports)
+    ),
+    (snap) => {
+      const baseReports: FieldExecutionRecord[] = snap.docs.map((d) => {
+        const raw: Record<string, unknown> = {
+          ...(d.data() as Record<string, unknown>),
+          id: d.data().id ?? d.id,
+        };
+        const mapped: FieldExecutionRecord = {
+          ...(raw as unknown as FieldExecutionRecord),
+          serviceType: normalizeServiceType(
+            typeof raw.serviceType === 'string' ? raw.serviceType : undefined
+          ),
+          createdAt: tsToIso(raw.createdAt),
+          updatedAt: tsToIso(raw.updatedAt),
+        };
+        const reportMediaMap = new Map<string, string>();
+        for (const mediaId of collectFieldReportMediaRefs(mapped)) {
+          const hit = fieldReportMediaCache.get(
+            fieldReportMediaCacheKey(companyId, mapped.id, mediaId)
+          );
+          if (hit) reportMediaMap.set(mediaId, hit);
+        }
+        return reportMediaMap.size > 0
+          ? hydrateFieldReportMedia(mapped, reportMediaMap).report
+          : mapped;
+      });
+
+      onPatch({ fieldReports: baseReports });
+
+      // Lazily hydrate any uncached media subcollection photos in parallel
+      const missingPairs: Array<{ reportId: string; mediaId: string }> = [];
+      for (const report of baseReports) {
+        for (const mediaId of collectFieldReportMediaRefs(report)) {
+          const key = fieldReportMediaCacheKey(companyId, report.id, mediaId);
+          if (!fieldReportMediaCache.has(key)) {
+            missingPairs.push({ reportId: report.id, mediaId });
+          }
+        }
+      }
+      if (missingPairs.length > 0) {
+        void Promise.all(
+          missingPairs.map(async ({ reportId, mediaId }) => ({
+            reportId,
+            mediaId,
+            dataUrl: await fetchFieldReportMediaOnce(companyId, reportId, mediaId),
+          }))
+        ).then((resolved) => {
+          if (!isActive) return;
+          const byReport = new Map<string, Map<string, string>>();
+          for (const item of resolved) {
+            if (!item.dataUrl) continue;
+            let map = byReport.get(item.reportId);
+            if (!map) {
+              map = new Map<string, string>();
+              byReport.set(item.reportId, map);
+            }
+            map.set(item.mediaId, item.dataUrl);
+          }
+          if (byReport.size === 0) return;
+          const hydratedRows = baseReports.map((report) => {
+            const mediaMap = byReport.get(report.id);
+            return mediaMap ? hydrateFieldReportMedia(report, mediaMap).report : report;
+          });
+          onPatch({ fieldReports: hydratedRows });
+        });
+      }
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, `companies/${companyId}/fieldReports`);
+    }
   );
+  unsubs.push(unsubFieldReports);
   listen<UserProfile>(
     'users',
-    query(collection(db, 'users'), where('orgId', '==', companyId)),
+    query(collection(db, 'users'), where('orgId', '==', companyId), limit(QUERY_LIMITS.users)),
     'users',
     (raw) => ({
       uid: String(raw.uid ?? raw.id),
@@ -1198,7 +1331,8 @@ export function subscribeCompanyState(
       query(
         companyCollection(companyId, 'workOrders'),
         where('orgId', '==', companyId),
-        where('assignedMemberUids', 'array-contains', profile.uid)
+        where('assignedMemberUids', 'array-contains', profile.uid),
+        limit(QUERY_LIMITS.workOrders)
       ),
       'workOrders',
       (raw) => {
@@ -1213,7 +1347,8 @@ export function subscribeCompanyState(
       query(
         companyCollection(companyId, 'attendanceLogs'),
         where('orgId', '==', companyId),
-        where('userId', '==', profile.uid)
+        where('userId', '==', profile.uid),
+        limit(QUERY_LIMITS.attendanceLogs)
       ),
       'attendanceLogs'
     );
@@ -1222,7 +1357,8 @@ export function subscribeCompanyState(
       query(
         companyCollection(companyId, 'approvalRequests'),
         where('orgId', '==', companyId),
-        where('requestedByUid', '==', profile.uid)
+        where('requestedByUid', '==', profile.uid),
+        limit(QUERY_LIMITS.approvalRequests)
       ),
       'approvalRequests',
       (raw) => ({ ...(raw as unknown as ApprovalRequest), createdAt: tsToIso(raw.createdAt) })
@@ -1232,14 +1368,15 @@ export function subscribeCompanyState(
       query(
         companyCollection(companyId, 'expenses'),
         where('orgId', '==', companyId),
-        where('submittedByUid', '==', profile.uid)
+        where('submittedByUid', '==', profile.uid),
+        limit(QUERY_LIMITS.expenses)
       ),
       'expenses'
     );
   } else {
     listen<WorkOrder>(
       `companies/${companyId}/workOrders`,
-      query(companyCollection(companyId, 'workOrders'), where('orgId', '==', companyId)),
+      query(companyCollection(companyId, 'workOrders'), where('orgId', '==', companyId), limit(QUERY_LIMITS.workOrders)),
       'workOrders',
       (raw) => {
         const order = raw as unknown as WorkOrder;
@@ -1250,18 +1387,18 @@ export function subscribeCompanyState(
     );
     listen<AttendanceLog>(
       `companies/${companyId}/attendanceLogs`,
-      query(companyCollection(companyId, 'attendanceLogs'), where('orgId', '==', companyId)),
+      query(companyCollection(companyId, 'attendanceLogs'), where('orgId', '==', companyId), limit(QUERY_LIMITS.attendanceLogs)),
       'attendanceLogs'
     );
     listen<ApprovalRequest>(
       `companies/${companyId}/approvalRequests`,
-      query(companyCollection(companyId, 'approvalRequests'), where('orgId', '==', companyId)),
+      query(companyCollection(companyId, 'approvalRequests'), where('orgId', '==', companyId), limit(QUERY_LIMITS.approvalRequests)),
       'approvalRequests',
       (raw) => ({ ...(raw as unknown as ApprovalRequest), createdAt: tsToIso(raw.createdAt) })
     );
     listen<AuditLog>(
       `companies/${companyId}/auditLogs`,
-      query(companyCollection(companyId, 'auditLogs'), where('orgId', '==', companyId)),
+      query(companyCollection(companyId, 'auditLogs'), where('orgId', '==', companyId), limit(QUERY_LIMITS.auditLogs)),
       'auditLogs',
       (raw) => ({
         ...(raw as unknown as AuditLog),
@@ -1270,17 +1407,17 @@ export function subscribeCompanyState(
     );
     listen<ExpenseRecord>(
       `companies/${companyId}/expenses`,
-      query(companyCollection(companyId, 'expenses'), where('orgId', '==', companyId)),
+      query(companyCollection(companyId, 'expenses'), where('orgId', '==', companyId), limit(QUERY_LIMITS.expenses)),
       'expenses'
     );
     listen<SparePartItem>(
       `companies/${companyId}/spareParts`,
-      query(companyCollection(companyId, 'spareParts'), where('orgId', '==', companyId)),
+      query(companyCollection(companyId, 'spareParts'), where('orgId', '==', companyId), limit(QUERY_LIMITS.spareParts)),
       'spareParts'
     );
     listen<SparePartMovement>(
       `companies/${companyId}/sparePartMovements`,
-      query(companyCollection(companyId, 'sparePartMovements'), where('orgId', '==', companyId)),
+      query(companyCollection(companyId, 'sparePartMovements'), where('orgId', '==', companyId), limit(QUERY_LIMITS.sparePartMovements)),
       'sparePartMovements',
       (raw) => ({
         ...(raw as unknown as SparePartMovement),
@@ -1289,7 +1426,7 @@ export function subscribeCompanyState(
     );
     listen<PurchaseOrderRecord>(
       `companies/${companyId}/purchaseOrders`,
-      query(companyCollection(companyId, 'purchaseOrders'), where('orgId', '==', companyId)),
+      query(companyCollection(companyId, 'purchaseOrders'), where('orgId', '==', companyId), limit(QUERY_LIMITS.purchaseOrders)),
       'purchaseOrders',
       (raw) => ({
         ...(raw as unknown as PurchaseOrderRecord),
@@ -1300,7 +1437,7 @@ export function subscribeCompanyState(
     if (perms.canManageUsers) {
       listen<UserInvitation>(
         'invitations',
-        query(collection(db, 'invitations'), where('orgId', '==', companyId)),
+        query(collection(db, 'invitations'), where('orgId', '==', companyId), limit(QUERY_LIMITS.invitations)),
         'invitations',
         (raw) => ({
           ...(raw as unknown as UserInvitation),
@@ -1312,13 +1449,14 @@ export function subscribeCompanyState(
     if (perms.canViewFinance) {
       listen<InvoiceRecord>(
         `companies/${companyId}/invoices`,
-        query(companyCollection(companyId, 'invoices'), where('orgId', '==', companyId)),
+        query(companyCollection(companyId, 'invoices'), where('orgId', '==', companyId), limit(QUERY_LIMITS.invoices)),
         'invoices'
       );
     }
   }
 
   return () => {
+    isActive = false;
     for (const unsub of unsubs) {
       unsub();
     }
@@ -2211,59 +2349,96 @@ export async function upsertFieldReportDoc(
   companyId: string,
   report: FieldExecutionRecord
 ): Promise<void> {
+  const { report: compactReport, mediaEntries } = offloadFieldReportMedia(report);
+
   const payload: Record<string, unknown> = {
-    id: clampStr(report.id, 128),
+    id: clampStr(compactReport.id, 128),
     orgId: companyId,
-    workOrderId: clampStr(report.workOrderId, 128),
-    siteId: clampStr(report.siteId, 128),
-    serviceType: normalizeServiceType(report.serviceType),
-    otFolio: clampStr(report.otFolio, 24),
-    executionDate: clampStr(report.executionDate, 10),
-    startTime: clampStr(report.startTime, 10),
-    endTime: clampStr(report.endTime, 10),
-    requestedBy: clampStr(report.requestedBy, 140),
-    customFieldValues: report.customFieldValues ?? {},
-    technicianAttendance: (report.technicianAttendance ?? []).slice(0, 20),
-    sheets: (report.sheets ?? []).slice(0, 12),
-    lineItems: (report.lineItems ?? []).slice(0, 40),
-    stagePhotos: (report.stagePhotos ?? []).slice(0, 20),
-    generalObservations: clampStr(report.generalObservations, 2000),
-    recommendations: clampStr(report.recommendations, 2000),
-    closedWithoutClientSignature: Boolean(report.closedWithoutClientSignature),
-    status: report.status,
-    createdAt: clampStr(report.createdAt, 60),
+    workOrderId: clampStr(compactReport.workOrderId, 128),
+    siteId: clampStr(compactReport.siteId, 128),
+    serviceType: normalizeServiceType(compactReport.serviceType),
+    otFolio: clampStr(compactReport.otFolio, 24),
+    executionDate: clampStr(compactReport.executionDate, 10),
+    startTime: clampStr(compactReport.startTime, 10),
+    endTime: clampStr(compactReport.endTime, 10),
+    requestedBy: clampStr(compactReport.requestedBy, 140),
+    customFieldValues: compactReport.customFieldValues ?? {},
+    technicianAttendance: (compactReport.technicianAttendance ?? []).slice(0, 20),
+    sheets: (compactReport.sheets ?? []).slice(0, 12),
+    lineItems: (compactReport.lineItems ?? []).slice(0, 40),
+    stagePhotos: (compactReport.stagePhotos ?? []).slice(0, 20),
+    generalObservations: clampStr(compactReport.generalObservations, 2000),
+    recommendations: clampStr(compactReport.recommendations, 2000),
+    closedWithoutClientSignature: Boolean(compactReport.closedWithoutClientSignature),
+    status: compactReport.status,
+    createdAt: clampStr(compactReport.createdAt, 60),
     updatedAt: serverTimestamp(),
   };
-  if (report.clientId) payload.clientId = clampStr(report.clientId, 128);
-  if (report.physicalFolioPhotoUrl) {
-    payload.physicalFolioPhotoUrl = clampStr(report.physicalFolioPhotoUrl, 120000);
+  if (compactReport.clientId) payload.clientId = clampStr(compactReport.clientId, 128);
+  if (compactReport.physicalFolioPhotoUrl) {
+    payload.physicalFolioPhotoUrl = clampStr(compactReport.physicalFolioPhotoUrl, 120000);
   }
-  if (report.purchaseOrderNumber) payload.purchaseOrderNumber = clampStr(report.purchaseOrderNumber, 60);
-  if (report.quoteNumber) payload.quoteNumber = clampStr(report.quoteNumber, 60);
-  if (report.rdmNumber) payload.rdmNumber = clampStr(report.rdmNumber, 60);
-  if (Array.isArray(report.selectedCollagePhotoIds)) {
-    payload.selectedCollagePhotoIds = report.selectedCollagePhotoIds
+  if (compactReport.purchaseOrderNumber) payload.purchaseOrderNumber = clampStr(compactReport.purchaseOrderNumber, 60);
+  if (compactReport.quoteNumber) payload.quoteNumber = clampStr(compactReport.quoteNumber, 60);
+  if (compactReport.rdmNumber) payload.rdmNumber = clampStr(compactReport.rdmNumber, 60);
+  if (Array.isArray(compactReport.selectedCollagePhotoIds)) {
+    payload.selectedCollagePhotoIds = compactReport.selectedCollagePhotoIds
       .slice(0, 40)
       .map((id) => clampStr(id, 120));
   }
-  if (report.officeReview) {
-    payload.officeReview = report.officeReview;
+  if (compactReport.officeReview) {
+    payload.officeReview = compactReport.officeReview;
   }
-  if (report.linkedCorrectiveOrderId) {
-    payload.linkedCorrectiveOrderId = clampStr(report.linkedCorrectiveOrderId, 128);
+  if (compactReport.linkedCorrectiveOrderId) {
+    payload.linkedCorrectiveOrderId = clampStr(compactReport.linkedCorrectiveOrderId, 128);
   }
-  if (report.appliedPartsUsage && Object.keys(report.appliedPartsUsage).length > 0) {
-    payload.appliedPartsUsage = report.appliedPartsUsage;
+  if (compactReport.appliedPartsUsage && Object.keys(compactReport.appliedPartsUsage).length > 0) {
+    payload.appliedPartsUsage = compactReport.appliedPartsUsage;
   }
-  if (report.supervisorSignature) payload.supervisorSignature = report.supervisorSignature;
-  if (report.clientSignaturePrimary) payload.clientSignaturePrimary = report.clientSignaturePrimary;
-  if (report.clientSignatureSecondary) payload.clientSignatureSecondary = report.clientSignatureSecondary;
-  if (report.noClientSignatureReason) {
-    payload.noClientSignatureReason = clampStr(report.noClientSignatureReason, 500);
+  if (compactReport.supervisorSignature) payload.supervisorSignature = compactReport.supervisorSignature;
+  if (compactReport.clientSignaturePrimary) payload.clientSignaturePrimary = compactReport.clientSignaturePrimary;
+  if (compactReport.clientSignatureSecondary) payload.clientSignatureSecondary = compactReport.clientSignatureSecondary;
+  if (compactReport.noClientSignatureReason) {
+    payload.noClientSignatureReason = clampStr(compactReport.noClientSignatureReason, 500);
   }
 
   try {
-    await setDoc(companyDocRef(companyId, 'fieldReports', report.id), payload);
+    // 1. Write parent report document first so subcollection security rules see the parent doc
+    await setDoc(companyDocRef(companyId, 'fieldReports', compactReport.id), payload);
+
+    // 2. Upload any new/uncached photo blobs into the fieldReports/{id}/media subcollection
+    const uncachedEntries = mediaEntries.filter(
+      (entry) => !fieldReportMediaCache.has(fieldReportMediaCacheKey(companyId, compactReport.id, entry.mediaId))
+    );
+    if (uncachedEntries.length > 0) {
+      await Promise.all(
+        uncachedEntries.map(async (entry) => {
+          const mediaRef = doc(
+            db,
+            'companies',
+            companyId,
+            'fieldReports',
+            compactReport.id,
+            'media',
+            entry.mediaId
+          );
+          await setDoc(mediaRef, {
+            id: entry.mediaId,
+            orgId: companyId,
+            reportId: compactReport.id,
+            kind: entry.kind,
+            mimeType: entry.mimeType,
+            sizeBytes: entry.sizeBytes,
+            dataUrl: entry.dataUrl,
+            updatedAt: serverTimestamp(),
+          });
+          fieldReportMediaCache.set(
+            fieldReportMediaCacheKey(companyId, compactReport.id, entry.mediaId),
+            entry.dataUrl
+          );
+        })
+      );
+    }
   } catch (error) {
     handleFirestoreError(
       error,

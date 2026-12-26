@@ -162,6 +162,8 @@ import { ModuleErrorBoundary } from './components/ModuleErrorBoundary';
 import { ModuleLoadingFallback } from './components/ModuleLoadingFallback';
 import { ToastProvider, ToastStack, useToastQueue } from './components/ToastStack';
 import { GlobalQuickSearchModal } from './components/GlobalQuickSearchModal';
+import { AlertsPopover } from './components/AlertsPopover';
+import { buildOperationalAlerts } from './utils/alertsEngine';
 
 const loadCompaniesAdminView = () =>
   import('./components/CompaniesAdminView').then((m) => ({ default: m.CompaniesAdminView }));
@@ -1055,6 +1057,26 @@ export default function App() {
     () =>
       detectToolReturnRisks(state.tools, state.workOrders, `${REFERENCE_DATE_ISO}T16:30:00Z`).length,
     [state.tools, state.workOrders]
+  );
+
+  const alertsSummary = useMemo(
+    () =>
+      buildOperationalAlerts({
+        workOrders: visibleWorkOrders,
+        fieldReports: state.fieldReports,
+        spareParts: perms.isOperarioFocused ? [] : state.spareParts,
+        assets: state.assets,
+        sites: state.sites,
+        canReviewReports: !perms.isOperarioFocused,
+      }),
+    [
+      visibleWorkOrders,
+      state.fieldReports,
+      state.spareParts,
+      state.assets,
+      state.sites,
+      perms.isOperarioFocused,
+    ]
   );
 
   const pendingApprovalsCount = useMemo(
@@ -4153,6 +4175,22 @@ export default function App() {
                 Ctrl K
               </span>
             </button>
+            <AlertsPopover
+              summary={alertsSummary}
+              onSelectAlert={(alert) => {
+                setActiveTab(alert.targetTab);
+                if (alert.reportId) {
+                  const rep = state.fieldReports.find((r) => r.id === alert.reportId);
+                  if (rep) {
+                    setPrintPreviewState({ orderId: rep.workOrderId, report: rep });
+                    return;
+                  }
+                }
+                if (alert.workOrderId && alert.targetTab === 'operaciones') {
+                  setFieldExecutionOrderId(alert.workOrderId);
+                }
+              }}
+            />
             <span className="hidden md:inline text-xs font-mono text-slate-500 tabular-nums whitespace-nowrap">
               {ROLE_LABELS[effectiveRole]} · {REFERENCE_DATE_ISO}
             </span>
@@ -4488,6 +4526,7 @@ export default function App() {
               sites={state.sites}
               assets={state.assets}
               workOrders={state.workOrders}
+              fieldReports={state.fieldReports}
               onLogAssetInspection={handleLogAssetInspection}
               onCreateOrderFromAsset={handleCreateOrderFromAsset}
               onBatchSchedulePreventives={handleBatchSchedulePreventives}

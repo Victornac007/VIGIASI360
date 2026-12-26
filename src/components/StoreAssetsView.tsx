@@ -19,6 +19,7 @@ import type {
   AssetCategory,
   ClientAccount,
   CurtainTechnicalSpecs,
+  FieldExecutionRecord,
   SiteAsset,
   SiteLocation,
   WorkOrder,
@@ -53,6 +54,7 @@ interface StoreAssetsViewProps {
   sites: SiteLocation[];
   assets: SiteAsset[];
   workOrders?: WorkOrder[];
+  fieldReports?: FieldExecutionRecord[];
   onLogAssetInspection: (
     assetId: string,
     technician: string,
@@ -80,6 +82,7 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
   sites,
   assets,
   workOrders = [],
+  fieldReports = [],
   onLogAssetInspection,
   onCreateOrderFromAsset,
   onBatchSchedulePreventives,
@@ -1084,6 +1087,73 @@ export const StoreAssetsView: React.FC<StoreAssetsViewProps> = ({
                   onClick={() => setHistoryVisibleCount((prev) => prev + 20)}
                 />
               </div>
+
+              {/* Linked Field Reports Timeline (QR Traceability) */}
+              {(() => {
+                const matchedReports = fieldReports
+                  .filter((rep) => {
+                    const hasSheet = (rep.sheets ?? []).some(
+                      (sh) => sh.assetId === selectedAssetObj.asset.id
+                    );
+                    if (hasSheet) return true;
+                    const linkedOrder = workOrders.find((wo) => wo.id === rep.workOrderId);
+                    return linkedOrder?.assetId === selectedAssetObj.asset.id;
+                  })
+                  .sort((a, b) => b.executionDate.localeCompare(a.executionDate));
+                if (matchedReports.length === 0) return null;
+                return (
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 mb-2">
+                      Informes de terreno vinculados ({matchedReports.length})
+                    </h3>
+                    <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl">
+                      {matchedReports.slice(0, 12).map((rep) => {
+                        let photosCount = rep.stagePhotos?.length ?? 0;
+                        let badCount = 0;
+                        for (const sh of rep.sheets ?? []) {
+                          for (const it of sh.items ?? []) {
+                            if (it.photoDataUrl) photosCount += 1;
+                            if (it.status === 'X' || it.doorScale === 'MALO' || it.yesNo === 'NO') {
+                              badCount += 1;
+                            }
+                          }
+                        }
+                        const reviewLabel =
+                          rep.officeReview?.status ?? (rep.status === 'Cerrado Técnico' ? 'Pendiente Revisión' : rep.status);
+                        return (
+                          <div key={rep.id} className="p-3 text-xs space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono font-semibold text-slate-900">
+                                OT N° {rep.otFolio} · {rep.executionDate}
+                              </span>
+                              <span
+                                className={`font-semibold ${
+                                  reviewLabel === 'Aprobado Oficina'
+                                    ? 'text-emerald-700'
+                                    : reviewLabel === 'Observado'
+                                    ? 'text-red-700'
+                                    : 'text-amber-700'
+                                }`}
+                              >
+                                {reviewLabel}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-slate-600">
+                              <span>{photosCount} fotos de respaldo</span>
+                              <span className={badCount > 0 ? 'text-red-700 font-medium' : ''}>
+                                {badCount > 0 ? `${badCount} hallazgos críticos` : 'Sin fallas críticas'}
+                              </span>
+                            </div>
+                            {rep.recommendations && (
+                              <p className="text-slate-500 line-clamp-2">{rep.recommendations}</p>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </div>
         </div>

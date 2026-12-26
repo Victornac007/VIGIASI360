@@ -752,6 +752,39 @@ service cloud.firestore {
             )
           );
         allow delete: if hasTenantRole(companyId, ['admin']) && isValidId(reportId);
+
+        // Offloaded proof photos for checklists, stage evidence, and physical folio scans
+        // (keeps parent fieldReports documents safely below Firestore's 1 MiB ceiling)
+        match /media/{mediaId} {
+          function isValidFieldReportMedia(data) {
+            return data.keys().hasAll([
+                'id', 'orgId', 'reportId', 'kind', 'mimeType', 'sizeBytes', 'dataUrl', 'updatedAt'
+              ])
+              && data.keys().hasOnly([
+                'id', 'orgId', 'reportId', 'kind', 'mimeType', 'sizeBytes', 'dataUrl', 'updatedAt'
+              ])
+              && isValidId(data.id)
+              && data.id == mediaId
+              && data.orgId == companyId
+              && data.reportId == reportId
+              && data.kind in ['checklist_item', 'stage_photo', 'physical_folio']
+              && data.mimeType in ['image/jpeg', 'image/png', 'image/webp']
+              && data.sizeBytes is number && data.sizeBytes >= 1 && data.sizeBytes <= 600000
+              && data.dataUrl is string && data.dataUrl.size() >= 20 && data.dataUrl.size() <= 720000
+              && data.dataUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')
+              && data.updatedAt == request.time;
+          }
+
+          allow get: if isValidId(reportId) && isValidId(mediaId)
+            && hasTenantRole(companyId, ['admin', 'supervisor', 'operario']);
+          allow list: if false;
+          allow create, update: if isValidId(reportId) && isValidId(mediaId)
+            && isValidFieldReportMedia(request.resource.data)
+            && hasTenantRole(companyId, ['admin', 'supervisor', 'operario'])
+            && exists(/databases/$(database)/documents/companies/$(companyId)/fieldReports/$(reportId));
+          allow delete: if isValidId(reportId) && isValidId(mediaId)
+            && hasTenantRole(companyId, ['admin', 'supervisor']);
+        }
       }
     }
   }

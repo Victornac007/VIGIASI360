@@ -476,3 +476,62 @@ export function computeFieldReportProgress(
     statusLabel,
   };
 }
+
+export interface OfflineSyncConflict {
+  entityId: string;
+  localUpdatedAt: string;
+  remoteUpdatedAt: string;
+  reason: 'remote_newer' | 'remote_closed';
+  message: string;
+}
+
+/**
+ * Detects whether applying a queued offline field report would overwrite a newer
+ * cloud revision or a report already closed/approved from the office.
+ */
+export function detectFieldReportConflict(
+  localReport: FieldExecutionRecord,
+  remoteReport: FieldExecutionRecord | undefined,
+  baseUpdatedAt?: string
+): OfflineSyncConflict | null {
+  if (!remoteReport) return null;
+  const remoteMs = Date.parse(remoteReport.updatedAt || '');
+  const localMs = Date.parse(localReport.updatedAt || '');
+  const baseMs = baseUpdatedAt ? Date.parse(baseUpdatedAt) : NaN;
+
+  if (
+    remoteReport.officeReview?.status === 'Aprobado Oficina' &&
+    localReport.officeReview?.status !== 'Aprobado Oficina'
+  ) {
+    return {
+      entityId: localReport.id,
+      localUpdatedAt: localReport.updatedAt,
+      remoteUpdatedAt: remoteReport.updatedAt,
+      reason: 'remote_closed',
+      message: `La OT ${remoteReport.otFolio} ya fue visada por oficina. Revisa antes de sobrescribir.`,
+    };
+  }
+
+  if (Number.isFinite(remoteMs) && Number.isFinite(baseMs) && remoteMs > baseMs) {
+    return {
+      entityId: localReport.id,
+      localUpdatedAt: localReport.updatedAt,
+      remoteUpdatedAt: remoteReport.updatedAt,
+      reason: 'remote_newer',
+      message: `Otro usuario modificó la OT ${remoteReport.otFolio} mientras estabas sin conexión.`,
+    };
+  }
+
+  if (!Number.isFinite(baseMs) && Number.isFinite(remoteMs) && Number.isFinite(localMs) && remoteMs > localMs) {
+    return {
+      entityId: localReport.id,
+      localUpdatedAt: localReport.updatedAt,
+      remoteUpdatedAt: remoteReport.updatedAt,
+      reason: 'remote_newer',
+      message: `Existe una versión más reciente en la nube para la OT ${remoteReport.otFolio}.`,
+    };
+  }
+
+  return null;
+}
+

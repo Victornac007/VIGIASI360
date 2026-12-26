@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildOfflineDraftKey,
   computeFieldReportProgress,
+  detectFieldReportConflict,
   enqueueOfflineTask,
   getWorkOrderOfflineState,
   markTaskFailed,
@@ -144,3 +145,38 @@ test('computeFieldReportProgress summarizes 22-point sheet progress, findings, a
   assert.equal(unstartedProgress.completionPercent, 0);
   assert.equal(unstartedProgress.statusLabel, 'Planilla sin iniciar');
 });
+
+test('detectFieldReportConflict flags office-approved or newer remote revisions', () => {
+  const approvedRemote = {
+    ...sampleReport,
+    updatedAt: '2026-12-25T12:00:00Z',
+    officeReview: { status: 'Aprobado Oficina' as const },
+  };
+  const localDraft = {
+    ...sampleReport,
+    updatedAt: '2026-12-25T11:00:00Z',
+    officeReview: { status: 'Pendiente Revisión' as const },
+  };
+  const closedConflict = detectFieldReportConflict(localDraft, approvedRemote);
+  assert.equal(closedConflict?.reason, 'remote_closed');
+
+  const newerRemote = {
+    ...sampleReport,
+    updatedAt: '2026-12-25T12:30:00Z',
+    officeReview: { status: 'Pendiente Revisión' as const },
+  };
+  const newerConflict = detectFieldReportConflict(
+    localDraft,
+    newerRemote,
+    '2026-12-25T10:00:00Z'
+  );
+  assert.equal(newerConflict?.reason, 'remote_newer');
+
+  const noConflict = detectFieldReportConflict(
+    { ...localDraft, updatedAt: '2026-12-25T13:00:00Z' },
+    newerRemote,
+    '2026-12-25T12:30:00Z'
+  );
+  assert.equal(noConflict, null);
+});
+

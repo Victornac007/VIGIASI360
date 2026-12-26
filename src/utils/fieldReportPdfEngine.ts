@@ -1088,6 +1088,59 @@ export async function createFieldReportPdfDocument(params: {
     await drawSignaturesSection({ doc, startY: y, report });
   }
 
+  // Compact QR verification stamp on the last page so clients can confirm report integrity
+  try {
+    const officeStatus = report.officeReview?.status ?? 'Pendiente Revisión';
+    const checksumSeed = `${company.id}|${report.id}|${report.otFolio}|${report.executionDate}|${report.status}|${officeStatus}|${report.sheets.length}|${report.lineItems.length}`;
+    let h = 0x811c9dc5;
+    for (let i = 0; i < checksumSeed.length; i += 1) {
+      h ^= checksumSeed.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    const verificationCode = `VO-${report.otFolio}-${(h >>> 0).toString(16).toUpperCase().padStart(8, '0')}`;
+    const qrPayload = [
+      `VIGIAOPS|${verificationCode}`,
+      `EMP:${company.name.slice(0, 40)}`,
+      `OT:${report.otFolio}`,
+      `FECHA:${report.executionDate}`,
+      `SEDE:${(site?.name ?? 'Sucursal').slice(0, 40)}`,
+      `ESTADO:${officeStatus}`,
+    ].join('\n');
+
+    const qrDataUrl = await QRCode.toDataURL(qrPayload, {
+      errorCorrectionLevel: 'M',
+      margin: 1,
+      width: 160,
+      color: { dark: '#0F172A', light: '#FFFFFF' },
+    });
+
+    const lastPage = doc.getNumberOfPages();
+    doc.setPage(lastPage);
+    const pw = doc.internal.pageSize.getWidth();
+    const ph = doc.internal.pageSize.getHeight();
+    const boxW = 68;
+    const boxH = 20;
+    const boxX = pw - 14 - boxW;
+    const boxY = ph - 12 - boxH;
+
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(226, 232, 240);
+    doc.roundedRect(boxX, boxY, boxW, boxH, 2, 2, 'FD');
+    doc.addImage(qrDataUrl, 'PNG', boxX + 2, boxY + 2, 16, 16);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text('VERIFICACIÓN DIGITAL', boxX + 20, boxY + 6);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6);
+    doc.setTextColor(71, 85, 105);
+    doc.text(`Código: ${verificationCode}`, boxX + 20, boxY + 10);
+    doc.text(`Visado: ${officeStatus}`, boxX + 20, boxY + 13.8);
+    doc.text(`Fecha: ${report.executionDate}`, boxX + 20, boxY + 17.3);
+  } catch {
+    // Non-fatal: continue exporting PDF without QR stamp if QR generation fails
+  }
+
   addPageFooters(
     doc,
     `${company.name} · Documento oficial generado desde plataforma operativa · OT N° ${report.otFolio}`
